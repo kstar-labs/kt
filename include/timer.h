@@ -4,9 +4,10 @@
 #include "types.h"
 
 /*
- * Phase 4 timer policy.  The LAPIC timer is calibrated and started in
- * periodic mode at TIMER_TICK_HZ.  Phase 6 extends the tick handler to
- * expire wait/sleep deadlines; it still never calls the scheduler.
+ * Periodic per-CPU tick policy at TIMER_TICK_HZ.  The BSP calibrates the
+ * LAPIC timer once before AP bringup; every CPU then starts its own timer
+ * with the calibrated ticks/interrupt.  The tick handler expires local
+ * sleep-queue deadlines and sets need_resched, but never calls the scheduler.
  */
 #define TIMER_TICK_HZ 1000U
 
@@ -20,9 +21,9 @@ static inline bool timer_tick_reached(uint32_t now, uint32_t deadline)
 }
 
 /*
- * Start the BSP timer.  The caller must have an initialized scheduler on
- * this CPU and interrupts disabled; the timer interrupt is unmasked while
- * IF remains 0 until a task or the idle loop enables interrupts.
+ * Start this CPU's timer after the BSP calibration.  The caller must have
+ * initialized this CPU's scheduler and disabled interrupts; the timer LVT
+ * is unmasked while IF remains 0 until a task or the idle loop enables it.
  */
 void timer_start(void);
 

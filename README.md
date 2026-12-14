@@ -7,7 +7,7 @@ Avatar OS task 专项学习项目：用 **x86_64 + QEMU/KVM** 做一个 kernel-o
 
 ## 当前状态
 
-**阶段 1a、阶段 2、阶段 3、阶段 4、阶段 5、阶段 6 已完成**。里程碑 tag：
+**阶段 1a、阶段 2、阶段 3、阶段 4、阶段 5、阶段 6，以及 SMP 基础（7b 前置）已完成**。里程碑 tag：
 
 - `phase1a-1-boot-serial`：BSP 到 C、串口、测试基线；
 - `phase1a-2-idt`：IDT、trap frame、基本异常；
@@ -21,7 +21,9 @@ Avatar OS task 专项学习项目：用 **x86_64 + QEMU/KVM** 做一个 kernel-o
 - `phase5-complete`：per-task `preempt_count`、`spin_lock`/`spin_lock_irqsave`、
   `preempt_enable` 消费 `need_resched`，console 锁迁移到正式 irqsave spinlock；
 - `phase6-complete`：BLOCKED 状态、等待队列与 tick 超时、`task_block`/
-  `task_unblock`、`on_cpu`/`wake_pending`，以及非递归睡眠 mutex。
+  `task_unblock`、`on_cpu`/`wake_pending`，以及非递归睡眠 mutex；
+- `smp-bridge`：per-CPU `rq_lock`/sleepq、AP scheduler/idle/timer、任务亲和性、
+  跨核唤醒与 reschedule IPI，SMP=2/4/8 的 affinity/spinlock/mutex 验收。
 
 ### 阶段 1a 已实现
 
@@ -137,9 +139,9 @@ Avatar OS task 专项学习项目：用 **x86_64 + QEMU/KVM** 做一个 kernel-o
   - `wait_queue_signal_one/all()` 在同一锁域内更新条件并唤醒；
   - `wait_queue_update()` / `wait_queue_wake_one/all()` 保留给显式拆步场景；
 - 基于 tick 的超时：
-  - 定时器 tick 在 `timer_ticks++` 后调用 `task_sleep_tick()`，扫描静态任务池中
-    到期的 `wait_timed` 任务，必要时从 wait queue 摘除 waiter 并 `task_unblock()`；
-  - timer ISR 仍绝不调用 `sched_schedule()`；
+  - 定时器 tick 在 `timer_ticks++` 后调用 `task_sleep_tick()`；阶段 6 最初扫描
+    静态任务池中到期的 `wait_timed` 任务；SMP 基础已改为每 CPU 的 sleepq
+    （见 ADR 0009），timer ISR 仍绝不调用 `sched_schedule()`；
   - `task_sleep_ticks(ticks)` 提供无等待队列的纯 tick 睡眠；
   - 使用显式 `wait_timed` 标志和 wrap-safe 的 `timer_tick_reached()`，避免把
     deadline=0 误当作“无超时”；
@@ -152,59 +154,90 @@ Avatar OS task 专项学习项目：用 **x86_64 + QEMU/KVM** 做一个 kernel-o
   - 同一任务递归加锁、非 owner 解锁显式 panic；
 - `make test-phase6` 验收：
   - `wait_queue_wait` 的 tick 超时和 `task_sleep_ticks` 的纯睡眠超时；
-  - 确定性的“wake before block”测试（分别经过 `task_block()` 和调度器）；
+  - 确定性的“wake before block”测试（分别经过 `task_block()` 入口和直接进入
+    调度器）；
   - 128 轮交替生产/消费，验证等待/唤醒不丢事件；
   - 两个 worker 在 mutex 内做 read-yield-write 计数，验证互斥与阻塞；
   - 检查 wait queue、mutex 所有者、超时状态、canary 和完成条件。
 
-阶段 7 及之后的多调度类、公平调度、SMP 迁移等尚未开始。
+### SMP 基础（7b 前置）已实现
 
-阶段 4/5/6 的 timer 与 scheduler 只在 CPU0/BSP 上初始化，AP 仍走阶段 1a 的
-direct idle；timer 抢占验收限定 SMP=1。
+- 每个 CPU 的调度状态增加 `rq_lock` 与本地 `sleepq`；AP 在 C 入口创建静态
+  `ap-idle` 任务（使用 AP 栈），完成 `sched_init()`/`timer_start()` 后才置
+  online；CPU0 仍使用 boot task 作为 idle task。
+- `struct task` 增加固定的 `cpu_affinity`；`task_create_on(cpu, ...)` 创建钉在
+  指定 CPU 的任务，`task_create()` 默认钉在当前 CPU；本阶段不做迁移/负载均衡。
+- `sched_enqueue()`/`task_unblock()` 在目标 CPU 的 `rq_lock` 下入队或置
+  `wake_pending`，设置目标 `need_resched`，必要时向目标 CPU 发送向量 `0xF1`
+  的 reschedule IPI；timer/IPI ISR 只计数、EOI、置 `need_resched`，仍不调度。
+- `sched_schedule()` 只在决定阶段持有本 CPU `rq_lock`，释放后才调用
+  `task_switch_raw()`；`on_cpu`/`wake_pending` 状态机保证同一任务不会同时在
+  CPU 上和 runqueue 中。
+- 等待队列/mutex 到 `rq_lock` 的锁顺序固定为 condition lock -> target
+  `rq_lock`；timer tick 只扫描本 CPU sleepq，不获取 wait queue/mutex 锁；超时
+  后由等待者醒来时自己摘除可能残留的 `wait_node`。
+- BSP 在启动 AP 前用 PIT 标定 LAPIC timer 一次，AP 复用标定值（避免多个 CPU
+  并发使用 PIT）；阶段 1a/2–6 的单核 selftest 仍让 AP 走阶段 1a direct idle，
+  normal 启动和 `selftest=smp` 才在 AP 上启动 scheduler/timer。
+- `make test-smp`/`test-smp-matrix` 验收 SMP=2/4（另手工跑了 SMP=8）：每 CPU
+  pinned worker、跨 CPU spinlock 计数、真实阻塞后的跨核 wait 唤醒与 IPI 计数、
+  双 CPU mutex read-yield-write，以及每 CPU timer tick 检查。
+
+阶段 7a 的公平调度、7c 的迁移/负载均衡和其他多调度类等尚未开始；本次只把
+7b 中调度/唤醒所需的基础提前实现，没有迁移、负载均衡或 fair 调度。阶段
+1a/2/3/4/5/6 的单核 selftest 仍保持 AP direct idle（阶段 2–6 固定 SMP=1）；
+normal 启动和 SMP bridge 模式下每个 CPU 都有 scheduler/idle/timer。
 
 ## 已知限制
 
-- `SMP` 是编译期配置；每个 SMP 值使用独立构建目录 `build/smp<N>/`。
+- `SMP` 是编译期配置（`MAX_CPUS=8`）；每个 SMP 值使用独立构建目录
+  `build/smp<N>/`。
 - AP 启动假设 firmware 暴露的 LAPIC ID 为 `0..N-1`，且等于逻辑 CPU 编号。
   没有解析 ACPI MADT/MP table；非默认 QEMU 拓扑或非 0 BSP APIC ID 不保证可用。
-- 只有固定 IPI；LAPIC timer 只在 BSP 的正常/阶段 4/阶段 5/阶段 6 测试路径
-  启动，阶段 1a/2/3 的 selftest 路径仍保持 timer masked；LINT0/LINT1/APIC error 与
-  legacy 8259 PIC 仍 masked。PIT 用于 BSP 的启动延时、超时轮询和 timer
+- 只有固定向量的 IPI：`0xF0` 普通 IPI 与 `0xF1` reschedule IPI；没有通用
+  IPI/vector 分配。LAPIC timer 在阶段 4/5/6、normal 和 SMP bridge 的 BSP 上
+  启动，在 normal 和 SMP bridge 的 AP 上也启动；阶段 1a/2/3 selftest 与阶段
+  2–6 的 AP 仍保持 timer masked/direct idle。LINT0/LINT1/APIC error 与 legacy
+  8259 PIC 仍 masked。PIT 用于 BSP 启动延时、超时轮询和一次性 timer 标定；
+  AP 复用 BSP 的 ticks/interrupt，假设各 CPU LAPIC timer 频率相同，不做 per-AP
   标定。
-- BSP 正常启动完成后，boot task 作为 CPU0 的 idle task 进入 `cpu_idle_loop()`；
-  timer 正常产生 tick，trap 返回路径在 idle 中消费 `need_resched`。阶段 1a
-  selftest 的 idle 验证仍由 BSP 的一次 `sti; hlt` 唤醒 + AP 的 idle 计数
-  组成。AP 仍没有 scheduler task/timer。
+- 正常启动完成后，CPU0 的 boot task 作为 idle task 进入 `cpu_idle_loop()`，
+  trap 返回路径在 idle 中消费 `need_resched`；normal/SMP bridge 的每个 AP
+  也有自己的 scheduler、静态 idle task 和 timer。阶段 1a selftest 的 idle
+  验证仍由 BSP 的一次 `sti; hlt` 唤醒 + AP 的 idle 计数组成。
 - 没有 TSS/IST、用户态、每任务地址空间；除 `#BP` 外的异常都按 fatal 处理。
 - 低地址 `0x7000..0x7FFF` 被 AP trampoline/mailbox 占用；未来分配器必须避开。
 - GDT/页表/IDT 目前是共享的全局结构；没有每 CPU 的 TSS 或页表。
-- **阶段 4/5/6 的 scheduler/timer 仍只在 CPU0/BSP 上初始化，验收限定 SMP=1**；
-  AP 仍运行阶段 1a 的 direct idle loop，没有每个 AP 的 task idle、timer、
-  任务迁移或 SMP 调度。
+- 调度器仍是 per-CPU FIFO；没有公平/RT/多调度类，没有任务迁移、负载均衡、
+  工作窃取或 CPU hotplug。`cpu_affinity` 在创建时固定，没有
+  `task_set_affinity`。阶段 2–6 的单核验收仍限定 SMP=1/CPU0；阶段 1a
+  的 AP 保持 direct idle。
 - 上下文切换本身只保存 callee-saved GPR/RSP；不保存 FPU/SIMD。调度器在公共
   入口保存/恢复调用点的中断 flags；timer trap 的 RFLAGS 由 trap frame/IRETQ
   恢复。新任务以 IF=1 启动，任务入口不得返回；阻塞/等待已在阶段 6 实现，
   仍没有 task exit/join。
-- 任务池和栈都是静态的；CPU0 的 idle task 就是 boot task（使用 boot stack），
-  没有单独的 idle task 和独立 idle 栈。阶段 3 在 idle task 当前且 runqueue
-  为空时验证了 idle 回退；阶段 6 增加了 BLOCKED 路径，task exit 仍未实现。
-- timer 抢占目前只在 BSP 上；没有 per-AP timer、tickless、
-  need_resched IPI 或迁移。
-- 等待队列和 mutex 只在单核上验收，没有跨 CPU 唤醒、IPI 唤醒、`rq_lock`
-  或 SMP 迁移；一个任务只有一个 `wait_node`，同一时刻只能挂在一个 wait queue
-  或 mutex 等待表上。mutex 不支持递归、PI、超时或乐观自旋；wait queue 回调
-  必须短小且不能睡眠/再取其他锁。timer tick 目前扫描全部 8 个静态任务槽来
-  处理超时（没有单独的 sleep list/timer wheel）。
+- 任务池和栈都是静态的（`MAX_TASKS=16`）；CPU0 的 idle task 就是 boot task
+  （使用 boot stack），AP 使用各自的静态 idle task 和 AP 栈。任务槽分配、任务
+  创建/退出回收都没有全局锁；当前任务只在 BSP 创建，跨 CPU 并发创建/退出
+  之前需要补 `task_pool` 锁和退出/回收机制。
+- timer 抢占现在是每 CPU 的；仍没有 tickless、timer wheel 或任务迁移。
+  每个 CPU 只处理本 CPU 的 sleepq；阶段 1a/2/3 selftest 和阶段 2–6 的单核
+  AP 路径不启用 AP timer。
+- 等待队列和 mutex 已做 SMP=2/4/8 的真实跨 CPU 验收，但一个任务仍只有一个
+  `wait_node`，同一时刻只能挂在一个 wait queue 或 mutex 等待表上；mutex 不支持
+  递归、PI、超时或乐观自旋；wait queue 回调必须短小且不能睡眠/再取锁。
+  timer tick 不获取 wait queue/mutex 锁；被超时唤醒的任务在重新运行后才会
+  从 wait queue 摘除残留的 `wait_node`。
 - console 使用正式 irqsave spinlock（本地关中断 + `preempt_disable`），
   一次公共输出调用串行化；锁不可重入，timer/IPI ISR 不得打印。异步
   log/ring buffer 仍是更后面的可选演进。
-- spinlock/preempt 语义目前只在单核验收；跨 CPU 的真正原子性、内存顺序和
-  run queue 锁（`rq_lock`）按计划留到 7b。尚无 `spin_trylock`、锁顺序检查
-  或优先级继承。
-- 未引入 `preempt_schedule_depth`：trap 返回在 IF=0 下进入调度，
-  `preempt_enable()` 也在调用 `sched_schedule()` 前关本地中断，阶段 6 的
-  `task_block()` 同样在 IF=0 下切换；当前单核路径不依赖调度重入深度。后续
-  SMP/新调度入口需要时再补 per-task depth。
+- spinlock/preempt 语义已用跨 CPU 共享计数、跨 CPU mutex 和 SMP=2/4/8 验收；
+  仍没有 `spin_trylock`、锁顺序检查、ticket lock 公平性或优先级继承。当前锁
+  顺序契约是 condition mutex/waitqueue lock -> target `rq_lock`；timer 只取
+  本 CPU `rq_lock`。
+- 未引入 `preempt_schedule_depth`：当前调度入口在 IF=0 下进入
+  `sched_schedule()`，状态由 per-task `preempt_count`、本地 IF 和每 CPU
+  `rq_lock` 保护；后续公平调度/更多抢占入口可能需要补 per-task depth。
 
 ## 构建、运行与测试
 
@@ -220,12 +253,15 @@ make test-phase3           # 阶段 3 协作式调度器（必须 SMP=1）
 make test-phase4           # 阶段 4 timer/trap 抢占 + console 锁（必须 SMP=1）
 make test-phase5           # 阶段 5 spinlock/preempt_count（必须 SMP=1）
 make test-phase6           # 阶段 6 block/wait/mutex（必须 SMP=1）
+make test-smp SMP=4        # SMP bridge（SMP>=2；也可 2/8）
+make test-smp-matrix       # 默认 SMP=2,4 依次跑 SMP bridge
 make test-matrix           # SMP=1,2,4 依次跑阶段 1a 的 selftest
 make clean
 ```
 
-`make run` 会启动所有 CPU：每核打印自己的 APIC ID，BSP 打印 online 总数，
-随后所有核进入 idle（`sti; hlt`）；没有 selftest 时不会主动退出。
+`make run` 会启动所有 CPU：每核打印自己的 APIC ID，BSP 打印 online 总数；
+normal 模式下每个 AP 也会初始化 scheduler/idle/timer，随后所有核进入 idle
+（`sti; hlt`）；没有 selftest 时不会主动退出。
 
 `make test` 通过 cmdline 中的 `selftest=boot-serial` 触发阶段 1a 验收，要求：
 
@@ -308,6 +344,25 @@ make clean
 `test-phase6` 同样显式拒绝 `SMP!=1`。原始日志：
 `logs/phase6-block-smp1.log`。
 
+`make test-smp` 通过 cmdline 中的 `selftest=smp` 触发 SMP bridge 验收，Makefile
+要求 `SMP>=2`；`test-smp-matrix` 默认依次跑 SMP=2 和 SMP=4，SMP=8 可手动跑
+（本阶段已额外验证）。要求：
+
+- `smp: online=N/N`，每个 CPU 的 online 行；
+- `smp: cpus=N stress=... mutex=... resched1=...` 统计行；
+- `TEST PASS: smp-affinity`：每 CPU 一个 pinned stress worker 和 CPU0 controller，
+  worker 在入口校验 `sched_current()->cpu_affinity == this_cpu()->cpu_index`；
+- `TEST PASS: smp-spinlock`：每 CPU 用普通 spinlock 累加共享计数，最终计数等于
+  `N × 20000`；
+- `TEST PASS: smp-ipi-wake`：CPU1 的 wake worker 真正进入 BLOCKED 且 off-CPU 后，
+  CPU0 才 signal；CPU1 的 `resched_ipi_count` 必须增加，worker 随后完成；
+- `TEST PASS: smp-mutex`：两个 CPU 上的 worker 在 mutex 内做 read-yield-write，
+  最终计数等于 `2 × 128`，并检查 mutex owner/waiter/lock 一致；
+- 还检查每 CPU timer tick 非零、idle/task 栈 canary、controller 当前上下文和
+  AP/LAPIC timer 状态；
+- 标记：`TEST PASS: smp-affinity`、`smp-spinlock`、`smp-ipi-wake`、`smp-mutex`、
+  `smp`；QEMU 退出码为 1；不能包含 `PANIC:`。
+
 ## 目录
 
 ```text
@@ -317,8 +372,8 @@ include/                 公共契约头（cpu/sched/task/list/trap/lapic/timer/
 driver/                  串口驱动
 kernel/                  cpu、preempt、timer、sched、task、waitqueue、mutex、console、panic、main
 lib/                     最小 string/mem 函数
-tests/                   selftest 任务（task/sched/preempt/lock/wait）与 QEMU harness
-docs/adr/                设计决策（0001 启动；0002 SMP；0003 console 锁时机；0004 task switch；0005 协作调度；0006 timer/抢占；0007 抢占控制/spinlock；0008 睡眠/等待队列/mutex）
+tests/                   selftest 任务（task/sched/preempt/lock/wait/smp）与 QEMU harness
+docs/adr/                设计决策（0001 启动；0002 SMP；0003 console 锁时机；0004 task switch；0005 协作调度；0006 timer/抢占；0007 抢占控制/spinlock；0008 睡眠/等待队列/mutex；0009 SMP 调度基础）
 docs/stage-logs/         阶段日志（实现、失败、修复、观察）
 logs/                    里程碑原始测试日志快照
 ```
@@ -329,30 +384,41 @@ logs/                    里程碑原始测试日志快照
 - 编译关闭 red zone、SSE/MMX/x87，避免内核隐式依赖 FPU/SIMD 上下文。
 - 手写汇编只在 `arch/x86_64/`；通用 C 代码不写 inline asm。
 - 所有 per-CPU 状态都在 `struct cpu`，通过 `this_cpu()`（GS 基址）访问；
-  不允许为了方便改成全局变量。阶段 3 的 current/idle/run queue、阶段 4 的
-  irq_depth/need_resched/timer_ticks/trap_sched_count 也在其中；阶段 5 的
+  不允许为了方便改成全局变量。current/idle/run queue、`rq_lock`/sleepq、阶段 4 的
+  irq_depth/need_resched/timer_ticks/trap_sched_count/resched_ipi_count 都在其中；
   preempt_count 则相反，必须放在 `struct task`，任务切换后跟随任务。
-- 任务状态和 run queue 归属唯一：非 idle 的 READY 任务通过 `task.run_node`
-  挂在 per-CPU `list_t` 上，RUNNING 任务不在队列上，idle task 永不入队；
-  调度器只通过 `task_switch_raw()` 切换，任务状态由调度器维护。
-- 中断入口只做计数/EOI、处理 tick 超时、设置 `need_resched` 或 panic，不在
-  ISR 内切换；trap 返回钩子消费 `need_resched`，`sched_schedule()` 拒绝 IRQ
-  context。timer ISR 的 `task_sleep_tick()` 可以摘除 waiter/唤醒任务，但绝不
-  调用调度器。
+- 每个任务固定 `cpu_affinity`，创建时选定，暂不迁移；任务状态、`on_cpu`/
+  `wake_pending`、run queue 和 sleepq 归属由所属 CPU 的 `rq_lock` 保护。非 idle
+  的 READY 任务通过 `task.run_node` 挂在 per-CPU `list_t` 上，RUNNING 任务不在
+  队列上，idle task 永不入队；调度器只通过 `task_switch_raw()` 切换。
+- `sched_schedule()` 只持有本 CPU 的 `rq_lock` 做决定，释放后才切换；`spin_unlock`
+  对旧 current 的 preempt_count 生效，因此必须先释放 `rq_lock`，再发布新的
+  `cpu->current`。远端 enqueue/unblock 锁目标 CPU 的 `rq_lock`，设置其
+  `need_resched`，必要时发 reschedule IPI（`0xF1`）；不做远端栈/寄存器改写。
+- 中断入口只做计数/EOI、处理本 CPU sleepq 的超时、设置 `need_resched` 或 panic，
+  不在 ISR 内切换；trap 返回钩子消费 `need_resched`，`sched_schedule()` 拒绝 IRQ
+  context。timer ISR 的 `task_sleep_tick()` 不获取 wait queue/mutex 锁，也不调用
+  调度器；被唤醒的等待者自己清理可能残留的 `wait_node`。
 - 锁对象不保存 IRQ flags；irqsave 的 flags 必须在调用点局部变量中。
   `sched_schedule()` 拒绝 IRQ context 和 preempt_count != 0，spinlock 持锁
-  期间不得睡眠/让出。
+  期间不得睡眠/让出。SMP 锁顺序：wait-queue/mutex condition lock ->
+  target `rq_lock`；timer 只取本 CPU `rq_lock`。
 - console 的一次公共输出调用由 irqsave spinlock 串行化；ISR 不得打印，锁不可重入。
   任何使用 console 锁/`this_cpu()` 的路径之前都必须先初始化 per-CPU GS。
 - 阻塞原语入口统一调用 `task_assert_can_block()`：IRQ、持锁/关中断、idle、
-  非 RUNNING 状态都 panic。条件检查、wait_node 入队和 state=BLOCKED 必须由
-  同一个 wait-queue/mutex 锁保护；唤醒方用同一锁更新条件并唤醒。wait queue
+  非 RUNNING 状态都 panic。条件检查、wait_node 入队、state=BLOCKED 和可选的
+  sleepq 入队由同一个 wait-queue/mutex 锁保护，并在持该锁时通过
+  `task_prepare_block()` 取本地 `rq_lock`；唤醒方用同一条件锁更新条件、摘除
+  wait_node 并调用 `task_unblock()`，由它在目标 `rq_lock` 下完成唤醒。wait queue
   回调在锁内执行，禁止睡眠、阻塞或再取锁。
+- AP 的 scheduler/idle/timer 由 `smp_set_ap_scheduler()` 在 BSP 启动 AP 前决定；
+  BSP 的 LAPIC timer 标定必须发生在 AP 启动之前。阶段 1a/2–6 单核 selftest 走
+  AP direct idle，normal 与 SMP bridge 走 AP scheduler。
 - 每个小阶段先写清契约和验收，再实现；改 SMP 等编译配置必须用独立构建目录，
   不能复用不同配置的 `.o`。对象名保留 `.c`/`.S` 扩展，避免同名 C/汇编碰撞。
 - 协作更新（2026-12-15）：用户明确让 AI 继续写实现、由用户审查；
-  原计划中 switch/调度器/锁由用户先写的默认分工对阶段 2/3/4/5/6 放宽。阶段日志中
-  列出了审查问题和契约。console 锁已按 ADR 0003 在阶段 4 启用 timer 前引入，
-  并在阶段 5 迁移到正式 irqsave spinlock。selftest 源码当前位于 `tests/`；
+  原计划中 switch/调度器/锁由用户先写的默认分工对阶段 2/3/4/5/6 及 SMP 基础放宽。
+  阶段日志中列出了审查问题和契约。console 锁已按 ADR 0003 在阶段 4 启用 timer
+  前引入，并在阶段 5 迁移到正式 irqsave spinlock。selftest 源码当前位于 `tests/`；
   提交 `15d7288` 从 `kernel/` 移入，旧阶段日志中的 `kernel/*_selftest.c` 是
   移动前路径。

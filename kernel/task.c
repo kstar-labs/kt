@@ -8,10 +8,9 @@
 #include "timer.h"
 #include "trap.h"
 #include "types.h"
-#include "waitqueue.h"
 
 #define TASK_STACK_SIZE 16384U
-#define MAX_TASKS       8U
+#define MAX_TASKS       16U
 #define TASK_STACK_CANARY 0x5A5A5A5A5A5A5A5AULL
 
 _Static_assert(offsetof(struct task, sp) == 0,
@@ -25,6 +24,7 @@ extern uint8_t boot_stack_top[];
 struct task task_boot;
 
 static struct task task_pool[MAX_TASKS];
+static struct task ap_idle_tasks[MAX_CPUS];
 static uint8_t task_stacks[MAX_TASKS][TASK_STACK_SIZE] ALIGNED(16);
 static uint32_t next_task_id = 1U;
 
@@ -43,10 +43,12 @@ void task_init_boot(void)
     task_boot.on_cpu = true;
     task_boot.wake_pending = false;
     list_node_init(&task_boot.run_node);
+    list_node_init(&task_boot.sleep_node);
     list_node_init(&task_boot.wait_node);
     task_boot.wait_queue = NULL;
     task_boot.wait_timed = false;
     task_boot.wait_deadline = 0U;
+    task_boot.cpu_affinity = 0U;
     task_boot.entry = NULL;
     task_boot.arg = NULL;
     task_boot.id = 0U;
@@ -54,12 +56,15 @@ void task_init_boot(void)
     task_write_canary(&task_boot);
 }
 
-struct task *task_create(void (*entry)(void *), void *arg, const char *name)
+struct task *task_create_on(uint32_t cpu, void (*entry)(void *), void *arg,
+                            const char *name)
 {
     struct task *task = NULL;
 
     if (entry == NULL)
-        panic("task_create: null entry");
+        panic("task_create_on: null entry");
+    if (cpu >= CONFIG_SMP_CPUS || cpu >= MAX_CPUS)
+        panic("task_create_on: invalid cpu %u", cpu);
 
     for (uint32_t i = 0; i < MAX_TASKS; i++) {
         if (task_pool[i].state == TASK_STATE_NEW) {
@@ -80,7 +85,9 @@ struct task *task_create(void (*entry)(void *), void *arg, const char *name)
     task->preempt_count = 0U;
     task->on_cpu = false;
     task->wake_pending = false;
+    task->cpu_affinity = cpu;
     list_node_init(&task->run_node);
+    list_node_init(&task->sleep_node);
     list_node_init(&task->wait_node);
     task->wait_queue = NULL;
     task->wait_timed = false;
@@ -89,6 +96,44 @@ struct task *task_create(void (*entry)(void *), void *arg, const char *name)
     task_write_canary(task);
     arch_task_init_context(task);
     task->state = TASK_STATE_READY;
+    return task;
+}
+
+struct task *task_create(void (*entry)(void *), void *arg, const char *name)
+{
+    return task_create_on(this_cpu()->cpu_index, entry, arg, name);
+}
+
+struct task *task_init_ap_idle(uint32_t cpu, uintptr_t stack_low,
+                               uintptr_t stack_high)
+{
+    struct task *task;
+
+    if (cpu == 0U || cpu >= CONFIG_SMP_CPUS || cpu >= MAX_CPUS)
+        panic("task_init_ap_idle: invalid cpu %u", cpu);
+    if (stack_low == 0U || stack_high <= stack_low)
+        panic("task_init_ap_idle: invalid stack bounds");
+
+    task = &ap_idle_tasks[cpu];
+    task->sp = 0U;
+    task->stack_low = stack_low;
+    task->stack_high = stack_high;
+    task->state = TASK_STATE_RUNNING;
+    task->preempt_count = 0U;
+    task->on_cpu = true;
+    task->wake_pending = false;
+    task->cpu_affinity = cpu;
+    list_node_init(&task->run_node);
+    list_node_init(&task->sleep_node);
+    list_node_init(&task->wait_node);
+    task->wait_queue = NULL;
+    task->wait_timed = false;
+    task->wait_deadline = 0U;
+    task->entry = NULL;
+    task->arg = NULL;
+    task->id = 0x80000000U | cpu;
+    task->name = "ap-idle";
+    task_write_canary(task);
     return task;
 }
 
@@ -178,6 +223,38 @@ void task_assert_can_block(const char *who)
         panic("%s: blocking with interrupts disabled", who);
 }
 
+void task_prepare_block(list_t *wait_list, struct wait_queue *wq, bool timed,
+                        uint32_t deadline)
+{
+    struct cpu *cpu = this_cpu();
+    struct task *cur = cpu->current;
+
+    if (wait_list == NULL)
+        panic("task_prepare_block: null wait list");
+    if (cur == NULL)
+        panic("task_prepare_block: no current task");
+    if (cur->cpu_affinity != cpu->cpu_index)
+        panic("task_prepare_block: task %u affinity mismatch", cur->id);
+
+    spin_lock(&cpu->rq_lock);
+    if (cur->state != TASK_STATE_RUNNING)
+        panic("task_prepare_block: task %u is not RUNNING", cur->id);
+    if (list_contains(wait_list, &cur->wait_node))
+        panic("task_prepare_block: task %u already on wait list", cur->id);
+    if (list_contains(&cpu->sleepq, &cur->sleep_node))
+        panic("task_prepare_block: task %u already on sleep queue", cur->id);
+
+    cur->state = TASK_STATE_BLOCKED;
+    cur->wake_pending = false;
+    cur->wait_queue = wq;
+    cur->wait_timed = timed;
+    cur->wait_deadline = timed ? deadline : 0U;
+    list_insert_last(wait_list, &cur->wait_node);
+    if (timed)
+        list_insert_last(&cpu->sleepq, &cur->sleep_node);
+    spin_unlock(&cpu->rq_lock);
+}
+
 void task_block(void)
 {
     struct cpu *cpu = this_cpu();
@@ -197,9 +274,10 @@ void task_block(void)
         panic("task_block: blocking with interrupts disabled");
 
     /*
-     * A wakeup or a timer trap-return may already have scheduled this task
-     * away and brought it back before it reaches this call.  In that case
-     * there is nothing left to sleep for; the caller rechecks its condition.
+     * A wakeup or a trap-return may already have scheduled this task away
+     * and brought it back before it reaches this call; then it is RUNNING
+     * and there is nothing left to sleep for.  A wake_pending recorded while
+     * still on_cpu is resolved by sched_schedule() under the local rq_lock.
      */
     if (cur->state == TASK_STATE_RUNNING)
         return;
@@ -208,47 +286,19 @@ void task_block(void)
               (uint32_t)cur->state);
 
     flags = arch_irq_save();
-    if (cur->state == TASK_STATE_BLOCKED) {
-        if (cur->wake_pending) {
-            /* Woken while still on_cpu before the actual switch. */
-            cur->wake_pending = false;
-            cur->state = TASK_STATE_RUNNING;
-        } else {
-            sched_schedule();
-        }
-    } else if (cur->state != TASK_STATE_RUNNING) {
+    if (cur->state == TASK_STATE_BLOCKED)
+        sched_schedule();
+    else if (cur->state != TASK_STATE_RUNNING)
         panic("task_block: task %u entered state %u", cur->id,
               (uint32_t)cur->state);
-    }
     arch_irq_restore(flags);
 }
 
 void task_unblock(struct task *task)
 {
-    struct cpu *cpu = this_cpu();
-    uint64_t flags;
-
     if (task == NULL)
         panic("task_unblock: null task");
-
-    flags = arch_irq_save();
-    if (task->state != TASK_STATE_BLOCKED) {
-        arch_irq_restore(flags);
-        return;
-    }
-
-    if (task->on_cpu) {
-        if (task != cpu->current)
-            panic("task_unblock: on_cpu task %u is not current", task->id);
-        task->wake_pending = true;
-    } else {
-        task->wake_pending = false;
-        task->state = TASK_STATE_READY;
-        sched_enqueue(task);
-    }
-
-    atomic_store_release_u32(&cpu->need_resched, 1U);
-    arch_irq_restore(flags);
+    sched_unblock(task);
 }
 
 void task_sleep_ticks(uint32_t ticks)
@@ -264,21 +314,30 @@ void task_sleep_ticks(uint32_t ticks)
     cpu = this_cpu();
     cur = cpu->current;
     flags = arch_irq_save();
+    spin_lock(&cpu->rq_lock);
     if (cur->state != TASK_STATE_RUNNING)
         panic("task_sleep_ticks: task %u is not RUNNING", cur->id);
+    if (list_contains(&cpu->sleepq, &cur->sleep_node))
+        panic("task_sleep_ticks: task %u already sleeping", cur->id);
 
     cur->wait_queue = NULL;
     cur->wait_timed = true;
     cur->wait_deadline = atomic_load_acquire_u32(&cpu->timer_ticks) + ticks;
     cur->wake_pending = false;
     cur->state = TASK_STATE_BLOCKED;
+    list_insert_last(&cpu->sleepq, &cur->sleep_node);
+    spin_unlock(&cpu->rq_lock);
     arch_irq_restore(flags);
 
     task_block();
 
     flags = arch_irq_save();
+    spin_lock(&cpu->rq_lock);
+    if (list_contains(&cpu->sleepq, &cur->sleep_node))
+        panic("task_sleep_ticks: task %u left on sleep queue", cur->id);
     cur->wait_timed = false;
     cur->wait_deadline = 0U;
+    spin_unlock(&cpu->rq_lock);
     arch_irq_restore(flags);
 }
 
@@ -286,19 +345,21 @@ void task_sleep_tick(void)
 {
     struct cpu *cpu = this_cpu();
     uint32_t now = atomic_load_acquire_u32(&cpu->timer_ticks);
+    uint64_t flags;
+    list_node_t *node;
 
-    for (uint32_t i = 0; i < MAX_TASKS; i++) {
-        struct task *task = &task_pool[i];
+    flags = arch_irq_save();
+    spin_lock(&cpu->rq_lock);
+    node = list_first(&cpu->sleepq);
+    while (node != NULL) {
+        list_node_t *next = list_node_next(node);
+        struct task *task = list_node_parent(node, struct task, sleep_node);
 
-        if (task->state != TASK_STATE_BLOCKED || !task->wait_timed)
-            continue;
-        if (!timer_tick_reached(now, task->wait_deadline))
-            continue;
-
-        if (task->wait_queue != NULL)
-            wait_queue_detach_waiter(task);
-        task->wait_timed = false;
-        task->wait_deadline = 0U;
-        task_unblock(task);
+        if (task->wait_timed &&
+            timer_tick_reached(now, task->wait_deadline))
+            sched_wake_locked(cpu, task);
+        node = next;
     }
+    spin_unlock(&cpu->rq_lock);
+    arch_irq_restore(flags);
 }

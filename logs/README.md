@@ -23,3 +23,7 @@
   持锁时不抢占、irqsave 暂停本地 tick 与恢复后 pending IRQ、console 锁迁移验收。
 - `phase6-block-smp1.log`：阶段 6 的 BLOCKED/wait queue、tick 超时、
   wake-before-block、128 轮生产/消费和 mutex 竞争验收。
+- `smp-bridge-smp{2,4,8}.log`：SMP bridge 的每 CPU affinity、跨 CPU
+  spinlock、真实阻塞后的跨核 wait/IPI 唤醒和双 CPU mutex 验收。
+- `smp-bridge-idle-smp{1,4,8}.log`：normal 多核启动（每 AP 启动
+  scheduler/idle/timer）后进入 idle 的串口输出。

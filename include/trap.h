@@ -41,6 +41,7 @@ struct trap_frame {
 #define TRAP_VECTOR_BREAKPOINT 3U
 #define TRAP_VECTOR_TIMER      0x20U
 #define TRAP_VECTOR_IPI        0xF0U
+#define TRAP_VECTOR_RESCHED    0xF1U
 #define TRAP_VECTOR_SPURIOUS   0xFFU
 
 void idt_init(void);

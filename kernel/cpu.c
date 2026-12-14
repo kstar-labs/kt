@@ -5,6 +5,9 @@
 #include "console.h"
 #include "lapic.h"
 #include "panic.h"
+#include "sched.h"
+#include "task.h"
+#include "timer.h"
 #include "trap.h"
 #include "wait.h"
 
@@ -15,6 +18,7 @@ _Static_assert(offsetof(struct cpu, self) == 0,
 #define AP_ONLINE_TIMEOUT_MS 1000U
 
 struct cpu cpus[MAX_CPUS];
+static uint32_t ap_scheduler_enabled;
 
 /*
  * APs use slots 1..CONFIG_SMP_CPUS-1; slot 0 is unused because the BSP
@@ -23,9 +27,24 @@ struct cpu cpus[MAX_CPUS];
  */
 static uint8_t ap_stacks[CONFIG_SMP_CPUS][AP_STACK_SIZE] ALIGNED(16);
 
+static uintptr_t ap_stack_bottom(uint32_t cpu_index)
+{
+    return (uintptr_t)&ap_stacks[cpu_index][0];
+}
+
 static uintptr_t ap_stack_top(uint32_t cpu_index)
 {
     return (uintptr_t)&ap_stacks[cpu_index][AP_STACK_SIZE];
+}
+
+void smp_set_ap_scheduler(bool enable)
+{
+    atomic_store_release_u32(&ap_scheduler_enabled, enable ? 1U : 0U);
+}
+
+static bool ap_scheduler_should_start(void)
+{
+    return atomic_load_acquire_u32(&ap_scheduler_enabled) != 0U;
 }
 
 void cpu_init_local(uint32_t cpu_index)
@@ -56,6 +75,9 @@ void cpu_init_bsp(void)
     lapic_init();
     me->apic_id = lapic_id();
 
+    /* The PIT is a global resource; calibrate once on the BSP before APs. */
+    lapic_timer_calibrate(TIMER_TICK_HZ);
+
     console_printf("cpu %u: online apic_id=%u\n", me->cpu_index, me->apic_id);
 
     atomic_store_release_u32(&me->online, 1U);
@@ -84,8 +106,16 @@ NORETURN void cpu_ap_entry(uint32_t cpu_index)
     me = this_cpu();
     me->apic_id = lapic_id();
     console_printf("cpu %u: online apic_id=%u\n", me->cpu_index, me->apic_id);
-    atomic_store_release_u32(&me->online, 1U);
 
+    if (ap_scheduler_should_start()) {
+        struct task *idle = task_init_ap_idle(cpu_index,
+                                              ap_stack_bottom(cpu_index),
+                                              ap_stack_top(cpu_index));
+        sched_init(idle);
+        timer_start();
+    }
+
+    atomic_store_release_u32(&me->online, 1U);
     cpu_idle_loop();
 }
 

@@ -3,6 +3,7 @@
 
 #include "arch.h"
 #include "list.h"
+#include "spinlock.h"
 #include "types.h"
 
 #if ARCH_X86_64
@@ -38,14 +39,19 @@ struct cpu {
     uint32_t apic_id;
 
     /*
-     * Phase 3 scheduler state.  current/idle are per-CPU task pointers;
+     * Phase 3/6 scheduler state.  current/idle are per-CPU task pointers;
      * the FIFO run queue (list of task.run_node) holds READY non-idle
-     * tasks.  The idle task is never enqueued.  All of this is initialized
-     * by sched_init().
+     * tasks.  The idle task is never enqueued.  rq_lock protects the run
+     * queue, current/idle, task state transitions owned by this CPU and
+     * the per-CPU sleep queue; sleepq contains BLOCKED tasks with active
+     * tick timeouts (task.sleep_node).  All of this is initialized by
+     * sched_init().
      */
+    spinlock_t rq_lock;
     struct task *current;
     struct task *idle_task;
     list_t runq;
+    list_t sleepq;
 
     uint32_t online;
     uint32_t self_ok;
@@ -65,6 +71,7 @@ struct cpu {
     uint32_t need_resched;
     uint32_t timer_ticks;
     uint32_t trap_sched_count;
+    uint32_t resched_ipi_count;
 };
 
 extern struct cpu cpus[MAX_CPUS];
@@ -74,6 +81,13 @@ void cpu_init_local(uint32_t cpu_index);
 
 /* Finish BSP setup after the IDT is loaded (LAPIC, APIC ID, online). */
 void cpu_init_bsp(void);
+
+/*
+ * Select whether APs initialize a scheduler + idle task + LAPIC timer.
+ * The flag must be set before smp_start_secondaries().  Single-core
+ * selftests leave it disabled so APs keep the phase 1a direct idle loop.
+ */
+void smp_set_ap_scheduler(bool enable);
 
 /* Bring up cpus[1..CONFIG_SMP_CPUS-1] and wait for each to report online. */
 void smp_start_secondaries(void);

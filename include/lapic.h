@@ -16,9 +16,16 @@ uint32_t lapic_id(void);
 bool lapic_timer_masked(void);
 
 /*
- * Calibrate and start this CPU's LAPIC timer in periodic mode at `hz`.
- * Requires IF=0 (the PIT calibration is a busy wait) and leaves the timer
- * unmasked.  The BSP starts it only after the scheduler is initialized.
+ * Calibrate the LAPIC timer once on the BSP, before APs are started.  The
+ * measured ticks/interrupt value is shared by all CPUs (same LAPIC timer
+ * frequency); APs must not use the PIT concurrently with BSP startup.
+ */
+void lapic_timer_calibrate(uint32_t hz);
+
+/*
+ * Start this CPU's LAPIC timer in periodic mode at `hz` using the calibrated
+ * ticks/interrupt.  Requires IF=0 and a prior BSP calibration; leaves the
+ * timer unmasked.
  */
 void lapic_timer_start(uint8_t vector, uint32_t hz);
 void lapic_eoi(void);

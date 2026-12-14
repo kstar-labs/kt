@@ -151,6 +151,14 @@ static void trap_handle(struct trap_frame *frame)
         return;
     }
 
+    if (vector == TRAP_VECTOR_RESCHED) {
+        me = this_cpu();
+        atomic_fetch_add_u32(&me->resched_ipi_count, 1U);
+        atomic_store_release_u32(&me->need_resched, 1U);
+        lapic_eoi();
+        return;
+    }
+
     if (vector == TRAP_VECTOR_SPURIOUS) {
         me = this_cpu();
         atomic_fetch_add_u32(&me->spurious_count, 1U);

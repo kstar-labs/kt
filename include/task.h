@@ -27,9 +27,9 @@ struct wait_queue;
 
 enum task_state {
     TASK_STATE_NEW = 0, /* free slot in the static pool / unstarted task */
-    TASK_STATE_READY,   /* runnable; normally queued on the CPU run queue */
-    TASK_STATE_RUNNING, /* currently on the CPU */
-    TASK_STATE_BLOCKED  /* sleeping; not on the CPU and not on the run queue */
+    TASK_STATE_READY,   /* runnable; normally queued on its CPU run queue */
+    TASK_STATE_RUNNING, /* currently running on its affinity CPU */
+    TASK_STATE_BLOCKED  /* sleeping; not on CPU and not on a run queue */
 };
 
 struct task {
@@ -38,9 +38,11 @@ struct task {
     uintptr_t stack_high;    /* one past the highest stack byte */
     enum task_state state;
     uint32_t preempt_count;  /* >0 disables passive preemption; per-task */
-    bool on_cpu;             /* currently the CPU's current task */
+    bool on_cpu;             /* currently the affinity CPU's current task */
     bool wake_pending;       /* woken while still on_cpu in BLOCKED state */
-    list_node_t run_node;    /* membership in the current CPU run queue */
+    uint32_t cpu_affinity;   /* 0..CONFIG_SMP_CPUS-1; pinned, no migration */
+    list_node_t run_node;    /* membership in the affinity CPU run queue */
+    list_node_t sleep_node;  /* membership in the affinity CPU sleep queue */
     list_node_t wait_node;   /* membership in a wait queue or mutex wait list */
     struct wait_queue *wait_queue; /* wait queue owning wait_node, if any */
     bool wait_timed;         /* wait_deadline is active */
@@ -71,6 +73,23 @@ void task_init_boot(void);
  * run_node unlinked; the scheduler must enqueue it before it can run.
  */
 struct task *task_create(void (*entry)(void *), void *arg, const char *name);
+
+/*
+ * Create a task pinned to cpu.  The CPU must be online and have a
+ * scheduler when the task is eventually enqueued; creation itself only
+ * initializes the descriptor.  Existing task_create() pins to the calling
+ * CPU.  There is no migration in this phase.
+ */
+struct task *task_create_on(uint32_t cpu, void (*entry)(void *), void *arg,
+                            const char *name);
+
+/*
+ * Initialize the static idle task used by an AP (cpu >= 1).  The AP calls
+ * this before sched_init(); the idle task uses the supplied AP stack bounds
+ * and is never placed on a run queue.  CPU0 uses task_boot instead.
+ */
+struct task *task_init_ap_idle(uint32_t cpu, uintptr_t stack_low,
+                               uintptr_t stack_high);
 
 /*
  * Low-level context switch used by the scheduler.
@@ -106,12 +125,25 @@ bool task_check_canary(const struct task *task);
 void task_assert_can_block(const char *who);
 
 /*
+ * Prepare the current task to block while the caller's wait-queue/mutex
+ * condition lock is held.  wait_list is the caller's waiter list (task
+ * wait_node); wq is the owning wait_queue for generic waits, or NULL for a
+ * mutex.  This sets state=BLOCKED, records optional timeout data and adds
+ * the task to the local CPU's sleep queue when timed; the caller releases
+ * its condition lock and then calls task_block().  Lock order is
+ * condition-lock -> local rq_lock.
+ */
+void task_prepare_block(list_t *wait_list, struct wait_queue *wq, bool timed,
+                        uint32_t deadline);
+
+/*
  * Schedule the current task away.  The caller must have prepared the task
  * under the wait-queue / mutex lock: state == TASK_STATE_BLOCKED, and any
  * wait_node has been inserted.  This function only performs the scheduling
  * step after that lock has been dropped.  It returns when the task is woken.
- * If a wakeup/timer raced ahead of the schedule (state already RUNNING or
- * wake_pending set), it returns without sleeping.
+ * If the task was already scheduled/woken before this call, it returns
+ * without sleeping.  A wake_pending recorded while the task is still on_cpu
+ * is resolved by the scheduler.
  */
 void task_block(void);
 
@@ -131,7 +163,7 @@ void task_unblock(struct task *task);
  */
 void task_sleep_ticks(uint32_t ticks);
 
-/* Called once per timer tick (IRQ context) to expire wait/sleep deadlines. */
+/* Called once per timer tick on each CPU to expire that CPU's sleep queue. */
 void task_sleep_tick(void);
 
 #endif /* TASK_LAB_TASK_H */

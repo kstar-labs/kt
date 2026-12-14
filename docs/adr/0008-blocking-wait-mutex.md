@@ -85,3 +85,17 @@
 - task exit/join 仍未实现；被阻塞的测试任务只能 park 等待测试结束。
 - selftest 源码现在位于 `tests/`（提交 `15d7288` 移入）；Makefile 在
   `21b5371` 跟进。历史阶段日志中的 `kernel/*_selftest.c` 是移动前路径。
+
+
+## 后续修订（SMP 基础，ADR 0009）
+
+- 此 ADR 描述阶段 6 的单核实现；SMP 基础将全局任务池超时扫描改为每 CPU
+  `sleepq`，timer tick 只取本 CPU `rq_lock`，不再获取 wait-queue 锁。超时唤醒
+  的任务在重新运行后由等待者自己摘除残留 `wait_node`。
+- `task_block()` 不再自己处理 `wake_pending` 的取消分支；wake-before-block
+  统一由调度器在 `rq_lock` 下重新入队。
+- wait queue/mutex 的阻塞准备通过 `task_prepare_block()` 在条件锁下取本地
+  `rq_lock`；唤醒方在条件锁下摘除 wait_node 后调用 `task_unblock()`，由它
+  在目标 CPU 的 `rq_lock` 下完成唤醒并必要时发送 reschedule IPI。
+- 跨 CPU 唤醒、`rq_lock` 和真实 SMP mutex 已在 `smp-bridge` 中实现，见
+  `docs/adr/0009-smp-scheduler.md`。

@@ -40,6 +40,15 @@ bool wait_queue_wait(wait_queue_t *wq, wait_condition_fn cond, void *arg,
     for (;;) {
         spin_lock_irqsave(&wq->lock, &flags);
 
+        /*
+         * A timeout wakeup leaves the waiter node in place (the tick path
+         * never takes wait-queue locks); a signal wakeup removes it.  Remove
+         * any leftover unconditionally before checking the condition again.
+         */
+        if (list_contains(&wq->waiters, &cur->wait_node))
+            list_delete(&wq->waiters, &cur->wait_node);
+        cur->wait_queue = NULL;
+
         if (cond(arg)) {
             spin_unlock_irqrestore(&wq->lock, flags);
             return true;
@@ -52,16 +61,8 @@ bool wait_queue_wait(wait_queue_t *wq, wait_condition_fn cond, void *arg,
         }
         if (cur->state != TASK_STATE_RUNNING)
             panic("wait_queue_wait: task %u is not RUNNING", cur->id);
-        if (cur->wait_queue != NULL ||
-            list_contains(&wq->waiters, &cur->wait_node))
-            panic("wait_queue_wait: task %u already waiting", cur->id);
 
-        cur->state = TASK_STATE_BLOCKED;
-        cur->wake_pending = false;
-        cur->wait_queue = wq;
-        cur->wait_timed = timed;
-        cur->wait_deadline = deadline;
-        list_insert_last(&wq->waiters, &cur->wait_node);
+        task_prepare_block(&wq->waiters, wq, timed, deadline);
         spin_unlock_irqrestore(&wq->lock, flags);
 
         task_block();
@@ -91,8 +92,6 @@ static void wait_queue_wake_one_locked(wait_queue_t *wq)
 
     waiter = list_node_parent(node, struct task, wait_node);
     waiter->wait_queue = NULL;
-    waiter->wait_timed = false;
-    waiter->wait_deadline = 0U;
     task_unblock(waiter);
 }
 
@@ -144,30 +143,5 @@ void wait_queue_signal_all(wait_queue_t *wq, wait_update_fn update, void *arg)
         update(arg);
     while (!list_is_empty(&wq->waiters))
         wait_queue_wake_one_locked(wq);
-    spin_unlock_irqrestore(&wq->lock, flags);
-}
-
-void wait_queue_detach_waiter(struct task *task)
-{
-    struct wait_queue *wq;
-    uint64_t flags;
-
-    if (task == NULL)
-        panic("wait_queue_detach_waiter: null task");
-    wq = task->wait_queue;
-    if (wq == NULL) {
-        task->wait_timed = false;
-        task->wait_deadline = 0U;
-        return;
-    }
-
-    spin_lock_irqsave(&wq->lock, &flags);
-    if (task->wait_queue == wq) {
-        if (list_contains(&wq->waiters, &task->wait_node))
-            list_delete(&wq->waiters, &task->wait_node);
-        task->wait_queue = NULL;
-    }
-    task->wait_timed = false;
-    task->wait_deadline = 0U;
     spin_unlock_irqrestore(&wq->lock, flags);
 }

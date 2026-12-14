@@ -154,8 +154,8 @@ static void mutex_worker_entry(void *arg)
  * Deterministic version of the "wakeup before the actual schedule" window:
  * prepare state+wait_node while holding the queue lock, then a separate
  * signaler removes the waiter and wakes the task while it is still on_cpu.
- * task_block() must notice wake_pending and return without sleeping or
- * losing the wakeup.
+ * task_block()/the scheduler must resolve wake_pending and return to the
+ * task without sleeping or losing the wakeup.
  */
 static void prepare_self_wake_race(struct phase6_ctx *ctx)
 {
@@ -193,8 +193,9 @@ static void test_wake_before_block(struct phase6_ctx *ctx)
     struct task *cur = sched_current();
 
     /*
-     * Round 1: the wake arrives before task_block(); task_block() must
-     * cancel the sleep and return instead of losing the wakeup.
+     * Round 1: the wake arrives before task_block(); it must enter the
+     * scheduler, have wake_pending resolved there, and return without losing
+     * the wakeup.
      */
     prepare_self_wake_race(ctx);
     task_block();

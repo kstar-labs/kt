@@ -54,6 +54,7 @@ NORETURN void kernel_main(uint32_t magic, uint32_t info_phys)
     bool phase4_selftest = str_contains(cmdline, "selftest=preempt");
     bool phase5_selftest = str_contains(cmdline, "selftest=locks");
     bool phase6_selftest = str_contains(cmdline, "selftest=block");
+    bool smp_selftest = str_contains(cmdline, "selftest=smp");
 
     /* Phase 2/3/4/5/6 selftests are deliberately single-CPU. */
     if (phase2_selftest && CONFIG_SMP_CPUS != 1U)
@@ -66,9 +67,24 @@ NORETURN void kernel_main(uint32_t magic, uint32_t info_phys)
         panic("lock selftest requires SMP=1");
     if (phase6_selftest && CONFIG_SMP_CPUS != 1U)
         panic("wait selftest requires SMP=1");
+    if (smp_selftest && CONFIG_SMP_CPUS < 2U)
+        panic("smp selftest requires SMP>=2");
+
+    /*
+     * Single-core selftests keep APs on the phase 1a direct idle loop.
+     * Normal multi-core boots and the SMP bridge start a scheduler, idle
+     * task and LAPIC timer on every AP before it reports online.
+     */
+    bool single_cpu_selftest = phase1a_selftest || phase2_selftest ||
+                               phase3_selftest || phase4_selftest ||
+                               phase5_selftest || phase6_selftest;
+    smp_set_ap_scheduler(!single_cpu_selftest || smp_selftest);
 
     cpu_init_bsp();
     smp_start_secondaries();
+
+    if (smp_selftest)
+        selftest_smp();
 
     if (phase6_selftest)
         selftest_phase6();
@@ -102,8 +118,8 @@ NORETURN void kernel_main(uint32_t magic, uint32_t info_phys)
     /*
      * Normal BSP idle path: CPU0's boot task becomes the scheduler's
      * per-CPU idle task, the LAPIC timer starts, and the idle loop owns the
-     * CPU while no runnable task exists.  APs still use their phase 1a idle
-     * loops; the scheduler/timer are not started on APs yet.
+     * CPU while no runnable task exists.  APs already have their own
+     * scheduler, AP idle task and LAPIC timer from cpu_ap_entry().
      */
     task_init_boot();
     sched_init(&task_boot);

@@ -4,17 +4,22 @@
 #include "types.h"
 
 struct task;
+struct cpu;
 
 /*
- * Phase 3 cooperative scheduler (single CPU; SMP=1), extended in phase 5
- * with per-task preempt_count enforcement and in phase 6 with BLOCKED tasks
- * and sleep/wakeup state.
+ * Phase 3 cooperative scheduler, extended in phase 5 with per-task
+ * preempt_count, phase 6 with BLOCKED/sleep state and the SMP bridge with
+ * per-CPU run-queue locks, affinity and cross-CPU wakeups.
  *
  * Contract:
- *   - scheduler state is per-CPU: current, idle_task and the FIFO run queue
- *     are all read through this_cpu();
- *   - sched_init() and sched_enqueue() require IF=0; sched_schedule() saves
- *     and restores flags itself;
+ *   - scheduler state is per-CPU: current, idle_task, the FIFO run queue and
+ *     the tick-timeout sleep queue are read through this_cpu(); each CPU's
+ *     rq_lock protects its run queue, current/idle and task state
+ *     transitions owned by that CPU;
+ *   - sched_init() requires IF=0; sched_schedule() saves/restores flags
+ *     itself and releases the rq_lock before the actual context switch;
+ *   - every task is pinned to task.cpu_affinity; sched_enqueue() enqueues on
+ *     that CPU's run queue and wakes an idle target with a reschedule IPI;
  *   - the idle task is never placed on the run queue;
  *   - RUNNING tasks are not queued; queued tasks are linked through
  *     task.run_node in the per-CPU FIFO list; BLOCKED tasks are not on the
@@ -25,32 +30,50 @@ struct task;
  *   - sched_enqueue() requires READY and !on_cpu; the idle task is never
  *     queued;
  *   - sched_schedule() saves/restores interrupt flags and rejects calls from
- *     IRQ context or from a task with preempt_count != 0; the timer ISR only
- *     accounts ticks/sleep timeouts and sets need_resched, and the trap-return
- *     hook consumes it when preemptible;
+ *     IRQ context or from a task with preempt_count != 0; the timer/tick and
+ *     reschedule IPI paths only account events and set need_resched, and the
+ *     trap-return hook consumes it when preemptible;
  *   - preempt_enable() may consume a pending need_resched after preempt_count
  *     reaches zero (with IF enabled); the trap-return hook does the same for
  *     normal timer ticks;
- *   - no task exit/join yet; blocking, wait queues and mutex are phase 6.
+ *   - no task exit/join and no migration/load balancing yet; a woken task
+ *     is placed only on its affinity CPU's run queue.
  *
  * The scheduler is initialized with the task that is already running on
- * this CPU.  In phases 3-6 that is CPU0's boot task, which becomes the
- * per-CPU idle task and runs the boot-stack idle loop after boot.
+ * this CPU.  On CPU0 that is the boot task (boot stack); on APs the SMP
+ * bridge initializes a static per-AP idle task using the AP stack.  The idle
+ * task is never queued.
  */
 
 /*
  * Initialize this CPU's scheduler.  idle_task must be the currently running
  * task, must be TASK_STATE_RUNNING and must not be on a run queue.  It
- * becomes both current and idle_task.  The run queue starts empty.
+ * becomes both current and idle_task.  The run and sleep queues start
+ * empty and the CPU's rq_lock is initialized here.
  */
 void sched_init(struct task *idle_task);
 
 struct task *sched_current(void);
 
 /*
- * Append a READY, not-yet-queued, non-idle task to this CPU's run queue.
+ * Append a READY, not-yet-queued, non-idle task to its affinity CPU's run
+ * queue.  Takes that CPU's rq_lock, sets need_resched and sends a reschedule
+ * IPI if the target is another online CPU.  The caller may hold IF either
+ * way; the function saves/restores it.
  */
 void sched_enqueue(struct task *task);
+
+/*
+ * Low-level cross-CPU wakeup of a BLOCKED task: under the target CPU's
+ * rq_lock remove its sleep-queue entry, mark READY+enqueue (or wake_pending
+ * if still on_cpu), set target need_resched and send a reschedule IPI when
+ * the target is remote.  The caller must already have removed wait_node and
+ * updated the wait condition.  Never schedules.
+ */
+void sched_unblock(struct task *task);
+
+/* As above but the target CPU's rq_lock is already held by the caller. */
+bool sched_wake_locked(struct cpu *cpu, struct task *task);
 
 /*
  * Cooperative yield: requeue the current task (unless it is idle), pick the
@@ -60,13 +83,16 @@ void sched_enqueue(struct task *task);
 void sched_yield(void);
 
 /*
- * Core scheduling point.  It may be called with IF disabled or enabled; it
- * saves flags, disables interrupts for the decision/switch, clears
- * need_resched and restores flags when this task resumes.  It must not be
- * called from IRQ context or while current->preempt_count != 0.  The current
- * task may be RUNNING (normal yield/preemption) or BLOCKED (the task_block()
- * path); a RUNNING non-idle task is requeued, a BLOCKED one stays asleep
- * unless its wake_pending flag records a wakeup that raced the switch.
+ * Core scheduling point for the current CPU.  It may be called with IF
+ * disabled or enabled; it saves flags, takes the CPU's rq_lock for the
+ * decision, releases it before task_switch_raw(), clears need_resched and
+ * restores flags when this task resumes.  It must not be called from IRQ
+ * context or while current->preempt_count != 0.  The current task may be
+ * RUNNING (normal yield/preemption) or BLOCKED (task_block()); a RUNNING
+ * non-idle task is requeued and a BLOCKED one stays asleep unless
+ * wake_pending records a wakeup that raced the switch.  A task selected from
+ * the run queue has RUNNING/on_cpu published under the same rq_lock before
+ * the lock is dropped.
  */
 void sched_schedule(void);
 

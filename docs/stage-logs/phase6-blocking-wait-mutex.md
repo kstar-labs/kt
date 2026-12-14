@@ -156,3 +156,12 @@ TEST PASS: phase6
 5. mutex 的唤醒策略（只唤醒一个、无 handoff、可被解锁者再次抢到）是否需要
    在后续阶段改进；
 6. 单核边界：跨 CPU 唤醒、`rq_lock`、SMP mutex 与 IPI 唤醒按计划留到 7b。
+
+
+---
+
+> 后续修订：阶段 6 的“扫描全部静态任务槽并取 wait-queue 锁”超时路径已在
+> `smp-bridge` 中替换为每 CPU `sleepq` + 本地 `rq_lock`；`task_block()` 的
+> `wake_pending` 取消分支也由调度器统一处理。阶段 6 的验收语义和日志保留，
+> 新锁/唤醒契约见 `docs/adr/0009-smp-scheduler.md` 和
+> `docs/stage-logs/smp-bridge.md`。

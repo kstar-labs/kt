@@ -30,6 +30,11 @@ void mutex_lock(mutex_t *mutex)
     for (;;) {
         spin_lock_irqsave(&mutex->lock, &flags);
 
+        /* A wakeup path normally removes the node; clean up defensively. */
+        if (list_contains(&mutex->waiters, &cur->wait_node))
+            list_delete(&mutex->waiters, &cur->wait_node);
+        cur->wait_queue = NULL;
+
         if (mutex->owner == NULL) {
             mutex->owner = cur;
             spin_unlock_irqrestore(&mutex->lock, flags);
@@ -39,17 +44,8 @@ void mutex_lock(mutex_t *mutex)
             panic("mutex_lock: recursive lock by task %u", cur->id);
         if (cur->state != TASK_STATE_RUNNING)
             panic("mutex_lock: task %u is not RUNNING", cur->id);
-        if (cur->wait_queue != NULL ||
-            list_contains(&mutex->waiters, &cur->wait_node))
-            panic("mutex_lock: task %u already waiting", cur->id);
 
-        cur->state = TASK_STATE_BLOCKED;
-        cur->wake_pending = false;
-        /* A mutex wait has no tick timeout and is not a generic wait queue. */
-        cur->wait_queue = NULL;
-        cur->wait_timed = false;
-        cur->wait_deadline = 0U;
-        list_insert_last(&mutex->waiters, &cur->wait_node);
+        task_prepare_block(&mutex->waiters, NULL, false, 0U);
         spin_unlock_irqrestore(&mutex->lock, flags);
 
         task_block();
@@ -81,8 +77,6 @@ void mutex_unlock(mutex_t *mutex)
         node = list_delete_first(&mutex->waiters);
         waiter = list_node_parent(node, struct task, wait_node);
         waiter->wait_queue = NULL;
-        waiter->wait_timed = false;
-        waiter->wait_deadline = 0U;
         task_unblock(waiter);
     }
     spin_unlock_irqrestore(&mutex->lock, flags);

@@ -8,6 +8,8 @@
 #   make test-phase4      run the timer/preemption selftest (SMP=1)
 #   make test-phase5      run the spinlock/preempt-control selftest (SMP=1)
 #   make test-phase6      run the blocking/wait-queue/mutex selftest (SMP=1)
+#   make test-smp         run the multi-CPU affinity/spinlock/IPI/mutex test
+#   make test-smp-matrix  run test-smp for SMP_MATRIX (default 2 4)
 #   make test-matrix      run the phase 1a selftest for TEST_SMP_MATRIX
 #   make clean
 #
@@ -67,6 +69,7 @@ C_SRCS   := \
 	tests/preempt_selftest.c \
 	tests/lock_selftest.c \
 	tests/wait_selftest.c \
+	tests/smp_selftest.c \
 	kernel/console.c \
 	kernel/panic.c \
 	kernel/main.c
@@ -86,7 +89,7 @@ QEMU_BASE := -machine q35 -enable-kvm -cpu host -smp $(SMP) -m 256M \
              -display none -no-reboot
 QEMU_RUN  := $(QEMU_BASE) -serial mon:stdio -kernel $(KERNEL_BIN)
 
-.PHONY: all kernel run test test-phase2 test-phase3 test-phase4 test-phase5 test-phase6 test-matrix clean
+.PHONY: all kernel run test test-phase2 test-phase3 test-phase4 test-phase5 test-phase6 test-smp test-smp-matrix test-matrix clean
 
 all: kernel
 
@@ -192,6 +195,34 @@ test-phase6: $(KERNEL_BIN)
 		--expect "TEST PASS: mutex" \
 		--expect "TEST PASS: phase6" \
 		--expect-cpu-lines
+
+# SMP bridge: per-CPU schedulers/timers, affinity, cross-CPU wakeups, spinlock
+# and mutex stress.  Requires SMP>=2.
+test-smp: $(KERNEL_BIN)
+	@test "$(SMP)" -ge 2 || { echo "test-smp requires SMP>=2"; exit 1; }
+	python3 tests/qemu_harness.py \
+		--qemu "$(QEMU)" \
+		--kernel "$(KERNEL_BIN)" \
+		--smp $(SMP) \
+		--timeout $(TEST_TIMEOUT) \
+		--append "selftest=smp" \
+		--log "$(BUILD_DIR)/test-smp.log" \
+		--expect "boot: BSP reached C" \
+		--expect "smp: online=$(SMP)/$(SMP)" \
+		--expect-regex '^smp: cpus=[0-9]+ stress=[0-9]+ mutex=[0-9]+' \
+		--expect "TEST PASS: smp-affinity" \
+		--expect "TEST PASS: smp-spinlock" \
+		--expect "TEST PASS: smp-ipi-wake" \
+		--expect "TEST PASS: smp-mutex" \
+		--expect "TEST PASS: smp" \
+		--expect-cpu-lines
+
+SMP_MATRIX ?= 2 4
+test-smp-matrix:
+	@set -e; for n in $(SMP_MATRIX); do \
+		echo "=== smp bridge: SMP=$$n ==="; \
+		$(MAKE) --no-print-directory test-smp SMP=$$n; \
+	done
 
 # Phase 2 context-switch selftest.  Its task pool/boot task are single-CPU;
 # use the default SMP=1 build.

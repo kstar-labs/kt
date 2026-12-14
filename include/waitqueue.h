@@ -18,7 +18,9 @@ typedef void (*wait_update_fn)(void *arg);
  *
  * The lost-wakeup rule is: condition check + wait_node insertion +
  * state=BLOCKED happen while holding the same lock that the signaler uses
- * for its condition update.  Signalers should use wait_queue_signal_*()
+ * for its condition update (the insertion/state step additionally takes the
+ * local CPU rq_lock through task_prepare_block()).  Signalers should use
+ * wait_queue_signal_*()
  * (condition update + wake in one lock domain); wait_queue_update() and
  * wait_queue_wake_*() are available when those steps are deliberately split.
  */
@@ -65,12 +67,5 @@ void wait_queue_signal_all(wait_queue_t *wq, wait_update_fn update, void *arg);
  */
 void wait_queue_wake_one(wait_queue_t *wq);
 void wait_queue_wake_all(wait_queue_t *wq);
-
-/*
- * Timer-timeout helper: detach a BLOCKED task from its wait queue (if any)
- * and clear its timeout fields.  Does not make the task runnable; the tick
- * path follows with task_unblock().  Callable from IRQ context.
- */
-void wait_queue_detach_waiter(struct task *task);
 
 #endif /* TASK_LAB_WAITQUEUE_H */

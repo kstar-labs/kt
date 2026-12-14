@@ -33,6 +33,9 @@
 
 #define LAPIC_EXPECTED_BASE 0xFEE00000ULL
 
+static uint32_t calibrated_hz;
+static uint32_t calibrated_ticks;
+
 static uint32_t lapic_read(uint32_t reg)
 {
     return mmio_read32((const volatile void *)(uintptr_t)(LAPIC_EXPECTED_BASE + reg));
@@ -81,18 +84,20 @@ bool lapic_timer_masked(void)
     return (lapic_read(LAPIC_LVT_TIMER) & LAPIC_LVT_MASKED) != 0U;
 }
 
-void lapic_timer_start(uint8_t vector, uint32_t hz)
+void lapic_timer_calibrate(uint32_t hz)
 {
     uint32_t elapsed;
     uint64_t ticks_per_interrupt;
 
     if (hz == 0U)
-        panic("lapic_timer_start: hz is zero");
+        panic("lapic_timer_calibrate: hz is zero");
     if (arch_irq_enabled())
-        panic("lapic_timer_start: interrupts must be disabled");
+        panic("lapic_timer_calibrate: interrupts must be disabled");
+    if (!lapic_timer_masked())
+        panic("lapic_timer_calibrate: timer must be masked");
 
     lapic_write(LAPIC_TIMER_DCR, LAPIC_TIMER_DIV_16);
-    lapic_write(LAPIC_LVT_TIMER, LAPIC_LVT_MASKED | (uint32_t)vector);
+    lapic_write(LAPIC_LVT_TIMER, LAPIC_LVT_MASKED);
 
     /* Calibrate against the PIT: measure the 32-bit counter over 10 ms. */
     lapic_write(LAPIC_TIMER_ICR, 0xFFFFFFFFU);
@@ -101,7 +106,7 @@ void lapic_timer_start(uint8_t vector, uint32_t hz)
     lapic_write(LAPIC_TIMER_ICR, 0U);
 
     if (elapsed == 0U)
-        panic("lapic_timer_start: calibration produced zero ticks");
+        panic("lapic_timer_calibrate: calibration produced zero ticks");
 
     ticks_per_interrupt = ((uint64_t)elapsed * 100ULL) / (uint64_t)hz;
     if (ticks_per_interrupt == 0U)
@@ -109,7 +114,23 @@ void lapic_timer_start(uint8_t vector, uint32_t hz)
     if (ticks_per_interrupt > 0xFFFFFFFFULL)
         ticks_per_interrupt = 0xFFFFFFFFULL;
 
-    lapic_write(LAPIC_TIMER_ICR, (uint32_t)ticks_per_interrupt);
+    calibrated_hz = hz;
+    calibrated_ticks = (uint32_t)ticks_per_interrupt;
+}
+
+void lapic_timer_start(uint8_t vector, uint32_t hz)
+{
+    if (hz == 0U)
+        panic("lapic_timer_start: hz is zero");
+    if (arch_irq_enabled())
+        panic("lapic_timer_start: interrupts must be disabled");
+    if (calibrated_ticks == 0U || calibrated_hz != hz)
+        panic("lapic_timer_start: timer is not calibrated for %u Hz", hz);
+
+    lapic_write(LAPIC_TIMER_DCR, LAPIC_TIMER_DIV_16);
+    lapic_write(LAPIC_LVT_TIMER, LAPIC_LVT_MASKED | (uint32_t)vector);
+    lapic_write(LAPIC_TIMER_ICR, 0U);
+    lapic_write(LAPIC_TIMER_ICR, calibrated_ticks);
     lapic_write(LAPIC_LVT_TIMER, LAPIC_TIMER_PERIODIC | (uint32_t)vector);
 }
 
