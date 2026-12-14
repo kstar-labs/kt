@@ -27,3 +27,7 @@
   spinlock、真实阻塞后的跨核 wait/IPI 唤醒和双 CPU mutex 验收。
 - `smp-bridge-idle-smp{1,4,8}.log`：normal 多核启动（每 AP 启动
   scheduler/idle/timer）后进入 idle 的串口输出。
+- `phase7a-fair-smp1.log`：阶段 7a fair 类权重/vruntime、3 任务 1:2:1
+  固定 200-tick 窗口与 idle fallback 验收。
+- `phase7a-affinity-smp{2,4,8}.log`：READY 迁移 IPI、BLOCKED 超时
+  sleepq/deadline 重基和 running-task 迁移拒绝验收。

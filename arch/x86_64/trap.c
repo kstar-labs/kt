@@ -139,6 +139,7 @@ static void trap_handle(struct trap_frame *frame)
         me = this_cpu();
         atomic_fetch_add_u32(&me->timer_ticks, 1U);
         task_sleep_tick(); /* expire wait/sleep deadlines; never schedules */
+        sched_tick();      /* charge current task's class; never schedules */
         atomic_store_release_u32(&me->need_resched, 1U);
         lapic_eoi();
         return;

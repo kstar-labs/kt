@@ -5,6 +5,7 @@
 #include "cpu.h"
 #include "panic.h"
 #include "sched.h"
+#include "sched_class.h"
 #include "timer.h"
 #include "trap.h"
 #include "types.h"
@@ -42,6 +43,11 @@ void task_init_boot(void)
     task_boot.preempt_count = 0U;
     task_boot.on_cpu = true;
     task_boot.wake_pending = false;
+    task_boot.sched_class = &sched_class_idle;
+    task_boot.on_rq = false;
+    task_boot.weight = SCHED_WEIGHT_DEFAULT;
+    task_boot.vruntime = 0U;
+    task_boot.runtime_ticks = 0U;
     list_node_init(&task_boot.run_node);
     list_node_init(&task_boot.sleep_node);
     list_node_init(&task_boot.wait_node);
@@ -86,6 +92,11 @@ struct task *task_create_on(uint32_t cpu, void (*entry)(void *), void *arg,
     task->on_cpu = false;
     task->wake_pending = false;
     task->cpu_affinity = cpu;
+    task->sched_class = &sched_class_fair;
+    task->on_rq = false;
+    task->weight = SCHED_WEIGHT_DEFAULT;
+    task->vruntime = 0U;
+    task->runtime_ticks = 0U;
     list_node_init(&task->run_node);
     list_node_init(&task->sleep_node);
     list_node_init(&task->wait_node);
@@ -123,6 +134,11 @@ struct task *task_init_ap_idle(uint32_t cpu, uintptr_t stack_low,
     task->on_cpu = true;
     task->wake_pending = false;
     task->cpu_affinity = cpu;
+    task->sched_class = &sched_class_idle;
+    task->on_rq = false;
+    task->weight = SCHED_WEIGHT_DEFAULT;
+    task->vruntime = 0U;
+    task->runtime_ticks = 0U;
     list_node_init(&task->run_node);
     list_node_init(&task->sleep_node);
     list_node_init(&task->wait_node);

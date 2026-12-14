@@ -15,7 +15,10 @@
  *
  * Phase 4 adds timer preemption; phase 5 adds per-task preempt_count (see
  * preempt.h/spinlock.h); phase 6 adds BLOCKED tasks, wait nodes and
- * sleep-timeout state.  A task owns a kernel stack and a saved stack pointer.
+ * sleep-timeout state; phase 7a adds a scheduler-class pointer, fair weight /
+ * vruntime accounting, per-task run ticks and READY/BLOCKED
+ * task_set_affinity() support.  A task owns a kernel stack
+ * and a saved stack pointer.
  * `sp` MUST be the first field: arch/x86_64/switch.S stores the outgoing
  * context at offset 0.  The switch itself saves/restores the x86_64
  * callee-saved GPRs (rbx, rbp, r12-r15) and RSP; it runs with IF=0, so the
@@ -24,6 +27,7 @@
  * There is still no task exit/join.
  */
 struct wait_queue;
+struct sched_class;
 
 enum task_state {
     TASK_STATE_NEW = 0, /* free slot in the static pool / unstarted task */
@@ -40,8 +44,13 @@ struct task {
     uint32_t preempt_count;  /* >0 disables passive preemption; per-task */
     bool on_cpu;             /* currently the affinity CPU's current task */
     bool wake_pending;       /* woken while still on_cpu in BLOCKED state */
-    uint32_t cpu_affinity;   /* 0..CONFIG_SMP_CPUS-1; pinned, no migration */
-    list_node_t run_node;    /* membership in the affinity CPU run queue */
+    uint32_t cpu_affinity;   /* current affinity CPU; see task_set_affinity() */
+    const struct sched_class *sched_class; /* fair/idle policy object */
+    bool on_rq;              /* linked in the class run queue of cpu_affinity */
+    uint32_t weight;         /* fair-class relative weight */
+    uint64_t vruntime;       /* fair-class virtual runtime */
+    uint64_t runtime_ticks;  /* ticks charged while running (scheduler stats) */
+    list_node_t run_node;    /* upper-layer class run-queue linkage */
     list_node_t sleep_node;  /* membership in the affinity CPU sleep queue */
     list_node_t wait_node;   /* membership in a wait queue or mutex wait list */
     struct wait_queue *wait_queue; /* wait queue owning wait_node, if any */
@@ -90,6 +99,32 @@ struct task *task_create_on(uint32_t cpu, void (*entry)(void *), void *arg,
  */
 struct task *task_init_ap_idle(uint32_t cpu, uintptr_t stack_low,
                                uintptr_t stack_high);
+
+/*
+ * Change a fair task's CPU affinity.
+ *
+ * Supported states:
+ *   - READY and already queued: claim both CPU rq_locks in ascending CPU
+ *     order, dequeue from the source class queue and enqueue on target;
+ *   - READY and not queued: update affinity; a later enqueue uses target;
+ *   - BLOCKED and off-CPU: update affinity, move its active timeout from the
+ *     source CPU sleepq to target, and rebase the absolute deadline into the
+ *     target CPU's tick domain; the future wake runs on target.
+ * RUNNING/on_cpu tasks, idle tasks, invalid CPU ids, offline CPUs and CPUs
+ * without an initialized scheduler are rejected and return false.  The
+ * caller must not hold an rq_lock.  This is a READY/BLOCKED migration helper;
+ * migrating a currently running task still requires stop/remote coordination
+ * and is deliberately not supported here.
+ */
+bool task_set_affinity(struct task *task, uint32_t cpu);
+
+/*
+ * Set a fair task's relative weight (SCHED_WEIGHT_MIN..SCHED_WEIGHT_MAX).
+ * Weight only affects future tick accounting; the task is not requeued.
+ * Returns false for non-fair tasks or an offline/uninitialized target CPU.
+ * The caller must not hold an rq_lock.  Invalid weight values panic.
+ */
+bool task_set_weight(struct task *task, uint32_t weight);
 
 /*
  * Low-level context switch used by the scheduler.

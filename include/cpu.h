@@ -39,13 +39,14 @@ struct cpu {
     uint32_t apic_id;
 
     /*
-     * Phase 3/6 scheduler state.  current/idle are per-CPU task pointers;
-     * the FIFO run queue (list of task.run_node) holds READY non-idle
-     * tasks.  The idle task is never enqueued.  rq_lock protects the run
-     * queue, current/idle, task state transitions owned by this CPU and
-     * the per-CPU sleep queue; sleepq contains BLOCKED tasks with active
-     * tick timeouts (task.sleep_node).  All of this is initialized by
-     * sched_init().
+     * Phase 3/6/7a scheduler state.  current/idle are per-CPU task pointers;
+     * runq is the fair-class run queue (list of task.run_node) ordered by
+     * vruntime and holds READY non-idle tasks.  Other scheduler classes may
+     * add their own queues; task.on_rq is the generic membership flag.  The
+     * idle task is never enqueued.  rq_lock protects class queues,
+     * current/idle, task state transitions owned by this CPU and the
+     * per-CPU sleep queue; sleepq contains BLOCKED tasks with active tick
+     * timeouts (task.sleep_node).  All of this is initialized by sched_init().
      */
     spinlock_t rq_lock;
     struct task *current;

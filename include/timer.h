@@ -7,7 +7,8 @@
  * Periodic per-CPU tick policy at TIMER_TICK_HZ.  The BSP calibrates the
  * LAPIC timer once before AP bringup; every CPU then starts its own timer
  * with the calibrated ticks/interrupt.  The tick handler expires local
- * sleep-queue deadlines and sets need_resched, but never calls the scheduler.
+ * sleep-queue deadlines, calls sched_tick() for class accounting, and sets
+ * need_resched, but never calls the scheduler.
  */
 #define TIMER_TICK_HZ 1000U
 

@@ -161,3 +161,12 @@ TEST PASS: smp
 4. AP scheduler 启动模式、BSP 一次性 timer 标定、AP online 时序；
 5. 没有迁移/负载均衡/公平调度，是否同意将 7c/7a 留到后续；
 6. 任务池无全局锁、当前只在 BSP 创建任务的边界是否接受。
+
+
+---
+
+> 后续修订：阶段 7a 已在 per-CPU runqueue 之上加入 `sched_class`（fair/idle）、
+> 权重/vruntime，并加入 READY/BLOCKED 的 `task_set_affinity`。SMP bridge 的
+> rq_lock、timer、IPI、on_cpu/wake_pending 契约不变；其 selftest 在公平调度下
+> 仍通过。见 `docs/adr/0010-fair-scheduler.md` 和
+> `docs/stage-logs/phase7a-fair-affinity.md`。

@@ -141,3 +141,11 @@ TEST PASS: sched
 
 下一步是阶段 4：LAPIC timer、trap 返回调度、`need_resched`、抢占，以及
 在打开 timer 抢占前完成 console 串行化。
+
+
+---
+
+> 后续修订：阶段 7a 将 run queue 升级为 fair 类的 vruntime 排序队列，
+> `sched_schedule()` 通过类优先级表选择策略。阶段 3 没有 timer，所有 fair 任务
+> vruntime 相同，因此该阶段的等权 round-robin 验收仍保持通过；见
+> `docs/adr/0010-fair-scheduler.md`。

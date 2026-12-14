@@ -10,6 +10,9 @@
 #   make test-phase6      run the blocking/wait-queue/mutex selftest (SMP=1)
 #   make test-smp         run the multi-CPU affinity/spinlock/IPI/mutex test
 #   make test-smp-matrix  run test-smp for SMP_MATRIX (default 2 4)
+#   make test-fair        run the fair-class weight/vruntime selftest (SMP=1)
+#   make test-affinity    run the READY/BLOCKED affinity migration test (SMP>=2)
+#   make test-phase7a     run test-fair and test-affinity
 #   make test-matrix      run the phase 1a selftest for TEST_SMP_MATRIX
 #   make clean
 #
@@ -62,6 +65,8 @@ C_SRCS   := \
 	kernel/mutex.c \
 	kernel/timer.c \
 	kernel/sched.c \
+	kernel/sched_fair.c \
+	kernel/sched_idle.c \
 	tests/selftest.c \
 	kernel/task.c \
 	tests/task_selftest.c \
@@ -70,6 +75,8 @@ C_SRCS   := \
 	tests/lock_selftest.c \
 	tests/wait_selftest.c \
 	tests/smp_selftest.c \
+	tests/fair_selftest.c \
+	tests/affinity_selftest.c \
 	kernel/console.c \
 	kernel/panic.c \
 	kernel/main.c
@@ -89,7 +96,7 @@ QEMU_BASE := -machine q35 -enable-kvm -cpu host -smp $(SMP) -m 256M \
              -display none -no-reboot
 QEMU_RUN  := $(QEMU_BASE) -serial mon:stdio -kernel $(KERNEL_BIN)
 
-.PHONY: all kernel run test test-phase2 test-phase3 test-phase4 test-phase5 test-phase6 test-smp test-smp-matrix test-matrix clean
+.PHONY: all kernel run test test-phase2 test-phase3 test-phase4 test-phase5 test-phase6 test-smp test-smp-matrix test-fair test-affinity test-phase7a test-matrix clean
 
 all: kernel
 
@@ -223,6 +230,50 @@ test-smp-matrix:
 		echo "=== smp bridge: SMP=$$n ==="; \
 		$(MAKE) --no-print-directory test-smp SMP=$$n; \
 	done
+
+# Phase 7a fair scheduler: weights, vruntime and idle-class fallback.
+test-fair: $(KERNEL_BIN)
+	@test "$(SMP)" = "1" || { echo "test-fair requires SMP=1"; exit 1; }
+	python3 tests/qemu_harness.py \
+		--qemu "$(QEMU)" \
+		--kernel "$(KERNEL_BIN)" \
+		--smp $(SMP) \
+		--timeout $(TEST_TIMEOUT) \
+		--append "selftest=fair" \
+		--log "$(BUILD_DIR)/test-fair.log" \
+		--expect "boot: BSP reached C" \
+		--expect "smp: online=1/1" \
+		--expect "TEST PASS: fair-idle" \
+		--expect "TEST PASS: fair-class" \
+		--expect "TEST PASS: fair-weight" \
+		--expect "TEST PASS: fair-no-starve" \
+		--expect "TEST PASS: fair" \
+		--expect-regex '^fair: window=[0-9]+ a=[0-9]+ b=[0-9]+ c=[0-9]+' \
+		--expect-cpu-lines
+
+# READY and BLOCKED task affinity changes across CPUs.
+test-affinity: $(KERNEL_BIN)
+	@test "$(SMP)" -ge 2 || { echo "test-affinity requires SMP>=2"; exit 1; }
+	python3 tests/qemu_harness.py \
+		--qemu "$(QEMU)" \
+		--kernel "$(KERNEL_BIN)" \
+		--smp $(SMP) \
+		--timeout $(TEST_TIMEOUT) \
+		--append "selftest=affinity" \
+		--log "$(BUILD_DIR)/test-affinity.log" \
+		--expect "boot: BSP reached C" \
+		--expect "smp: online=$(SMP)/$(SMP)" \
+		--expect "TEST PASS: affinity-running-reject" \
+		--expect "TEST PASS: affinity-ready" \
+		--expect "TEST PASS: affinity-blocked" \
+		--expect "TEST PASS: affinity" \
+		--expect-regex '^affinity: cpus=[0-9]+ timeout_ticks=[0-9]+ resched1=[0-9]+' \
+		--expect-cpu-lines
+
+# Both halves of the phase 7a deliverable.
+test-phase7a:
+	$(MAKE) --no-print-directory test-fair SMP=1
+	$(MAKE) --no-print-directory test-affinity SMP=2
 
 # Phase 2 context-switch selftest.  Its task pool/boot task are single-CPU;
 # use the default SMP=1 build.

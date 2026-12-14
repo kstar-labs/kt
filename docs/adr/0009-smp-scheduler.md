@@ -110,3 +110,14 @@
   频率一致；没有 per-CPU 单独标定。
 - 单核阶段 1a – 6 的 direct-idle/单核验收语义保留；normal 和 SMP bridge 才
   启用每 AP scheduler。
+
+## 后续修订（阶段 7a，ADR 0010）
+
+- 上面的“per-CPU FIFO 调度”已被阶段 7a 的 `sched_class` 框架替换：每个 CPU
+  仍有独立的 fair runqueue/rq_lock/current/idle，但 READY 任务由 fair 类按
+  vruntime 排序，idle 类作为 fallback。
+- `task_set_affinity()` 现在可以对 READY（入队/未入队）和 BLOCKED off-CPU
+  任务显式改绑：READY 迁移在不同 CPU 的 rq_lock 下 dequeue/enqueue；BLOCKED
+  迁移会移动 sleepq，并把 timeout 重基到目标 CPU 的 tick 域。正在运行任务的
+  迁移仍未实现。锁序、per-CPU timer 标定、reschedule IPI 和 on_cpu/
+  wake_pending 约束保持不变。

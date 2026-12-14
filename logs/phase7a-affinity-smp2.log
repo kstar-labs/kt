@@ -1,0 +1,14 @@
+
+[task-lab] x86_64 BSP: entered C
+boot: BSP reached C (magic=0x2badb002 info=0x9500 flags=0x24f)
+boot: mem lower=639 KiB upper=260988 KiB
+boot: cmdline "/home/ajax/Desktop/Project/Kernel/task-lab/build/smp2/kernel.bin selftest=affinity"
+cpu 0: online apic_id=0
+smp: starting cpu 1
+cpu 1: online apic_id=1
+smp: online=2/2
+TEST PASS: affinity-running-reject
+TEST PASS: affinity-ready
+affinity: cpus=2 timeout_ticks=200 resched1=2
+TEST PASS: affinity-blocked
+TEST PASS: affinity

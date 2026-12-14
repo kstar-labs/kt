@@ -55,8 +55,10 @@ NORETURN void kernel_main(uint32_t magic, uint32_t info_phys)
     bool phase5_selftest = str_contains(cmdline, "selftest=locks");
     bool phase6_selftest = str_contains(cmdline, "selftest=block");
     bool smp_selftest = str_contains(cmdline, "selftest=smp");
+    bool fair_selftest = str_contains(cmdline, "selftest=fair");
+    bool affinity_selftest = str_contains(cmdline, "selftest=affinity");
 
-    /* Phase 2/3/4/5/6 selftests are deliberately single-CPU. */
+    /* Phase 2/3/4/5/6 and fair selftests are deliberately single-CPU. */
     if (phase2_selftest && CONFIG_SMP_CPUS != 1U)
         panic("task-switch selftest requires SMP=1");
     if (phase3_selftest && CONFIG_SMP_CPUS != 1U)
@@ -69,6 +71,10 @@ NORETURN void kernel_main(uint32_t magic, uint32_t info_phys)
         panic("wait selftest requires SMP=1");
     if (smp_selftest && CONFIG_SMP_CPUS < 2U)
         panic("smp selftest requires SMP>=2");
+    if (fair_selftest && CONFIG_SMP_CPUS != 1U)
+        panic("fair selftest requires SMP=1");
+    if (affinity_selftest && CONFIG_SMP_CPUS < 2U)
+        panic("affinity selftest requires SMP>=2");
 
     /*
      * Single-core selftests keep APs on the phase 1a direct idle loop.
@@ -77,7 +83,8 @@ NORETURN void kernel_main(uint32_t magic, uint32_t info_phys)
      */
     bool single_cpu_selftest = phase1a_selftest || phase2_selftest ||
                                phase3_selftest || phase4_selftest ||
-                               phase5_selftest || phase6_selftest;
+                               phase5_selftest || phase6_selftest ||
+                               fair_selftest;
     smp_set_ap_scheduler(!single_cpu_selftest || smp_selftest);
 
     cpu_init_bsp();
@@ -85,6 +92,12 @@ NORETURN void kernel_main(uint32_t magic, uint32_t info_phys)
 
     if (smp_selftest)
         selftest_smp();
+
+    if (affinity_selftest)
+        selftest_affinity();
+
+    if (fair_selftest)
+        selftest_fair();
 
     if (phase6_selftest)
         selftest_phase6();

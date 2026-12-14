@@ -14,5 +14,7 @@ NORETURN void selftest_phase4(void);
 NORETURN void selftest_phase5(void);
 NORETURN void selftest_phase6(void);
 NORETURN void selftest_smp(void);
+NORETURN void selftest_fair(void);
+NORETURN void selftest_affinity(void);
 
 #endif /* TASK_LAB_SELFTEST_H */
