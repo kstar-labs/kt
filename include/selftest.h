@@ -27,5 +27,6 @@ NORETURN void selftest_rt_mutex_smp(void);
 NORETURN void selftest_task_exit(void);
 NORETURN void selftest_review_timeout(void);
 NORETURN void selftest_review_affinity(void);
+NORETURN void selftest_review_wait(void);
 
 #endif /* TASK_LAB_SELFTEST_H */

@@ -23,6 +23,7 @@
 #   make test-task-exit-matrix run the lifecycle test at SMP=1 and SMP=4
 #   make test-review-timeout  run review: timed-wait migration regression
 #   make test-review-affinity run review: affinity/PI guard contracts (SMP>=2)
+#   make test-review-wait run review: wait-queue/mutex edge semantics (SMP=1)
 #   make test-matrix      run the phase 1a selftest for TEST_SMP_MATRIX
 #   make clean
 #
@@ -103,6 +104,7 @@ C_SRCS   := \
 	tests/task_exit_selftest.c \
 	tests/review_timeout_selftest.c \
 	tests/review_affinity_selftest.c \
+	tests/review_wait_selftest.c \
 	kernel/console.c \
 	kernel/panic.c \
 	kernel/main.c
@@ -122,7 +124,7 @@ QEMU_BASE := -machine q35 -enable-kvm -cpu host -smp $(SMP) -m 256M \
              -display none -no-reboot
 QEMU_RUN  := $(QEMU_BASE) -serial mon:stdio -kernel $(KERNEL_BIN)
 
-.PHONY: all kernel run test test-phase2 test-phase3 test-phase4 test-phase5 test-phase6 test-smp test-smp-matrix test-fair test-affinity test-phase7a test-balance test-balance-stress test-phase7c test-phase7 test-perf test-rt-order test-rt-wake test-rt-mutex test-rt-mutex-smp test-rt-perf test-rt test-task-exit test-task-exit-matrix test-review-timeout test-review-affinity test-matrix clean
+.PHONY: all kernel run test test-phase2 test-phase3 test-phase4 test-phase5 test-phase6 test-smp test-smp-matrix test-fair test-affinity test-phase7a test-balance test-balance-stress test-phase7c test-phase7 test-perf test-rt-order test-rt-wake test-rt-mutex test-rt-mutex-smp test-rt-perf test-rt test-task-exit test-task-exit-matrix test-review-timeout test-review-affinity test-review-wait test-matrix clean
 
 all: kernel
 
@@ -434,6 +436,26 @@ test-review-affinity: $(KERNEL_BIN)
 		--expect "TEST PASS: review-affinity-hrtimer-reject" \
 		--expect "TEST PASS: review-affinity-dead-reject" \
 		--expect "TEST PASS: review-affinity-new-reject" \
+		--expect-cpu-lines
+
+# Review coverage: wait-queue and mutex edge semantics.
+test-review-wait: $(KERNEL_BIN)
+	@test "$(SMP)" -eq 1 || { echo "test-review-wait requires SMP=1"; exit 1; }
+	python3 tests/qemu_harness.py \
+		--qemu "$(QEMU)" \
+		--kernel "$(KERNEL_BIN)" \
+		--smp $(SMP) \
+		--timeout $(TEST_TIMEOUT) \
+		--append "selftest=review-wait" \
+		--log "$(BUILD_DIR)/test-review-wait.log" \
+		--expect "boot: BSP reached C" \
+		--expect "TEST PASS: review-wait-signal-one" \
+		--expect "TEST PASS: review-wait-split-update" \
+		--expect "TEST PASS: review-wait-signal-all" \
+		--expect "TEST PASS: review-wait-wake-all" \
+		--expect "TEST PASS: review-wait-empty-signal" \
+		--expect "TEST PASS: review-wait-timeout-order" \
+		--expect "TEST PASS: review-mutex-three-waiters" \
 		--expect-cpu-lines
 
 test-phase7:
