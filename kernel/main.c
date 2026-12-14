@@ -72,6 +72,8 @@ NORETURN void kernel_main(uint32_t magic, uint32_t info_phys)
         str_contains(cmdline, "selftest=review-affinity");
     bool review_wait_selftest =
         str_contains(cmdline, "selftest=review-wait");
+    bool review_timebase_selftest =
+        str_contains(cmdline, "selftest=review-timebase");
     bool balance_stress_selftest =
         str_contains(cmdline, "selftest=balance-stress");
     bool balance_selftest =
@@ -106,6 +108,8 @@ NORETURN void kernel_main(uint32_t magic, uint32_t info_phys)
         panic("review-affinity selftest requires SMP>=2");
     if (review_wait_selftest && CONFIG_SMP_CPUS != 1U)
         panic("review-wait selftest requires SMP=1");
+    if (review_timebase_selftest && CONFIG_SMP_CPUS != 1U)
+        panic("review-timebase selftest requires SMP=1");
     if (balance_selftest && CONFIG_SMP_CPUS != 4U)
         panic("balance selftest requires SMP=4");
     if (balance_stress_selftest && CONFIG_SMP_CPUS < 4U)
@@ -169,6 +173,9 @@ NORETURN void kernel_main(uint32_t magic, uint32_t info_phys)
 
     if (review_wait_selftest)
         selftest_review_wait();
+
+    if (review_timebase_selftest)
+        selftest_review_timebase();
 
     if (fair_selftest)
         selftest_fair();
