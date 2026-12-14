@@ -564,6 +564,7 @@ static void rx_controller_entry(void *arg)
     rx_multi_test(ctx);
     rx_ready_requeue_test(ctx);
     rx_rr_test(ctx);
+    console_write("TEST PASS: review-rt\n");
     platform_exit(PLATFORM_EXIT_PASS);
 }
 

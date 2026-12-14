@@ -81,6 +81,29 @@ static void ru_check_list(void)
     console_write("TEST PASS: review-list-basic\n");
 }
 
+static void ru_check_list_single(void)
+{
+    list_t list;
+    list_node_t node;
+
+    list_init(&list);
+    list_node_init(&node);
+    list_insert_first(&list, &node);
+    if (list_count(&list) != 1 || list_first(&list) != &node ||
+        list_last(&list) != &node || !list_contains(&list, &node) ||
+        list_node_pre(&node) != NULL || list_node_next(&node) != NULL)
+        panic("review-units: single-node insert state wrong");
+    if (list_delete(&list, &node) != &node || !list_is_empty(&list) ||
+        list_first(&list) != NULL || list_last(&list) != NULL ||
+        node.pre != NULL || node.next != NULL)
+        panic("review-units: single-node delete state wrong");
+    list_insert_last(&list, &node);
+    if (list_first(&list) != &node || list_last(&list) != &node ||
+        list_delete_first(&list) != &node || list_count(&list) != 0)
+        panic("review-units: single-node last/delete_first wrong");
+    console_write("TEST PASS: review-list-single\n");
+}
+
 static void ru_check_list_parent(void)
 {
     struct ru_box box;
@@ -93,6 +116,19 @@ static void ru_check_list_parent(void)
     if (parent_addr(&box.node, struct ru_box, node) != (uintptr_t)&box)
         panic("review-units: parent_addr failed");
     console_write("TEST PASS: review-list-parent\n");
+}
+
+static void ru_check_empty_strings(void)
+{
+    if (strlen("") != 0U || strcmp("", "") != 0 ||
+        strcmp("", "a") >= 0 || strcmp("a", "") <= 0)
+        panic("review-units: empty string compare wrong");
+    if (!str_contains("", "") || !str_contains("abc", "") ||
+        str_contains("", "a"))
+        panic("review-units: empty substring cases wrong");
+    if (memcmp("", "", 0U) != 0U)
+        panic("review-units: zero-length memcmp wrong");
+    console_write("TEST PASS: review-string-empty\n");
 }
 
 static void ru_check_timer_tick(void)
@@ -255,12 +291,15 @@ NORETURN void selftest_review_units(void)
         panic("review-units selftest must run on the BSP");
 
     ru_check_list();
+    ru_check_list_single();
     ru_check_list_parent();
+    ru_check_empty_strings();
     ru_check_timer_tick();
     ru_check_atomic_wrap();
     ru_check_string_edges();
     ru_check_memory_guards();
     ru_check_sched_helpers();
     ru_check_time_edges();
+    console_write("TEST PASS: review-units\n");
     platform_exit(PLATFORM_EXIT_PASS);
 }

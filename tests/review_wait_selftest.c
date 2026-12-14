@@ -338,6 +338,34 @@ static void rw_all_wake_group(struct rw_ctx *ctx, bool split,
     console_write(marker);
 }
 
+static void rw_one_waiter_group(struct rw_ctx *ctx, bool all,
+                                 const char *marker, const char *what)
+{
+    struct task *tasks[RW_GROUP] = { NULL, NULL, NULL };
+    struct rw_counts counts;
+    struct task *ready;
+
+    ctx->tokens = 0U;
+    tasks[0] = rw_spawn(ctx, 0U, 0U, rw_waiter_entry, "rw-one-waiter");
+    if (!rw_wait_all_blocked(ctx, tasks, 1U, RW_WAIT_TICKS))
+        panic("review-wait: %s waiter never blocked", what);
+
+    if (all)
+        wait_queue_signal_all(&ctx->target_wq, rw_add_token, ctx);
+    else
+        wait_queue_signal_one(&ctx->target_wq, rw_add_token, ctx);
+    ready = rw_state_counts(tasks, RW_GROUP, &counts);
+    if (counts.ready != 1U || counts.blocked != 0U || counts.other != 0U ||
+        ready == NULL)
+        panic("review-wait: %s ready=%u blocked=%u other=%u", what,
+              counts.ready, counts.blocked, counts.other);
+    rw_reap(tasks, RW_GROUP, ready, what);
+    rw_assert_empty(ctx, what);
+    if (ctx->tokens != 0U)
+        panic("review-wait: %s token count %u", what, ctx->tokens);
+    console_write(marker);
+}
+
 static void rw_empty_signal_group(struct rw_ctx *ctx)
 {
     rw_assert_empty(ctx, "empty signal");
@@ -436,9 +464,16 @@ static void rw_controller_entry(void *arg)
                       "signal-all");
     rw_all_wake_group(ctx, true, "TEST PASS: review-wait-wake-all\n",
                       "wake-all");
+    rw_one_waiter_group(ctx, false,
+                        "TEST PASS: review-wait-one-signal-one\n",
+                        "one-signal-one");
+    rw_one_waiter_group(ctx, true,
+                        "TEST PASS: review-wait-one-signal-all\n",
+                        "one-signal-all");
     rw_empty_signal_group(ctx);
     rw_timeout_group(ctx);
     rw_mutex_group(ctx);
+    console_write("TEST PASS: review-wait\n");
 
     platform_exit(PLATFORM_EXIT_PASS);
 }

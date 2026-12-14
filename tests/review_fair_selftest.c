@@ -7,6 +7,7 @@
 #include "panic.h"
 #include "platform.h"
 #include "sched.h"
+#include "sched_class.h"
 #include "sched_prio.h"
 #include "spinlock.h"
 #include "task.h"
@@ -197,6 +198,24 @@ static void rf_check_vruntime_floor(struct rf_ctx *ctx)
     console_write("TEST PASS: review-vruntime-floor\n");
 }
 
+static void rf_check_weight_bounds(void)
+{
+    struct task *task = task_create_on(0U, rf_quick_exit_entry, NULL,
+                                       "rf-weight-bounds");
+
+    if (task == NULL)
+        panic("review-fair: weight bounds allocation failed");
+    if (!task_set_weight(task, SCHED_WEIGHT_MIN) ||
+        task->sched.weight != SCHED_WEIGHT_MIN)
+        panic("review-fair: minimum weight rejected");
+    if (!task_set_weight(task, SCHED_WEIGHT_MAX) ||
+        task->sched.weight != SCHED_WEIGHT_MAX)
+        panic("review-fair: maximum weight rejected");
+    sched_enqueue(task);
+    rf_join_ok(task, "weight bounds");
+    console_write("TEST PASS: review-weight-bounds\n");
+}
+
 static void rf_controller_entry(void *arg)
 {
     struct rf_ctx *ctx = arg;
@@ -208,7 +227,9 @@ static void rf_controller_entry(void *arg)
         panic("review-fair: controller pointer mismatch");
 
     rf_check_dynamic_weight(ctx);
+    rf_check_weight_bounds();
     rf_check_vruntime_floor(ctx);
+    console_write("TEST PASS: review-fair\n");
     platform_exit(PLATFORM_EXIT_PASS);
 }
 

@@ -30,6 +30,7 @@
 #define RL_PEER_PRIO 80U
 #define RL_TARGET_STATUS 7
 #define RL_NEGATIVE_STATUS (-77)
+#define RL_MIN_STATUS (-2147483647 - 1)
 
 struct rl_ctx;
 
@@ -79,6 +80,12 @@ static void rl_negative_entry(void *arg)
 {
     (void)arg;
     task_exit(RL_NEGATIVE_STATUS);
+}
+
+static void rl_min_status_entry(void *arg)
+{
+    (void)arg;
+    task_exit(RL_MIN_STATUS);
 }
 
 static bool rl_go_ready(void *arg)
@@ -345,6 +352,19 @@ static void rl_negative_status_group(struct rl_ctx *ctx)
     console_write("TEST PASS: review-lifecycle-negative-status\n");
 }
 
+static void rl_min_status_group(struct rl_ctx *ctx)
+{
+    struct task *target;
+
+    (void)ctx;
+    target = task_create_on(1U, rl_min_status_entry, NULL, "rl-min-status");
+    if (target == NULL)
+        panic("review-lifecycle: minimum-status allocation failed");
+    sched_enqueue(target);
+    rl_join_ok(target, RL_MIN_STATUS, "minimum status");
+    console_write("TEST PASS: review-lifecycle-status-min\n");
+}
+
 static void rl_pool_group(struct rl_ctx *ctx)
 {
     struct task *children[RL_POOL_SLOTS];
@@ -396,7 +416,9 @@ static void rl_controller_entry(void *arg)
     rl_concurrent_pool_group(ctx);
     rl_claim_race_group(ctx);
     rl_negative_status_group(ctx);
+    rl_min_status_group(ctx);
     rl_pool_group(ctx);
+    console_write("TEST PASS: review-lifecycle\n");
 
     platform_exit(PLATFORM_EXIT_PASS);
 }

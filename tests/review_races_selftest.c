@@ -284,6 +284,7 @@ static void rz_controller_entry(void *arg)
 
     rz_enqueue_group(ctx);
     rz_wake_group(ctx);
+    console_write("TEST PASS: review-races\n");
     platform_exit(PLATFORM_EXIT_PASS);
 }
 

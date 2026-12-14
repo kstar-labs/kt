@@ -140,6 +140,7 @@ static void rc_controller_entry(void *arg)
     rc_check_preempt();
     rc_check_trap();
     rc_check_console();
+    console_write("TEST PASS: review-core\n");
     platform_exit(PLATFORM_EXIT_PASS);
 }
 

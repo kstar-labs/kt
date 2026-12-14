@@ -429,6 +429,8 @@ test-review-timeout: $(KERNEL_BIN)
 		--expect "TEST PASS: review-timeout-migration" \
 		--expect "TEST PASS: review-timeout-wake-placement" \
 		--expect-regex '^review-timeout: tick_offset=[0-9]+ timeout=200 remaining=[0-9]+' \
+		--expect "TEST PASS: review-timeout" \
+		--expect "TEST PASS: review-timeout-timeout" \
 		--expect-cpu-lines
 
 # Review coverage: RT/PI/waiter/idle/lifecycle affinity guards.
@@ -450,6 +452,8 @@ test-review-affinity: $(KERNEL_BIN)
 		--expect "TEST PASS: review-affinity-hrtimer-reject" \
 		--expect "TEST PASS: review-affinity-dead-reject" \
 		--expect "TEST PASS: review-affinity-new-reject" \
+		--expect "TEST PASS: review-affinity" \
+		--expect "TEST PASS: review-affinity-pre-enqueue" \
 		--expect-cpu-lines
 
 # Review coverage: wait-queue and mutex edge semantics.
@@ -470,6 +474,9 @@ test-review-wait: $(KERNEL_BIN)
 		--expect "TEST PASS: review-wait-empty-signal" \
 		--expect "TEST PASS: review-wait-timeout-order" \
 		--expect "TEST PASS: review-mutex-three-waiters" \
+		--expect "TEST PASS: review-wait" \
+		--expect "TEST PASS: review-wait-one-signal-one" \
+		--expect "TEST PASS: review-wait-one-signal-all" \
 		--expect-cpu-lines
 
 # Review coverage: TSC conversion and hrtimer edge semantics.
@@ -490,6 +497,8 @@ test-review-timebase: $(KERNEL_BIN)
 		--expect "TEST PASS: review-hrtimer-cancel-wake" \
 		--expect "TEST PASS: review-hrtimer-resleep" \
 		--expect "TEST PASS: review-sleep-immediate" \
+		--expect "TEST PASS: review-timebase" \
+		--expect "TEST PASS: review-hrtimer-same-deadline" \
 		--expect-cpu-lines
 
 # Review coverage: lifecycle concurrency, claim race and pool exhaustion.
@@ -508,6 +517,8 @@ test-review-lifecycle: $(KERNEL_BIN)
 		--expect "TEST PASS: review-lifecycle-negative-status" \
 		--expect "TEST PASS: review-lifecycle-pool-full" \
 		--expect "TEST PASS: review-lifecycle-pool-recover" \
+		--expect "TEST PASS: review-lifecycle" \
+		--expect "TEST PASS: review-lifecycle-status-min" \
 		--expect-cpu-lines
 
 # Review coverage: dynamic fair weight and vruntime floor clamping.
@@ -523,6 +534,8 @@ test-review-fair: $(KERNEL_BIN)
 		--expect "boot: BSP reached C" \
 		--expect "TEST PASS: review-weight-dynamic" \
 		--expect "TEST PASS: review-vruntime-floor" \
+		--expect "TEST PASS: review-fair" \
+		--expect "TEST PASS: review-weight-bounds" \
 		--expect-cpu-lines
 
 # Review coverage: rt_mutex handoff/boost and RR owner PI behavior.
@@ -543,6 +556,7 @@ test-review-rt: $(KERNEL_BIN)
 		--expect "TEST PASS: review-rt-rr-pi-fifo" \
 		--expect "TEST PASS: review-rt-rr-pi-slice" \
 		--expect "TEST PASS: review-rt-rr-pi-restore" \
+		--expect "TEST PASS: review-rt" \
 		--expect-cpu-lines
 
 # Review stress: affinity changes racing enqueue/wake.
@@ -558,6 +572,7 @@ test-review-races: $(KERNEL_BIN)
 		--expect "boot: BSP reached C" \
 		--expect "TEST PASS: review-enqueue-affinity-race" \
 		--expect "TEST PASS: review-wake-affinity-race" \
+		--expect "TEST PASS: review-races" \
 		--expect-cpu-lines
 
 # Review coverage: helper primitives, nested preemption, traps and printf.
@@ -578,6 +593,7 @@ test-review-core: $(KERNEL_BIN)
 		--expect "TEST PASS: review-trap-breakpoint" \
 		--expect "TEST PASS: review-console-format" \
 		--expect "rvfmt: d=-123 u=4000000000 x=cafe ll=-9000000000 ld=-123456789 zu=42 s=hello c=Z pct=%" \
+		--expect "TEST PASS: review-core" \
 		--expect-cpu-lines
 
 # Review coverage: pure helper unit tests.
@@ -601,6 +617,9 @@ test-review-units: $(KERNEL_BIN)
 		--expect "TEST PASS: review-sched-priority" \
 		--expect "TEST PASS: review-sched-rr-effective" \
 		--expect "TEST PASS: review-time-edge" \
+		--expect "TEST PASS: review-units" \
+		--expect "TEST PASS: review-list-single" \
+		--expect "TEST PASS: review-string-empty" \
 		--expect-cpu-lines
 
 test-phase7:

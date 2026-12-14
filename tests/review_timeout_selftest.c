@@ -238,6 +238,34 @@ static void rto_controller_entry(void *arg)
     rto_release_and_join(ctx, worker);
     console_write("TEST PASS: review-timeout-wake-placement\n");
 
+    /*
+     * Scenario 3: migrate a timed waiter but do not signal it.  It must
+     * still expire its remaining timeout in the target CPU's tick domain
+     * (not return early and not wait for the old CPU's much larger offset).
+     */
+    rto_reset_child_state(ctx);
+    worker = rto_spawn_worker(ctx);
+    if (!task_set_affinity(worker, 0U))
+        panic("review-timeout: timeout scenario migration failed");
+    {
+        uint32_t start = atomic_load_acquire_u32(&cpus[0].timer_ticks);
+        uint32_t end;
+        int status = -1;
+
+        if (!task_join(worker, &status) || status != 0)
+            panic("review-timeout: timeout scenario join failed");
+        end = atomic_load_acquire_u32(&cpus[0].timer_ticks);
+        if (ctx->worker_released != 2U || ctx->worker_cpu_after_wake != 0U)
+            panic("review-timeout: timeout scenario state wake=%u rel=%u",
+                  ctx->worker_cpu_after_wake, ctx->worker_released);
+        if (end - start < RTO_TIMEOUT_TICKS / 2U ||
+            end - start > RTO_TIMEOUT_TICKS + RTO_TIMEOUT_TICKS)
+            panic("review-timeout: timeout scenario elapsed=%u",
+                  end - start);
+    }
+    console_write("TEST PASS: review-timeout-timeout\n");
+    console_write("TEST PASS: review-timeout\n");
+
     platform_exit(PLATFORM_EXIT_PASS);
 }
 

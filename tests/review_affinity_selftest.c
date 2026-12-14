@@ -187,6 +187,46 @@ static void ra_simple_exit_entry(void *arg)
     task_exit(0);
 }
 
+static void ra_any_cpu_exit_entry(void *arg)
+{
+    (void)arg;
+    task_exit(0);
+}
+
+static void ra_pre_enqueue_group(struct review_affinity_ctx *ctx)
+{
+    struct task *task;
+
+    (void)ctx;
+    task = task_create_on(RA_WORKER_CPU, ra_any_cpu_exit_entry, NULL,
+                          "ra-pre-pin");
+    if (task == NULL)
+        panic("review-affinity: pre-enqueue pin allocation failed");
+    if (task->state != TASK_STATE_READY || task->sched.on_rq ||
+        !task->cpu.pinned || task->cpu.affinity != RA_WORKER_CPU)
+        panic("review-affinity: pre-enqueue pin state wrong");
+    if (!task_set_affinity(task, 0U))
+        panic("review-affinity: pre-enqueue pin migration failed");
+    if (task->cpu.affinity != 0U || !task->cpu.pinned ||
+        task->sched.on_rq)
+        panic("review-affinity: pre-enqueue pin update wrong");
+    sched_enqueue(task);
+    ra_join_ok(task, "pre-enqueue pin");
+
+    task = task_create_on(RA_WORKER_CPU, ra_any_cpu_exit_entry, NULL,
+                          "ra-pre-unpin");
+    if (task == NULL)
+        panic("review-affinity: pre-enqueue unpin allocation failed");
+    if (!task_set_affinity(task, CPU_AFFINITY_ANY))
+        panic("review-affinity: pre-enqueue unpin failed");
+    if (task->cpu.pinned || task->cpu.affinity != RA_WORKER_CPU ||
+        task->sched.on_rq)
+        panic("review-affinity: pre-enqueue unpin state wrong");
+    sched_enqueue(task);
+    ra_join_ok(task, "pre-enqueue unpin");
+    console_write("TEST PASS: review-affinity-pre-enqueue\n");
+}
+
 static void ra_rtmutex_waiter_entry(void *arg)
 {
     struct review_affinity_ctx *ctx = arg;
@@ -354,6 +394,9 @@ static void ra_controller_entry(void *arg)
     if (task_set_weight(task, 2048U))
         panic("NEW: weight was accepted");
     console_write("TEST PASS: review-affinity-new-reject\n");
+
+    ra_pre_enqueue_group(ctx);
+    console_write("TEST PASS: review-affinity\n");
 
     platform_exit(PLATFORM_EXIT_PASS);
 }

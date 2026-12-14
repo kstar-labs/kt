@@ -259,6 +259,37 @@ static void rv_check_order_group(struct rv_ctx *ctx)
     console_write("TEST PASS: review-hrtimer-not-early\n");
 }
 
+static void rv_check_same_deadline_group(struct rv_ctx *ctx)
+{
+    struct task *tasks[2];
+    uint64_t base = time_now_ns();
+    uint64_t deadline = base + 50000000ULL;
+
+    ctx->order_seq = 0U;
+    ctx->early = 0U;
+    for (uint32_t i = 0U; i < RV_GROUP; i++)
+        ctx->order[i] = 0xFFFFFFFFU;
+
+    tasks[0] = rv_spawn(ctx, 0U, deadline, rv_order_entry, "rv-same-0");
+    tasks[1] = rv_spawn(ctx, 1U, deadline, rv_order_entry, "rv-same-1");
+    task_sleep_until_ns(base + 150000000ULL);
+    rv_join(tasks[0], "same deadline 0");
+    rv_join(tasks[1], "same deadline 1");
+
+    if (ctx->order_seq != 2U)
+        panic("review-timebase: same-deadline order count=%u",
+              ctx->order_seq);
+    if (!((ctx->order[0] == 0U && ctx->order[1] == 1U) ||
+          (ctx->order[0] == 1U && ctx->order[1] == 0U)))
+        panic("review-timebase: same-deadline order=%u,%u",
+              ctx->order[0], ctx->order[1]);
+    if (atomic_load_acquire_u32(&ctx->early) != 0U)
+        panic("review-timebase: same-deadline sleep was early");
+    if (!rv_hrtimer_empty())
+        panic("review-timebase: hrtimer queue not empty after same-deadline");
+    console_write("TEST PASS: review-hrtimer-same-deadline\n");
+}
+
 static void rv_check_cancel_group(struct rv_ctx *ctx)
 {
     struct task *task;
@@ -318,8 +349,10 @@ static void rv_controller_entry(void *arg)
     rv_check_time_conversions(ctx);
     rv_check_monotonic(ctx);
     rv_check_order_group(ctx);
+    rv_check_same_deadline_group(ctx);
     rv_check_cancel_group(ctx);
     rv_check_immediate(ctx);
+    console_write("TEST PASS: review-timebase\n");
 
     platform_exit(PLATFORM_EXIT_PASS);
 }
