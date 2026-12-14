@@ -78,6 +78,8 @@ NORETURN void kernel_main(uint32_t magic, uint32_t info_phys)
         str_contains(cmdline, "selftest=review-lifecycle");
     bool review_fair_selftest =
         str_contains(cmdline, "selftest=review-fair");
+    bool review_rt_selftest =
+        str_contains(cmdline, "selftest=review-rt");
     bool balance_stress_selftest =
         str_contains(cmdline, "selftest=balance-stress");
     bool balance_selftest =
@@ -118,6 +120,8 @@ NORETURN void kernel_main(uint32_t magic, uint32_t info_phys)
         panic("review-lifecycle selftest requires SMP>=4");
     if (review_fair_selftest && CONFIG_SMP_CPUS != 1U)
         panic("review-fair selftest requires SMP=1");
+    if (review_rt_selftest && CONFIG_SMP_CPUS != 1U)
+        panic("review-rt selftest requires SMP=1");
     if (balance_selftest && CONFIG_SMP_CPUS != 4U)
         panic("balance selftest requires SMP=4");
     if (balance_stress_selftest && CONFIG_SMP_CPUS < 4U)
@@ -190,6 +194,9 @@ NORETURN void kernel_main(uint32_t magic, uint32_t info_phys)
 
     if (review_fair_selftest)
         selftest_review_fair();
+
+    if (review_rt_selftest)
+        selftest_review_rt();
 
     if (fair_selftest)
         selftest_fair();
