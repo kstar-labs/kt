@@ -19,7 +19,7 @@
 | 4 | `a74dc58..356bf9c` | TSC/hrtimer, RT class, wakeup preemption, rt_mutex PI | pending |
 | 5 | `6631da0..ad05b0b` | task-state grouping and lifecycle/exit/join | pending |
 
-## Confirmed defect
+## Confirmed defects
 
 ### F1. Timed waiters keep an old-CPU deadline after migration
 
@@ -44,24 +44,56 @@
   runs. Targeted regressions for waitqueue, affinity, SMP, perf, and task
   lifecycle also pass.
 
-## Suspected races to verify
+## Confirmed lock-order/state races (fixed)
 
-These were found by lock/lifetime inspection and are not yet reproduced by a
-dedicated test. They must be confirmed or ruled out before this audit closes.
+These were derived from the lock and state-transition analysis of the
+reviewed code, not from a forced timer interleaving.  Each has a concrete
+schedule that violates the documented guard; the final tree now validates the
+guard under the rq_lock instead of trusting the unlocked entry check.
 
-1. **Affinity guard TOCTOU (`task_set_affinity`)**:
-   `task_sched_is_rt()` and `rt_mutex_task_is_waiting()` are checked before
-   the source/target `rq_lock`s are taken and are not rechecked under them. A
-   fair task can be PI-boosted to effective RT or become an rt_mutex waiter
+### F2. Affinity guard TOCTOU (`task_set_affinity`)
+   `task_sched_is_rt()` and `rt_mutex_task_is_waiting()` were checked before
+   the source/target `rq_lock`s and were not rechecked under them.  A fair
+   task could be PI-boosted to effective RT or become an rt_mutex waiter
    between the check and migration, allowing an RT/waiting task to be moved.
-   The unpin branch has the same issue.
-2. **`sched_set_pi_boost` affinity race**: the task's CPU is read before its
-   `rq_lock` is taken. If the READY task is migrated concurrently, the boost
-   modifies/dequeues on the old CPU (or operates without the new CPU's lock).
-   A validate-under-`rq_lock`/retry is needed.
-3. **`task_set_weight` affinity race**: affinity is read before taking the
-   CPU's `rq_lock`; a concurrent migration can make the weight update use the
-   wrong CPU's lock.
+   The unpin and re-pin branches had the same issue.
+   *Fix:* `pi.waiting` is now an atomic mirror of `pi.blocked_on`, published
+   by `rt_mutex_lock()`/`rt_mutex_unlock()`.  `task_set_affinity()` rechecks
+   NEW/DEAD, effective RT, and the waiting mirror under the source rq_lock or
+   the two-CPU rq_lock pair on every branch.  The lockless check needs no PI
+   lock while holding rq_lock, preserving the existing PI -> rq lock order.
+### F3. `sched_set_pi_boost` affinity race
+   the task's CPU was read before taking its `rq_lock`.  A READY task could
+   be migrated concurrently, so the boost would modify/dequeue on the old CPU
+   (or operate without the new CPU's lock).
+   *Fix:* a `sched_lock_task_cpu()` helper now retries until the locked CPU
+   is still the task's recorded affinity.  `sched_set_pi_boost()` and
+   `task_set_weight()` use it; `task_set_affinity()` already retries its
+   own checked branches.
+### F4. `task_set_weight` affinity race
+   affinity was read before taking the CPU's `rq_lock`, so a concurrent
+   migration could make the weight update use the wrong CPU's lock.
+   *Fix:* the same helper plus a final NEW/DEAD and fair-class check under
+   the rq_lock.
+### F5. `sched_unblock` wake-placement race with PI
+   the wake target was selected while the task was fair, then two rq_locks
+   were taken.  A concurrent PI boost could make the task effective RT before
+   the locks were acquired, yet the wake-placement branch could still move
+   it to the chosen target.  *Fix:* the post-lock fallback condition now also
+   includes `task_sched_is_rt(task)`, so a concurrently boosted task wakes on
+   its existing CPU.
+
+## Verification for the fixed races
+
+- `make test-review-affinity SMP=2` and `SMP=4` pass.
+- Targeted regressions after the race fixes pass: `test-rt-mutex SMP=1`,
+  `test-rt-mutex-smp SMP=4`, `test-rt-wake`, `test-rt-order`, `test-rt-perf`,
+  `test-affinity SMP=2`, `test-smp SMP=4`, `test-phase6`, `test-task-exit
+  SMP=4`, `test-balance-stress SMP=4`, `test-review-timeout SMP=2`, and
+  `test-perf SMP=1`.
+- The fixed races are not claimed to be deterministically reproduced; the new
+  affinity test covers the static guard contract and the `pi.waiting` mirror.
+  A full clean 28-boot regression is still required before the audit closes.
 
 ## Test growth
 
@@ -69,11 +101,16 @@ Baseline: 28 QEMU starts and 74 distinct static pass markers.
 
 Added so far:
 
-- `make test-review-timeout` at SMP=2/4: one new pass marker and an
-  adversarial tick-domain/migration scenario, with the BSP timer delay so the
-  failure is deterministic rather than timing-dependent.
-- The test currently targets exactly the bug in F1; it is expected to fail on
-  the pre-fix tree and pass after `a697946`.
+- `make test-review-timeout` at SMP=2/4: two new pass markers, covering both
+  explicit `task_set_affinity()` migration and unpin + wake-placement
+  migration of a timed waiter, with the BSP timer delay so the F1 failure is
+  deterministic rather than timing-dependent.
+- `make test-review-affinity` at SMP=2/4: seven new pass markers covering
+  idle, base-RT, rt_mutex waiter, PI-boosted owner, hi-res sleeper, DEAD and
+  NEW affinity/weight guards.
+- Current review-specific test growth: 9 new distinct pass markers, on top of
+  the 74-marker baseline.  The fix and test commits are `a697946`, `78188ae`,
+  and `5bc1fed`.
 
 Remaining: add independent adversarial tests per commit batch until the new
 suite provides roughly twice the baseline scenario/assertion coverage.
