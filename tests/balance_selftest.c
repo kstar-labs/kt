@@ -171,14 +171,14 @@ static void balance_check_current(void)
         arch_irq_restore(flags);
         panic("balance: no current task");
     }
-    affinity = cur->cpu_affinity;
+    affinity = cur->cpu.affinity;
     cpu = this_cpu()->cpu_index;
     if (affinity != cpu) {
         arch_irq_restore(flags);
         panic("balance: task %u affinity %u is running on cpu %u", cur->id,
               affinity, cpu);
     }
-    if (cur->sched_class != &sched_class_fair) {
+    if (cur->sched.class != &sched_class_fair) {
         arch_irq_restore(flags);
         panic("balance: task %u is not fair", cur->id);
     }
@@ -194,7 +194,7 @@ static void park_forever(struct balance_ctx *ctx)
 
 static bool task_is_blocked_offcpu(struct task *task)
 {
-    uint32_t cpu = task->cpu_affinity;
+    uint32_t cpu = task->cpu.affinity;
     uint64_t flags;
     bool blocked;
 
@@ -202,8 +202,8 @@ static bool task_is_blocked_offcpu(struct task *task)
         panic("balance: task %u has invalid affinity %u", task->id, cpu);
     flags = arch_irq_save();
     spin_lock(&cpus[cpu].rq_lock);
-    blocked = task->state == TASK_STATE_BLOCKED && !task->on_cpu &&
-              !task->switching_out && task->cpu_affinity == cpu;
+    blocked = task->state == TASK_STATE_BLOCKED && !task->cpu.on_cpu &&
+              !task->cpu.switching_out && task->cpu.affinity == cpu;
     spin_unlock(&cpus[cpu].rq_lock);
     arch_irq_restore(flags);
     return blocked;
@@ -243,13 +243,13 @@ static void spread_worker_entry(void *arg)
      */
     while (ctx->spread_go == 0U) {
         balance_check_current();
-        if (cur->pinned)
+        if (cur->cpu.pinned)
             panic("balance: spread worker %u was pinned", cur->id);
         arch_cpu_relax();
     }
 
     balance_check_current();
-    if (cur->pinned)
+    if (cur->cpu.pinned)
         panic("balance: spread worker %u was pinned", cur->id);
     wait_queue_signal_all(&ctx->spread_done_wq, mark_spread_done, ctx);
     park_forever(ctx);
@@ -261,18 +261,18 @@ static void pinned_worker_entry(void *arg)
     struct balance_ctx *ctx = worker->ctx;
     struct task *cur = sched_current();
 
-    if (cur == NULL || !cur->pinned ||
-        cur->cpu_affinity != worker->expected_cpu ||
+    if (cur == NULL || !cur->cpu.pinned ||
+        cur->cpu.affinity != worker->expected_cpu ||
         this_cpu()->cpu_index != worker->expected_cpu)
         panic("balance: pinned worker %u is not on cpu %u",
               cur != NULL ? cur->id : 0U, worker->expected_cpu);
-    if (cur->sched_class != &sched_class_fair)
+    if (cur->sched.class != &sched_class_fair)
         panic("balance: pinned worker %u is not fair", cur->id);
 
     wait_queue_signal_all(&ctx->pinned_started_wq, mark_pinned_started, ctx);
 
     for (;;) {
-        if (!cur->pinned || cur->cpu_affinity != worker->expected_cpu ||
+        if (!cur->cpu.pinned || cur->cpu.affinity != worker->expected_cpu ||
             this_cpu()->cpu_index != worker->expected_cpu)
             panic("balance: pinned worker %u migrated", cur->id);
         arch_cpu_relax();
@@ -285,7 +285,7 @@ static void waiter_entry(void *arg)
     struct task *cur = sched_current();
 
     balance_check_current();
-    if (!cur->pinned || cur->cpu_affinity != BALANCE_HOG_CPU)
+    if (!cur->cpu.pinned || cur->cpu.affinity != BALANCE_HOG_CPU)
         panic("balance: waiter initial state is wrong");
 
     if (!wait_queue_wait(&ctx->wake_wq, wake_flag_ready, ctx, 0U))
@@ -293,11 +293,11 @@ static void waiter_entry(void *arg)
 
     balance_check_current();
     cur = sched_current();
-    if (cur->pinned || cur->cpu_affinity != BALANCE_WAKE_CPU ||
+    if (cur->cpu.pinned || cur->cpu.affinity != BALANCE_WAKE_CPU ||
         this_cpu()->cpu_index != BALANCE_WAKE_CPU)
         panic("balance: waiter wake placement cpu=%u pinned=%u",
-              cur->cpu_affinity, cur->pinned ? 1U : 0U);
-    ctx->wake_cpu = cur->cpu_affinity;
+              cur->cpu.affinity, cur->cpu.pinned ? 1U : 0U);
+    ctx->wake_cpu = cur->cpu.affinity;
     wait_queue_signal_all(&ctx->wake_done_wq, mark_wake_done, ctx);
     park_forever(ctx);
 }
@@ -307,8 +307,8 @@ static void blocker_entry(void *arg)
     struct balance_ctx *ctx = arg;
     struct task *cur = sched_current();
 
-    if (cur == NULL || !cur->pinned ||
-        cur->cpu_affinity != BALANCE_BLOCKER_CPU ||
+    if (cur == NULL || !cur->cpu.pinned ||
+        cur->cpu.affinity != BALANCE_BLOCKER_CPU ||
         this_cpu()->cpu_index != BALANCE_BLOCKER_CPU)
         panic("balance: blocker is not pinned on cpu %u",
               BALANCE_BLOCKER_CPU);
@@ -316,7 +316,7 @@ static void blocker_entry(void *arg)
     wait_queue_signal_all(&ctx->blocker_started_wq, mark_blocker_started, ctx);
 
     while (ctx->blocker_go == 0U) {
-        if (!cur->pinned || cur->cpu_affinity != BALANCE_BLOCKER_CPU ||
+        if (!cur->cpu.pinned || cur->cpu.affinity != BALANCE_BLOCKER_CPU ||
             this_cpu()->cpu_index != BALANCE_BLOCKER_CPU)
             panic("balance: blocker migrated while spinning");
         arch_cpu_relax();
@@ -332,7 +332,7 @@ static void pull_worker_entry(void *arg)
 
     for (;;) {
         balance_check_current();
-        if (!sched_current()->pinned &&
+        if (!sched_current()->cpu.pinned &&
             this_cpu()->cpu_index == BALANCE_BLOCKER_CPU &&
             worker->signaled == 0U) {
             worker->signaled = 1U;
@@ -352,15 +352,15 @@ static void balance_controller_entry(void *arg)
     uint64_t flags;
 
     balance_check_current();
-    if (cpu->cpu_index != 0U || cur != ctx->controller || !cur->pinned)
+    if (cpu->cpu_index != 0U || cur != ctx->controller || !cur->cpu.pinned)
         panic("balance: controller is on the wrong cpu/state");
 
     /* Pin-policy changes on a RUNNING task must not move it. */
-    if (!task_set_affinity(cur, CPU_AFFINITY_ANY) || cur->pinned ||
-        cur->cpu_affinity != 0U)
+    if (!task_set_affinity(cur, CPU_AFFINITY_ANY) || cur->cpu.pinned ||
+        cur->cpu.affinity != 0U)
         panic("balance: running unpin policy change failed");
-    if (!task_set_affinity(cur, 0U) || !cur->pinned ||
-        cur->cpu_affinity != 0U)
+    if (!task_set_affinity(cur, 0U) || !cur->cpu.pinned ||
+        cur->cpu.affinity != 0U)
         panic("balance: running re-pin policy change failed");
 
     /* Phase 1: unpinned task creation placement, all four CPUs used. */
@@ -371,13 +371,13 @@ static void balance_controller_entry(void *arg)
         task = task_create_unpinned(spread_worker_entry, ctx, "bal-spread");
         if (task == NULL)
             panic("balance: task pool exhausted (spread)");
-        if (task->pinned)
+        if (task->cpu.pinned)
             panic("balance: unpinned creator marked task pinned");
         ctx->spread[i] = task;
         sched_enqueue(task);
-        if (task->cpu_affinity >= BALANCE_CPUS)
-            panic("balance: spread target cpu=%u", task->cpu_affinity);
-        spread_mask |= 1U << task->cpu_affinity;
+        if (task->cpu.affinity >= BALANCE_CPUS)
+            panic("balance: spread target cpu=%u", task->cpu.affinity);
+        spread_mask |= 1U << task->cpu.affinity;
     }
     if (spread_mask != ((1U << BALANCE_CPUS) - 1U))
         panic("balance: initial placement did not spread (mask=0x%x)",
@@ -388,8 +388,8 @@ static void balance_controller_entry(void *arg)
         panic("balance: spread wait failed");
     wait_all_spread_blocked(ctx);
     for (uint32_t i = 0U; i < BALANCE_SPREAD_WORKERS; i++) {
-        if (ctx->spread[i]->pinned ||
-            ctx->spread[i]->sched_class != &sched_class_fair)
+        if (ctx->spread[i]->cpu.pinned ||
+            ctx->spread[i]->sched.class != &sched_class_fair)
             panic("balance: spread worker %u state is wrong", i);
     }
     console_write("TEST PASS: balance-spread\n");
@@ -426,14 +426,14 @@ static void balance_controller_entry(void *arg)
 
     if (!task_set_affinity(ctx->waiter, CPU_AFFINITY_ANY))
         panic("balance: waiter unpin failed");
-    if (ctx->waiter->pinned || ctx->waiter->cpu_affinity != BALANCE_HOG_CPU)
+    if (ctx->waiter->cpu.pinned || ctx->waiter->cpu.affinity != BALANCE_HOG_CPU)
         panic("balance: waiter unpin changed its cpu");
 
     wait_queue_signal_all(&ctx->wake_wq, set_wake_flag, ctx);
     if (!wait_queue_wait(&ctx->wake_done_wq, wake_done_ready, ctx, 0U))
         panic("balance: waiter wake wait failed");
     wait_task_blocked(ctx->waiter);
-    if (ctx->waiter->cpu_affinity != BALANCE_WAKE_CPU ||
+    if (ctx->waiter->cpu.affinity != BALANCE_WAKE_CPU ||
         ctx->wake_cpu != BALANCE_WAKE_CPU)
         panic("balance: wake placement did not choose cpu %u",
               BALANCE_WAKE_CPU);
@@ -461,7 +461,7 @@ static void balance_controller_entry(void *arg)
         sched_enqueue(ctx->pull[i]);
         if (!task_set_affinity(ctx->pull[i], CPU_AFFINITY_ANY))
             panic("balance: pull task unpin failed");
-        if (ctx->pull[i]->pinned || ctx->pull[i]->cpu_affinity != 0U)
+        if (ctx->pull[i]->cpu.pinned || ctx->pull[i]->cpu.affinity != 0U)
             panic("balance: pull task unpin state is wrong");
     }
     arch_irq_restore(flags);
@@ -470,12 +470,12 @@ static void balance_controller_entry(void *arg)
     if (!wait_queue_wait(&ctx->pull_done_wq, pull_done_ready, ctx, 0U))
         panic("balance: idle-pull wait failed");
 
-    if (!((ctx->pull_args[0].signaled && ctx->pull[0]->cpu_affinity == 1U) ||
-          (ctx->pull_args[1].signaled && ctx->pull[1]->cpu_affinity == 1U)))
+    if (!((ctx->pull_args[0].signaled && ctx->pull[0]->cpu.affinity == 1U) ||
+          (ctx->pull_args[1].signaled && ctx->pull[1]->cpu.affinity == 1U)))
         panic("balance: idle CPU did not pull an unpinned task");
     console_write("TEST PASS: balance-idle-pull\n");
 
-    if (task_boot.sched_class != &sched_class_idle ||
+    if (task_boot.sched.class != &sched_class_idle ||
         !task_check_canary(&task_boot) ||
         !task_check_canary(ctx->controller))
         panic("balance: idle/controller state is wrong");
@@ -484,13 +484,13 @@ static void balance_controller_entry(void *arg)
             panic("balance: spread worker %u canary corrupted", i);
     }
     for (uint32_t i = 0U; i < BALANCE_HOGS; i++) {
-        if (!ctx->hogs[i]->pinned ||
-            ctx->hogs[i]->cpu_affinity != BALANCE_HOG_CPU ||
+        if (!ctx->hogs[i]->cpu.pinned ||
+            ctx->hogs[i]->cpu.affinity != BALANCE_HOG_CPU ||
             !task_check_canary(ctx->hogs[i]))
             panic("balance: hog %u state/canary is wrong", i);
     }
-    if (!ctx->guard->pinned ||
-        ctx->guard->cpu_affinity != BALANCE_GUARD_CPU ||
+    if (!ctx->guard->cpu.pinned ||
+        ctx->guard->cpu.affinity != BALANCE_GUARD_CPU ||
         !task_check_canary(ctx->guard))
         panic("balance: guard state/canary is wrong");
     if (!task_check_canary(ctx->waiter) ||
@@ -498,7 +498,7 @@ static void balance_controller_entry(void *arg)
         !task_check_canary(ctx->pull[0]) ||
         !task_check_canary(ctx->pull[1]))
         panic("balance: task canary corrupted");
-    if (ctx->waiter->pinned || ctx->pull[0]->pinned || ctx->pull[1]->pinned)
+    if (ctx->waiter->cpu.pinned || ctx->pull[0]->cpu.pinned || ctx->pull[1]->cpu.pinned)
         panic("balance: unpinned task is still pinned");
 
     console_printf("balance: spread=%u wake_cpu=%u pull_cpu=%u\n",

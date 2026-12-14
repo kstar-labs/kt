@@ -75,10 +75,10 @@ static void affinity_check_current_cpu(uint32_t expected)
     if (this_cpu()->cpu_index != expected)
         panic("affinity: task %u ran on cpu %u, expected %u", cur->id,
               this_cpu()->cpu_index, expected);
-    if (cur->cpu_affinity != expected)
+    if (cur->cpu.affinity != expected)
         panic("affinity: task %u affinity %u, expected %u", cur->id,
-              cur->cpu_affinity, expected);
-    if (cur->sched_class != &sched_class_fair)
+              cur->cpu.affinity, expected);
+    if (cur->sched.class != &sched_class_fair)
         panic("affinity: task %u is not in the fair class", cur->id);
 }
 
@@ -124,8 +124,8 @@ static void wait_task_blocked_offcpu(struct task *task, uint32_t cpu)
         bool blocked;
 
         spin_lock(&cpus[cpu].rq_lock);
-        blocked = task->state == TASK_STATE_BLOCKED && !task->on_cpu &&
-                  !task->switching_out;
+        blocked = task->state == TASK_STATE_BLOCKED && !task->cpu.on_cpu &&
+                  !task->cpu.switching_out;
         spin_unlock(&cpus[cpu].rq_lock);
         arch_irq_restore(flags);
 
@@ -147,7 +147,7 @@ static void affinity_controller_entry(void *arg)
 
     if (cpu->cpu_index != 0U || cur != ctx->controller)
         panic("affinity: controller is on the wrong cpu/task");
-    if (cur->sched_class != &sched_class_fair)
+    if (cur->sched.class != &sched_class_fair)
         panic("affinity: controller is not fair");
 
     /*
@@ -157,11 +157,11 @@ static void affinity_controller_entry(void *arg)
      */
     if (task_set_affinity(cur, 1U))
         panic("affinity: running task was migrated");
-    if (cur->cpu_affinity != 0U)
+    if (cur->cpu.affinity != 0U)
         panic("affinity: running task affinity changed");
     if (task_set_affinity(cur, CONFIG_SMP_CPUS))
         panic("affinity: invalid cpu was accepted");
-    if (cur->cpu_affinity != 0U)
+    if (cur->cpu.affinity != 0U)
         panic("affinity: invalid-cpu call changed affinity");
     console_write("TEST PASS: affinity-running-reject\n");
 
@@ -176,16 +176,16 @@ static void affinity_controller_entry(void *arg)
     if (ctx->ready_worker == NULL)
         panic("affinity: task pool exhausted");
     sched_enqueue(ctx->ready_worker);
-    if (!ctx->ready_worker->on_rq ||
-        !list_contains(&cpus[0].runq, &ctx->ready_worker->run_node))
+    if (!ctx->ready_worker->sched.on_rq ||
+        !list_contains(&cpus[0].runq, &ctx->ready_worker->links.run))
         panic("affinity: ready worker was not queued on cpu0");
 
     ipi_before = atomic_load_acquire_u32(&cpus[1].resched_ipi_count);
     if (!task_set_affinity(ctx->ready_worker, 1U))
         panic("affinity: READY migration failed");
-    if (ctx->ready_worker->cpu_affinity != 1U)
+    if (ctx->ready_worker->cpu.affinity != 1U)
         panic("affinity: READY migration did not update affinity");
-    if (list_contains(&cpus[0].runq, &ctx->ready_worker->run_node))
+    if (list_contains(&cpus[0].runq, &ctx->ready_worker->links.run))
         panic("affinity: READY worker remained on cpu0 runq");
     arch_irq_restore(flags);
 
@@ -209,7 +209,7 @@ static void affinity_controller_entry(void *arg)
         panic("affinity: task pool exhausted");
     sched_enqueue(ctx->blocked_worker);
     wait_task_blocked_offcpu(ctx->blocked_worker, 1U);
-    if (!ctx->blocked_worker->wait_timed)
+    if (!ctx->blocked_worker->wait.timed)
         panic("affinity: blocked worker has no active timeout");
 
     /*
@@ -222,16 +222,16 @@ static void affinity_controller_entry(void *arg)
         uint32_t source_now =
             atomic_load_acquire_u32(&cpus[1].timer_ticks);
         remaining_before =
-            timer_tick_reached(source_now, ctx->blocked_worker->wait_deadline)
+            timer_tick_reached(source_now, ctx->blocked_worker->wait.deadline_ticks)
                 ? 0U
-                : ctx->blocked_worker->wait_deadline - source_now;
+                : ctx->blocked_worker->wait.deadline_ticks - source_now;
     }
     spin_unlock(&cpus[1].rq_lock);
     arch_irq_restore(flags);
 
     if (!task_set_affinity(ctx->blocked_worker, 0U))
         panic("affinity: BLOCKED migration failed");
-    if (ctx->blocked_worker->cpu_affinity != 0U)
+    if (ctx->blocked_worker->cpu.affinity != 0U)
         panic("affinity: BLOCKED migration did not update affinity");
 
     flags = arch_irq_save();
@@ -240,9 +240,9 @@ static void affinity_controller_entry(void *arg)
         uint32_t target_now =
             atomic_load_acquire_u32(&cpus[0].timer_ticks);
         remaining_after =
-            timer_tick_reached(target_now, ctx->blocked_worker->wait_deadline)
+            timer_tick_reached(target_now, ctx->blocked_worker->wait.deadline_ticks)
                 ? 0U
-                : ctx->blocked_worker->wait_deadline - target_now;
+                : ctx->blocked_worker->wait.deadline_ticks - target_now;
     }
     spin_unlock(&cpus[0].rq_lock);
     arch_irq_restore(flags);
@@ -259,9 +259,9 @@ static void affinity_controller_entry(void *arg)
     if (!task_check_canary(ctx->blocked_worker))
         panic("affinity: blocked worker canary corrupted");
 
-    if (task_boot.sched_class != &sched_class_idle ||
-        ctx->ready_worker->cpu_affinity != 1U ||
-        ctx->blocked_worker->cpu_affinity != 0U)
+    if (task_boot.sched.class != &sched_class_idle ||
+        ctx->ready_worker->cpu.affinity != 1U ||
+        ctx->blocked_worker->cpu.affinity != 0U)
         panic("affinity: final class/affinity state is wrong");
 
     console_printf("affinity: cpus=%u timeout_ticks=%u resched1=%u\n",

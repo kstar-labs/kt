@@ -14,7 +14,7 @@ static spinlock_t rt_mutex_pi_lock = SPINLOCK_INIT;
 
 static struct task *rtm_waiter_from_node(list_node_t *node)
 {
-    return list_node_parent(node, struct task, wait_node);
+    return list_node_parent(node, struct task, links.wait);
 }
 
 static struct task *rtm_first_waiter(struct rt_mutex *mutex)
@@ -34,9 +34,9 @@ static void rtm_insert_waiter_locked(struct rt_mutex *mutex,
 {
     list_node_t *node;
 
-    if (list_contains(&mutex->waiters, &task->wait_node))
+    if (list_contains(&mutex->waiters, &task->links.wait))
         panic("rt_mutex: task %u already waiting", task->id);
-    task->pi_waiter_prio = task_effective_rt_prio(task);
+    task->pi.waiter_prio = task_effective_rt_prio(task);
     if (task->state != TASK_STATE_BLOCKED)
         panic("rt_mutex: task %u waits while state %u", task->id,
               (uint32_t)task->state);
@@ -45,20 +45,20 @@ static void rtm_insert_waiter_locked(struct rt_mutex *mutex,
          node = list_node_next(node)) {
         struct task *other = rtm_waiter_from_node(node);
 
-        if (task->pi_waiter_prio > other->pi_waiter_prio) {
-            list_insert_before(&mutex->waiters, node, &task->wait_node);
+        if (task->pi.waiter_prio > other->pi.waiter_prio) {
+            list_insert_before(&mutex->waiters, node, &task->links.wait);
             return;
         }
     }
-    list_insert_last(&mutex->waiters, &task->wait_node);
+    list_insert_last(&mutex->waiters, &task->links.wait);
 }
 
 static void rtm_remove_waiter_locked(struct rt_mutex *mutex,
                                      struct task *task)
 {
-    if (!list_contains(&mutex->waiters, &task->wait_node))
+    if (!list_contains(&mutex->waiters, &task->links.wait))
         panic("rt_mutex: task %u is not waiting", task->id);
-    list_delete(&mutex->waiters, &task->wait_node);
+    list_delete(&mutex->waiters, &task->links.wait);
 }
 
 /* Re-sort an already-queued waiter after its inherited priority changed. */
@@ -74,7 +74,7 @@ static uint8_t rtm_mutex_waiter_prio(struct rt_mutex *mutex)
 {
     struct task *waiter = rtm_first_waiter(mutex);
 
-    return waiter != NULL ? waiter->pi_waiter_prio : 0U;
+    return waiter != NULL ? waiter->pi.waiter_prio : 0U;
 }
 
 /* Maximum waiter priority over every rt_mutex held by @task. */
@@ -83,7 +83,7 @@ static uint8_t rtm_owner_boost(struct task *task)
     uint8_t best = 0U;
     list_node_t *node;
 
-    for (node = list_first(&task->held_rt_mutexes); node != NULL;
+    for (node = list_first(&task->pi.held_locks); node != NULL;
          node = list_node_next(node)) {
         struct rt_mutex *mutex =
             list_node_parent(node, struct rt_mutex, held_node);
@@ -96,14 +96,14 @@ static uint8_t rtm_owner_boost(struct task *task)
 }
 
 /*
- * Recompute one owner's pi_priority and update its effective scheduler class
- * when it changes.  Returns true iff the owner's pi_priority changed.
+ * Recompute one owner's pi.priority and update its effective scheduler class
+ * when it changes.  Returns true iff the owner's pi.priority changed.
  */
 static bool rtm_refresh_boost_locked(struct task *task)
 {
     uint8_t boost = rtm_owner_boost(task);
 
-    if (boost == task->pi_priority)
+    if (boost == task->pi.priority)
         return false;
     sched_set_pi_boost(task, boost);
     return true;
@@ -126,7 +126,7 @@ static void rtm_propagate_locked(struct rt_mutex *mutex)
             panic("rt_mutex: PI chain deeper than %u", RT_MUTEX_PI_MAX_DEPTH);
         if (!rtm_refresh_boost_locked(owner))
             break;
-        blocked = owner->pi_blocked_on;
+        blocked = owner->pi.blocked_on;
         if (blocked == NULL)
             break;
         rtm_reposition_waiter_locked(blocked, owner);
@@ -140,16 +140,16 @@ static void rtm_propagate_locked(struct rt_mutex *mutex)
  */
 static void rtm_attach_owner_locked(struct rt_mutex *mutex, struct task *owner)
 {
-    if (list_contains(&owner->held_rt_mutexes, &mutex->held_node))
+    if (list_contains(&owner->pi.held_locks, &mutex->held_node))
         panic("rt_mutex: owner %u already holds mutex", owner->id);
-    list_insert_last(&owner->held_rt_mutexes, &mutex->held_node);
+    list_insert_last(&owner->pi.held_locks, &mutex->held_node);
 }
 
 static void rtm_detach_owner_locked(struct rt_mutex *mutex, struct task *owner)
 {
-    if (!list_contains(&owner->held_rt_mutexes, &mutex->held_node))
+    if (!list_contains(&owner->pi.held_locks, &mutex->held_node))
         panic("rt_mutex: owner %u does not hold mutex", owner->id);
-    list_delete(&owner->held_rt_mutexes, &mutex->held_node);
+    list_delete(&owner->pi.held_locks, &mutex->held_node);
 }
 
 bool rt_mutex_task_is_waiting(struct task *task)
@@ -160,7 +160,7 @@ bool rt_mutex_task_is_waiting(struct task *task)
     if (task == NULL)
         return false;
     spin_lock_irqsave(&rt_mutex_pi_lock, &flags);
-    waiting = task->pi_blocked_on != NULL;
+    waiting = task->pi.blocked_on != NULL;
     spin_unlock_irqrestore(&rt_mutex_pi_lock, flags);
     return waiting;
 }
@@ -193,12 +193,12 @@ void rt_mutex_lock(rt_mutex_t *mutex)
         if (owner == cur) {
             /*
              * Ownership can be transferred directly to a sleeper: the
-             * unlocker removes its wait_node and clears pi_blocked_on before
+             * unlocker removes its links.wait and clears pi.blocked_on before
              * waking it.  Only an owner that never slept is recursion.
              */
             if (!waited)
                 panic("rt_mutex_lock: recursive lock by task %u", cur->id);
-            if (cur->pi_blocked_on != NULL)
+            if (cur->pi.blocked_on != NULL)
                 panic("rt_mutex_lock: woken owner %u still PI-blocked",
                       cur->id);
             if (cur->state != TASK_STATE_RUNNING)
@@ -209,7 +209,7 @@ void rt_mutex_lock(rt_mutex_t *mutex)
         }
         if (cur->state != TASK_STATE_RUNNING)
             panic("rt_mutex_lock: task %u is not RUNNING", cur->id);
-        if (cur->pi_blocked_on != NULL)
+        if (cur->pi.blocked_on != NULL)
             panic("rt_mutex_lock: task %u is already PI-blocked", cur->id);
 
         if (owner == NULL) {
@@ -227,10 +227,10 @@ void rt_mutex_lock(rt_mutex_t *mutex)
          * still holding the PI lock.  no unlock can observe the list in the
          * meantime because every rt_mutex operation takes this lock.
          */
-        cur->pi_blocked_on = mutex;
-        cur->pi_waiter_prio = task_effective_rt_prio(cur);
+        cur->pi.blocked_on = mutex;
+        cur->pi.waiter_prio = task_effective_rt_prio(cur);
         task_prepare_block(&mutex->waiters, NULL, false, 0U);
-        list_delete(&mutex->waiters, &cur->wait_node);
+        list_delete(&mutex->waiters, &cur->links.wait);
         rtm_insert_waiter_locked(mutex, cur);
 
         rtm_propagate_locked(mutex);
@@ -293,12 +293,12 @@ bool rt_mutex_unlock(rt_mutex_t *mutex)
     if (!list_is_empty(&mutex->waiters)) {
         node = list_delete_first(&mutex->waiters);
         next = rtm_waiter_from_node(node);
-        if (next->pi_blocked_on != mutex)
+        if (next->pi.blocked_on != mutex)
             panic("rt_mutex_unlock: waiter %u blocked on wrong mutex",
                   next->id);
         mutex->owner = next;
-        next->pi_blocked_on = NULL;
-        next->pi_waiter_prio = 0U;
+        next->pi.blocked_on = NULL;
+        next->pi.waiter_prio = 0U;
         rtm_attach_owner_locked(mutex, next);
     } else {
         mutex->owner = NULL;

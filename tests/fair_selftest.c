@@ -55,9 +55,9 @@ static void fair_controller_entry(void *arg)
 
     if (cpu->cpu_index != 0U || cur != ctx->controller)
         panic("fair: controller is on the wrong cpu/task");
-    if (cur->sched_class != &sched_class_fair)
+    if (cur->sched.class != &sched_class_fair)
         panic("fair: controller is not in the fair class");
-    if (task_boot.sched_class != &sched_class_idle)
+    if (task_boot.sched.class != &sched_class_idle)
         panic("fair: idle task is not in the idle class");
 
     /*
@@ -74,14 +74,14 @@ static void fair_controller_entry(void *arg)
                               i == 1U ? "fair-b" : "fair-a/c");
         if (task == NULL)
             panic("fair: task pool exhausted");
-        if (task->sched_class != &sched_class_fair)
+        if (task->sched.class != &sched_class_fair)
             panic("fair: new task %u is not fair", i);
         ctx->workers[i] = task;
 
         /* A and C are weight 1, B is weight 2. */
         if (!task_set_weight(task, i == 1U ? 2048U : 1024U))
             panic("fair: task_set_weight failed");
-        if (task->weight != (i == 1U ? 2048U : 1024U))
+        if (task->sched.weight != (i == 1U ? 2048U : 1024U))
             panic("fair: weight was not stored");
         sched_enqueue(task);
     }
@@ -96,9 +96,9 @@ static void fair_controller_entry(void *arg)
     /* Read the per-task run-time counters consistently under rq_lock. */
     flags = arch_irq_save();
     spin_lock(&cpu->rq_lock);
-    a = ctx->workers[0]->runtime_ticks;
-    b = ctx->workers[1]->runtime_ticks;
-    c = ctx->workers[2]->runtime_ticks;
+    a = ctx->workers[0]->sched.runtime_ticks;
+    b = ctx->workers[1]->sched.runtime_ticks;
+    c = ctx->workers[2]->sched.runtime_ticks;
     spin_unlock(&cpu->rq_lock);
     arch_irq_restore(flags);
 
@@ -145,7 +145,7 @@ NORETURN void selftest_fair(void)
     sched_init(&task_boot);
     timer_start();
 
-    if (task_boot.sched_class != &sched_class_idle)
+    if (task_boot.sched.class != &sched_class_idle)
         panic("fair selftest: boot/idle class is wrong");
     if (arch_irq_enabled() || lapic_timer_masked())
         panic("fair selftest: timer/IF setup is wrong");
@@ -163,7 +163,7 @@ NORETURN void selftest_fair(void)
     controller = task_create(fair_controller_entry, &fair_ctx, "fair-main");
     if (controller == NULL)
         panic("fair selftest: task pool exhausted");
-    if (controller->sched_class != &sched_class_fair)
+    if (controller->sched.class != &sched_class_fair)
         panic("fair selftest: controller is not fair");
     fair_ctx.controller = controller;
     sched_enqueue(controller);

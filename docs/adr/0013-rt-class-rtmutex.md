@@ -93,7 +93,7 @@ fair 上推进 vruntime，timer ISR 对所有当前任务都会设置
    - `rt_mutex_lock()` 在 free 时直接取锁；否则把当前任务放入 waiter
      表，按 `task_effective_rt_prio()` 排序，并在本地 rq_lock 下发布
      BLOCKED，然后调用 `task_block()`。mutex 的等待者复用
-     `task.wait_node`，任务同时只能等待一个 rt_mutex。
+     `task.links.wait`，任务同时只能等待一个 rt_mutex。
    - 新等待者阻塞后调用 PI 传播：owner 的 `pi_priority` 取所有持有锁
      的最高等待者优先级；若 owner 自身也阻塞在另一个 rt_mutex 上，则
      更新它在那个 mutex 等待表中的位置并继续沿 owner 链传播，最多

@@ -128,9 +128,9 @@ static void smp_check_current_cpu(void)
 
     if (cur == NULL)
         panic("smp: no current task");
-    if (cur->cpu_affinity != this_cpu()->cpu_index)
+    if (cur->cpu.affinity != this_cpu()->cpu_index)
         panic("smp: task %u affinity=%u but running on cpu %u", cur->id,
-              cur->cpu_affinity, this_cpu()->cpu_index);
+              cur->cpu.affinity, this_cpu()->cpu_index);
 }
 
 static void park_forever(struct smp_test_ctx *ctx)
@@ -201,7 +201,7 @@ static void wait_for_wake_worker_blocked(struct smp_test_ctx *ctx)
 
         spin_lock(&cpus[1].rq_lock);
         blocked = ctx->wake_worker->state == TASK_STATE_BLOCKED &&
-                  !ctx->wake_worker->on_cpu;
+                  !ctx->wake_worker->cpu.on_cpu;
         spin_unlock(&cpus[1].rq_lock);
         arch_irq_restore(flags);
 
@@ -283,14 +283,14 @@ static void smp_controller_entry(void *arg)
             panic("smp: cpu %u timer never ticked", i);
         if (!task_check_canary(cpus[i].idle_task))
             panic("smp: cpu %u idle stack canary corrupted", i);
-        if (ctx->stress[i] == NULL || ctx->stress[i]->cpu_affinity != i)
+        if (ctx->stress[i] == NULL || ctx->stress[i]->cpu.affinity != i)
             panic("smp: stress task %u affinity wrong", i);
         if (!task_check_canary(ctx->stress[i]))
             panic("smp: stress task %u canary corrupted", i);
     }
-    if (ctx->wake_worker->cpu_affinity != 1U ||
-        ctx->mutex_workers[0]->cpu_affinity != 0U ||
-        ctx->mutex_workers[1]->cpu_affinity != 1U)
+    if (ctx->wake_worker->cpu.affinity != 1U ||
+        ctx->mutex_workers[0]->cpu.affinity != 0U ||
+        ctx->mutex_workers[1]->cpu.affinity != 1U)
         panic("smp: test task affinity wrong");
     if (!arch_irq_enabled() || !preemptible() ||
         sched_current() != ctx->controller ||

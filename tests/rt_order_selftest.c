@@ -116,8 +116,8 @@ static void rt_order_prio_worker(uint32_t id, uint32_t priority)
     uint32_t pos;
 
     if (cur == NULL || !task_sched_is_rt(cur) ||
-        cur->sched_policy != TASK_SCHED_FIFO ||
-        cur->rt_priority != priority)
+        cur->sched.policy != TASK_SCHED_FIFO ||
+        cur->sched.rt_priority != priority)
         panic("rt-order: priority worker class/policy wrong");
 
     before = rt_order_ctx.fair_loops;
@@ -162,8 +162,8 @@ static void rt_fifo_a_entry(void *arg)
 
     (void)arg;
     if (cur == NULL || !task_sched_is_rt(cur) ||
-        cur->sched_policy != TASK_SCHED_FIFO ||
-        cur->rt_priority != RT_PRIO_FIFO || cur->rt_slice != 0U)
+        cur->sched.policy != TASK_SCHED_FIFO ||
+        cur->sched.rt_priority != RT_PRIO_FIFO || cur->sched.rt_slice != 0U)
         panic("rt-order: FIFO A class/policy wrong");
 
     pos = atomic_fetch_add_u32(&rt_order_ctx.fifo_done, 1U);
@@ -192,8 +192,8 @@ static void rt_fifo_b_entry(void *arg)
 
     (void)arg;
     if (cur == NULL || !task_sched_is_rt(cur) ||
-        cur->sched_policy != TASK_SCHED_FIFO ||
-        cur->rt_priority != RT_PRIO_FIFO || cur->rt_slice != 0U)
+        cur->sched.policy != TASK_SCHED_FIFO ||
+        cur->sched.rt_priority != RT_PRIO_FIFO || cur->sched.rt_slice != 0U)
         panic("rt-order: FIFO B class/policy wrong");
 
     fair_before = rt_order_ctx.fair_loops;
@@ -220,8 +220,8 @@ static void rt_rr_a_entry(void *arg)
 
     (void)arg;
     if (cur == NULL || !task_sched_is_rt(cur) ||
-        cur->sched_policy != TASK_SCHED_RR ||
-        cur->rt_priority != RT_PRIO_RR)
+        cur->sched.policy != TASK_SCHED_RR ||
+        cur->sched.rt_priority != RT_PRIO_RR)
         panic("rt-order: RR A class/policy wrong");
 
     /* RR uses rr_order[0] for A and rr_order[1] for B. */
@@ -252,8 +252,8 @@ static void rt_rr_b_entry(void *arg)
 
     (void)arg;
     if (cur == NULL || !task_sched_is_rt(cur) ||
-        cur->sched_policy != TASK_SCHED_RR ||
-        cur->rt_priority != RT_PRIO_RR)
+        cur->sched.policy != TASK_SCHED_RR ||
+        cur->sched.rt_priority != RT_PRIO_RR)
         panic("rt-order: RR B class/policy wrong");
 
     rt_order_ctx.rr_order[1] = 2U;
@@ -275,8 +275,8 @@ static void rt_order_controller_entry(void *arg)
     (void)arg;
     if (this_cpu()->cpu_index != 0U || controller != ctx->controller)
         panic("rt-order: controller is on wrong cpu/task");
-    if (controller->sched_policy != TASK_SCHED_FIFO ||
-        controller->rt_priority != SCHED_RT_PRIO_MAX)
+    if (controller->sched.policy != TASK_SCHED_FIFO ||
+        controller->sched.rt_priority != SCHED_RT_PRIO_MAX)
         panic("rt-order: controller priority wrong");
 
     wait_queue_init(&ctx->park_wq);
@@ -303,8 +303,8 @@ static void rt_order_controller_entry(void *arg)
         ctx->fifo_a == NULL || ctx->fifo_b == NULL ||
         ctx->rr_a == NULL || ctx->rr_b == NULL)
         panic("rt-order: task pool exhausted (rt)");
-    if (ctx->prio_hi->sched_class != &sched_class_rt ||
-        ctx->rr_a->sched_policy != TASK_SCHED_RR)
+    if (ctx->prio_hi->sched.class != &sched_class_rt ||
+        ctx->rr_a->sched.policy != TASK_SCHED_RR)
         panic("rt-order: created task class/policy wrong");
 
     sched_enqueue(ctx->fair_hog);

@@ -69,13 +69,13 @@ static void verify_phase5(struct lock_test_ctx *ctx)
     if (cpu->current != a || sched_current() != a)
         panic("lock test: current task mismatch");
     if (a->state != TASK_STATE_RUNNING ||
-        list_contains(&cpu->runq, &a->run_node))
+        list_contains(&cpu->runq, &a->links.run))
         panic("lock test: current task state is wrong");
     if (b->state != TASK_STATE_READY ||
-        !list_contains(&cpu->runq, &b->run_node))
+        !list_contains(&cpu->runq, &b->links.run))
         panic("lock test: other task is not queued");
     if (task_boot.state != TASK_STATE_READY ||
-        list_contains(&cpu->runq, &task_boot.run_node))
+        list_contains(&cpu->runq, &task_boot.links.run))
         panic("lock test: boot/idle task state is wrong");
     if (list_count(&cpu->runq) != 1)
         panic("lock test: runq count=%d, expected 1",

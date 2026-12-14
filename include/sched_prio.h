@@ -7,7 +7,7 @@
  * Scheduling policy and RT priority constants (phase 8).
  * RT priority is 1..99, larger is higher.  NORMAL uses fair weight/vruntime;
  * a NORMAL task temporarily becomes effective-RT when rt_mutex inheritance
- * gives it a pi_priority.
+ * gives it a pi.priority.
  */
 enum task_sched_policy {
     TASK_SCHED_NORMAL = 0,

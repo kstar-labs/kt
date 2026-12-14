@@ -36,46 +36,66 @@ static void task_write_canary(struct task *task)
     *(volatile uint64_t *)(uintptr_t)task->stack_low = TASK_STACK_CANARY;
 }
 
+/*
+ * Initialize the mutable fields shared by boot, AP-idle and pool tasks.
+ * Stack bounds/sp, identity and class-specific policy are set by the caller
+ * around this call; keeping the defaults here prevents a new field from
+ * being initialized in only one of the three task types.
+ */
+static void task_init_state(struct task *task, const struct sched_class *class,
+                            uint32_t cpu, bool pinned, bool on_cpu,
+                            enum task_state state)
+{
+    task->state = state;
+    task->preempt_count = 0U;
+
+    task->cpu.affinity = cpu;
+    task->cpu.pinned = pinned;
+    task->cpu.on_cpu = on_cpu;
+    task->cpu.wake_pending = false;
+    task->cpu.switching_out = false;
+
+    task->sched.class = class;
+    task->sched.weight = SCHED_WEIGHT_DEFAULT;
+    task->sched.vruntime = 0U;
+    task->sched.runtime_ticks = 0U;
+    task->sched.policy = TASK_SCHED_NORMAL;
+    task->sched.rt_priority = 0U;
+    task->sched.rt_slice = 0U;
+    task->sched.on_rq = false;
+    task->sched.yield_requested = false;
+    task->sched.rt_requeue_head = false;
+
+    task->pi.blocked_on = NULL;
+    list_init(&task->pi.held_locks);
+    task->pi.priority = 0U;
+    task->pi.waiter_prio = 0U;
+
+    task->wait.queue = NULL;
+    task->wait.deadline_ticks = 0U;
+    task->wait.timed = false;
+
+    task->timing.wake_ns = 0U;
+    task->timing.hrtimer_deadline_ns = 0U;
+    task->timing.timer_irq_latency_ns = 0U;
+
+    list_node_init(&task->links.run);
+    list_node_init(&task->links.sleep);
+    list_node_init(&task->links.wait);
+    list_node_init(&task->links.hrtimer);
+}
+
 void task_init_boot(void)
 {
     task_boot.sp = 0U;
     task_boot.stack_low = (uintptr_t)boot_stack_bottom;
     task_boot.stack_high = (uintptr_t)boot_stack_top;
-    task_boot.state = TASK_STATE_RUNNING;
-    task_boot.preempt_count = 0U;
-    task_boot.on_cpu = true;
-    task_boot.wake_pending = false;
-    task_boot.switching_out = false;
-    task_boot.sched_class = &sched_class_idle;
-    task_boot.sched_policy = TASK_SCHED_NORMAL;
-    task_boot.rt_priority = 0U;
-    task_boot.pi_priority = 0U;
-    task_boot.rt_slice = 0U;
-    task_boot.pi_waiter_prio = 0U;
-    task_boot.yield_requested = false;
-    task_boot.rt_requeue_head = false;
-    task_boot.on_rq = false;
-    task_boot.weight = SCHED_WEIGHT_DEFAULT;
-    task_boot.vruntime = 0U;
-    task_boot.runtime_ticks = 0U;
-    task_boot.wake_ns = 0U;
-    task_boot.hrtimer_deadline_ns = 0U;
-    task_boot.timer_irq_latency_ns = 0U;
-    list_node_init(&task_boot.run_node);
-    list_node_init(&task_boot.sleep_node);
-    list_node_init(&task_boot.hrtimer_node);
-    list_node_init(&task_boot.wait_node);
-    task_boot.wait_queue = NULL;
-    task_boot.wait_timed = false;
-    task_boot.wait_deadline = 0U;
-    task_boot.pi_blocked_on = NULL;
-    list_init(&task_boot.held_rt_mutexes);
-    task_boot.cpu_affinity = 0U;
-    task_boot.pinned = true;
     task_boot.entry = NULL;
     task_boot.arg = NULL;
     task_boot.id = 0U;
     task_boot.name = "boot";
+    task_init_state(&task_boot, &sched_class_idle, 0U, true, true,
+                    TASK_STATE_RUNNING);
     task_write_canary(&task_boot);
 }
 
@@ -105,37 +125,8 @@ static struct task *task_create_common(bool pinned, uint32_t cpu,
     task->arg = arg;
     task->id = next_task_id++;
     task->name = name != NULL ? name : "task";
-    task->state = TASK_STATE_NEW;
-    task->preempt_count = 0U;
-    task->on_cpu = false;
-    task->wake_pending = false;
-    task->switching_out = false;
-    task->cpu_affinity = cpu;
-    task->pinned = pinned;
-    task->sched_class = &sched_class_fair;
-    task->sched_policy = TASK_SCHED_NORMAL;
-    task->rt_priority = 0U;
-    task->pi_priority = 0U;
-    task->rt_slice = 0U;
-    task->pi_waiter_prio = 0U;
-    task->yield_requested = false;
-    task->rt_requeue_head = false;
-    task->on_rq = false;
-    task->weight = SCHED_WEIGHT_DEFAULT;
-    task->vruntime = 0U;
-    task->runtime_ticks = 0U;
-    task->wake_ns = 0U;
-    task->hrtimer_deadline_ns = 0U;
-    task->timer_irq_latency_ns = 0U;
-    list_node_init(&task->run_node);
-    list_node_init(&task->sleep_node);
-    list_node_init(&task->hrtimer_node);
-    list_node_init(&task->wait_node);
-    task->wait_queue = NULL;
-    task->wait_timed = false;
-    task->wait_deadline = 0U;
-    task->pi_blocked_on = NULL;
-    list_init(&task->held_rt_mutexes);
+    task_init_state(task, &sched_class_fair, cpu, pinned, false,
+                    TASK_STATE_NEW);
 
     task_write_canary(task);
     arch_task_init_context(task);
@@ -174,11 +165,10 @@ struct task *task_create_rt_on(uint32_t cpu, enum task_sched_policy policy,
     task = task_create_common(true, cpu, entry, arg, name);
     if (task == NULL)
         return NULL;
-    task->sched_policy = (uint8_t)policy;
-    task->rt_priority = priority;
-    task->pi_priority = 0U;
-    task->rt_slice = 0U;
-    task->sched_class = &sched_class_rt;
+    task->sched.policy = (uint8_t)policy;
+    task->sched.rt_priority = priority;
+    task->sched.rt_slice = 0U;
+    task->sched.class = &sched_class_rt;
     return task;
 }
 
@@ -204,41 +194,12 @@ struct task *task_init_ap_idle(uint32_t cpu, uintptr_t stack_low,
     task->sp = 0U;
     task->stack_low = stack_low;
     task->stack_high = stack_high;
-    task->state = TASK_STATE_RUNNING;
-    task->preempt_count = 0U;
-    task->on_cpu = true;
-    task->wake_pending = false;
-    task->switching_out = false;
-    task->cpu_affinity = cpu;
-    task->pinned = true;
-    task->sched_class = &sched_class_idle;
-    task->sched_policy = TASK_SCHED_NORMAL;
-    task->rt_priority = 0U;
-    task->pi_priority = 0U;
-    task->rt_slice = 0U;
-    task->pi_waiter_prio = 0U;
-    task->yield_requested = false;
-    task->rt_requeue_head = false;
-    task->on_rq = false;
-    task->weight = SCHED_WEIGHT_DEFAULT;
-    task->vruntime = 0U;
-    task->runtime_ticks = 0U;
-    task->wake_ns = 0U;
-    task->hrtimer_deadline_ns = 0U;
-    task->timer_irq_latency_ns = 0U;
-    list_node_init(&task->run_node);
-    list_node_init(&task->sleep_node);
-    list_node_init(&task->hrtimer_node);
-    list_node_init(&task->wait_node);
-    task->wait_queue = NULL;
-    task->wait_timed = false;
-    task->wait_deadline = 0U;
-    task->pi_blocked_on = NULL;
-    list_init(&task->held_rt_mutexes);
     task->entry = NULL;
     task->arg = NULL;
     task->id = 0x80000000U | cpu;
     task->name = "ap-idle";
+    task_init_state(task, &sched_class_idle, cpu, true, true,
+                    TASK_STATE_RUNNING);
     task_write_canary(task);
     return task;
 }
@@ -342,25 +303,25 @@ void task_prepare_block(list_t *wait_list, struct wait_queue *wq, bool timed,
         panic("task_prepare_block: null wait list");
     if (cur == NULL)
         panic("task_prepare_block: no current task");
-    if (cur->cpu_affinity != cpu->cpu_index)
+    if (cur->cpu.affinity != cpu->cpu_index)
         panic("task_prepare_block: task %u affinity mismatch", cur->id);
 
     spin_lock(&cpu->rq_lock);
     if (cur->state != TASK_STATE_RUNNING)
         panic("task_prepare_block: task %u is not RUNNING", cur->id);
-    if (list_contains(wait_list, &cur->wait_node))
+    if (list_contains(wait_list, &cur->links.wait))
         panic("task_prepare_block: task %u already on wait list", cur->id);
-    if (list_contains(&cpu->sleepq, &cur->sleep_node))
+    if (list_contains(&cpu->sleepq, &cur->links.sleep))
         panic("task_prepare_block: task %u already on sleep queue", cur->id);
 
     cur->state = TASK_STATE_BLOCKED;
-    cur->wake_pending = false;
-    cur->wait_queue = wq;
-    cur->wait_timed = timed;
-    cur->wait_deadline = timed ? deadline : 0U;
-    list_insert_last(wait_list, &cur->wait_node);
+    cur->cpu.wake_pending = false;
+    cur->wait.queue = wq;
+    cur->wait.timed = timed;
+    cur->wait.deadline_ticks = timed ? deadline : 0U;
+    list_insert_last(wait_list, &cur->links.wait);
     if (timed)
-        list_insert_last(&cpu->sleepq, &cur->sleep_node);
+        list_insert_last(&cpu->sleepq, &cur->links.sleep);
     spin_unlock(&cpu->rq_lock);
 }
 
@@ -426,15 +387,15 @@ void task_sleep_ticks(uint32_t ticks)
     spin_lock(&cpu->rq_lock);
     if (cur->state != TASK_STATE_RUNNING)
         panic("task_sleep_ticks: task %u is not RUNNING", cur->id);
-    if (list_contains(&cpu->sleepq, &cur->sleep_node))
+    if (list_contains(&cpu->sleepq, &cur->links.sleep))
         panic("task_sleep_ticks: task %u already sleeping", cur->id);
 
-    cur->wait_queue = NULL;
-    cur->wait_timed = true;
-    cur->wait_deadline = atomic_load_acquire_u32(&cpu->timer_ticks) + ticks;
-    cur->wake_pending = false;
+    cur->wait.queue = NULL;
+    cur->wait.timed = true;
+    cur->wait.deadline_ticks = atomic_load_acquire_u32(&cpu->timer_ticks) + ticks;
+    cur->cpu.wake_pending = false;
     cur->state = TASK_STATE_BLOCKED;
-    list_insert_last(&cpu->sleepq, &cur->sleep_node);
+    list_insert_last(&cpu->sleepq, &cur->links.sleep);
     spin_unlock(&cpu->rq_lock);
     arch_irq_restore(flags);
 
@@ -442,10 +403,10 @@ void task_sleep_ticks(uint32_t ticks)
 
     flags = arch_irq_save();
     spin_lock(&cpu->rq_lock);
-    if (list_contains(&cpu->sleepq, &cur->sleep_node))
+    if (list_contains(&cpu->sleepq, &cur->links.sleep))
         panic("task_sleep_ticks: task %u left on sleep queue", cur->id);
-    cur->wait_timed = false;
-    cur->wait_deadline = 0U;
+    cur->wait.timed = false;
+    cur->wait.deadline_ticks = 0U;
     spin_unlock(&cpu->rq_lock);
     arch_irq_restore(flags);
 }
@@ -485,22 +446,22 @@ void task_sleep_until_ns(uint64_t deadline_ns)
     spin_lock(&cpu->rq_lock);
     if (cur->state != TASK_STATE_RUNNING)
         panic("task_sleep_until_ns: task %u is not RUNNING", cur->id);
-    if (cur->hrtimer_deadline_ns != 0U ||
-        list_contains(&cpu->hrtimerq, &cur->hrtimer_node))
+    if (cur->timing.hrtimer_deadline_ns != 0U ||
+        list_contains(&cpu->hrtimerq, &cur->links.hrtimer))
         panic("task_sleep_until_ns: task %u already has a hi-res sleep",
               cur->id);
-    if (list_contains(&cpu->sleepq, &cur->sleep_node))
+    if (list_contains(&cpu->sleepq, &cur->links.sleep))
         panic("task_sleep_until_ns: task %u is already on tick sleepq",
               cur->id);
 
-    cur->wait_queue = NULL;
-    cur->wait_timed = false;
-    cur->wait_deadline = 0U;
-    cur->wake_pending = false;
-    cur->hrtimer_deadline_ns = deadline_ns;
-    cur->timer_irq_latency_ns = 0U;
+    cur->wait.queue = NULL;
+    cur->wait.timed = false;
+    cur->wait.deadline_ticks = 0U;
+    cur->cpu.wake_pending = false;
+    cur->timing.hrtimer_deadline_ns = deadline_ns;
+    cur->timing.timer_irq_latency_ns = 0U;
     cur->state = TASK_STATE_BLOCKED;
-    list_insert_last(&cpu->hrtimerq, &cur->hrtimer_node);
+    list_insert_last(&cpu->hrtimerq, &cur->links.hrtimer);
     timer_rearm_locked();
     spin_unlock(&cpu->rq_lock);
     arch_irq_restore(flags);
@@ -509,11 +470,11 @@ void task_sleep_until_ns(uint64_t deadline_ns)
 
     flags = arch_irq_save();
     spin_lock(&cpu->rq_lock);
-    if (list_contains(&cpu->hrtimerq, &cur->hrtimer_node)) {
-        list_delete(&cpu->hrtimerq, &cur->hrtimer_node);
-        cur->hrtimer_deadline_ns = 0U;
+    if (list_contains(&cpu->hrtimerq, &cur->links.hrtimer)) {
+        list_delete(&cpu->hrtimerq, &cur->links.hrtimer);
+        cur->timing.hrtimer_deadline_ns = 0U;
     }
-    if (cur->hrtimer_deadline_ns != 0U)
+    if (cur->timing.hrtimer_deadline_ns != 0U)
         panic("task_sleep_until_ns: task %u deadline survived", cur->id);
     spin_unlock(&cpu->rq_lock);
     arch_irq_restore(flags);
@@ -531,10 +492,10 @@ void task_sleep_tick(void)
     node = list_first(&cpu->sleepq);
     while (node != NULL) {
         list_node_t *next = list_node_next(node);
-        struct task *task = list_node_parent(node, struct task, sleep_node);
+        struct task *task = list_node_parent(node, struct task, links.sleep);
 
-        if (task->wait_timed &&
-            timer_tick_reached(now, task->wait_deadline))
+        if (task->wait.timed &&
+            timer_tick_reached(now, task->wait.deadline_ticks))
             sched_wake_locked(cpu, task);
         node = next;
     }

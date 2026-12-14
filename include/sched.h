@@ -20,20 +20,20 @@ struct cpu;
  *     transitions owned by that CPU;
  *   - sched_init() requires IF=0; sched_schedule() saves/restores flags
  *     itself and releases the rq_lock before the actual context switch;
- *   - every task has a current task.cpu_affinity; new tasks default to the
+ *   - every task has a current task.cpu.affinity; new tasks default to the
  *     calling CPU, and task_set_affinity() can move a READY or BLOCKED task;
  *     sched_enqueue() enqueues on that CPU's run queue and wakes an idle
  *     target with a reschedule IPI;
- *   - each task belongs to a sched_class; sched.c selects classes in the
- *     priority order declared there (phase 7a: fair then idle) and never
+ *   - each task belongs to `sched.class`; sched.c selects classes in the
+ *     priority order declared there (phase 8: RT, fair, idle) and never
  *     hardcodes fair policy.  The idle task is never placed on a run queue;
  *   - RUNNING tasks are not queued; queued tasks are linked through
- *     task.run_node in their class's per-CPU queue and have task.on_rq set;
+ *     task.links.run in their class's per-CPU queue and have task.sched.on_rq set;
  *     BLOCKED tasks are not on the CPU and not on a run queue;
- *   - a task is on_cpu while it is the current task.  If a BLOCKED current
+ *   - a task has cpu.on_cpu set while it is the current task.  If a BLOCKED current
  *     task is woken before it actually switches out, the wake is recorded
- *     as wake_pending and resolved by task_block()/sched_schedule();
- *   - sched_enqueue() requires READY and !on_cpu; the idle task is never
+ *     as cpu.wake_pending and resolved by task_block()/sched_schedule();
+ *   - sched_enqueue() requires READY and !cpu.on_cpu; the idle task is never
  *     queued;
  *   - sched_schedule() saves/restores interrupt flags and rejects calls from
  *     IRQ context or from a task with preempt_count != 0; the timer/tick and
@@ -69,20 +69,20 @@ struct task *sched_current(void);
 /*
  * Enqueue a READY, not-yet-queued, non-idle task.  A pinned task goes to its
  * current affinity CPU; an unpinned fair task chooses the least-loaded online
- * CPU and updates task.cpu_affinity to it.  Takes the target rq_lock, sets
+ * CPU and updates task.cpu.affinity to it.  Takes the target rq_lock, sets
  * need_resched and sends a reschedule IPI if the target is another online
  * CPU.  The caller may hold IF either way; the function saves/restores it.
  */
 void sched_enqueue(struct task *task);
 
 /*
- * Low-level cross-CPU wakeup of a BLOCKED task.  Pinned tasks, tasks still
- * on_cpu or switching out, and the local waker path wake on the current
+ * Low-level cross-CPU wakeup of a BLOCKED task.  Pinned tasks, tasks whose
+ * cpu.on_cpu is still set or that are switching out, and the local waker path wake on the current
  * affinity CPU.  An unpinned off-CPU task chooses the least-loaded CPU,
- * drops any active timeout (it is being woken now), updates cpu_affinity and
+ * drops any active timeout (it is being woken now), updates cpu.affinity and
  * enqueues there.  The target rq_lock protects sleep-queue removal, READY
  * state, class enqueue and need_resched; a remote target gets a reschedule
- * IPI.  The caller must already have removed wait_node and updated the wait
+ * IPI.  The caller must already have removed links.wait and updated the wait
  * condition.  Never schedules.
  */
 void sched_unblock(struct task *task);
@@ -110,8 +110,8 @@ bool sched_balance_idle(void);
 
 /*
  * Change a task's temporary rt_mutex inheritance priority (0 clears it).
- * Effective RT priority is max(base rt_priority, pi_priority); a NORMAL task
- * with a nonzero pi_priority becomes an effective RT FIFO task.  If the task
+ * Effective RT priority is max(sched.rt_priority, pi.priority); a NORMAL task
+ * with a nonzero pi.priority becomes an effective RT FIFO task.  If the task
  * is READY/queued it is dequeued and re-enqueued in the new class/priority;
  * a running task changes class/priority in place.  A higher-priority READY
  * task wakes the target CPU through a reschedule IPI when necessary.
@@ -122,7 +122,7 @@ void sched_set_pi_boost(struct task *task, uint8_t priority);
 /*
  * Called by the first code that runs after a context switch (task_bootstrap
  * for a new task, or the post-switch path in sched_schedule for an existing
- * task).  It signs off the previous task's switching_out window under the
+ * task).  It signs off the previous task's cpu.switching_out window under the
  * local rq_lock, after which READY migration/idle pull may move that task.
  * Must run with interrupts disabled.  A no-op when no switch is pending.
  */
@@ -130,8 +130,9 @@ void sched_finish_switch(void);
 
 /*
  * Timer-tick accounting entry for the current CPU.  Runs in timer IRQ
- * context, calls the current task's sched_class->tick hook under the local
- * rq_lock (fair advances vruntime/runtime_ticks; RR consumes its slice), and
+ * context, calls the current task's sched.class->tick hook under the local
+ * rq_lock (fair advances sched.vruntime/sched.runtime_ticks; RR consumes
+ * sched.rt_slice), and
  * never schedules.  Returns true when the class wants the timer ISR to raise
  * need_resched; a FIFO RT tick returns false.  The timer ISR and trap-return
  * path still own need_resched/scheduling.
@@ -146,9 +147,9 @@ bool sched_tick(void);
  * context or while current->preempt_count != 0.  The current task may be
  * RUNNING (normal yield/preemption) or BLOCKED (task_block()); a RUNNING
  * non-idle task is requeued and a BLOCKED one stays asleep unless
- * wake_pending records a wakeup that raced the switch.  A task selected from
- * the run queue has RUNNING/on_cpu published under the same rq_lock before
- * the lock is dropped.
+ * cpu.wake_pending records a wakeup that raced the switch.  A task selected
+ * from the run queue has RUNNING and cpu.on_cpu published under the same rq_lock
+ * before the lock is dropped.
  */
 void sched_schedule(void);
 

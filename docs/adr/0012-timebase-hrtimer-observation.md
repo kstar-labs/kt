@@ -81,11 +81,11 @@ cyclictest/timerlat 观测模型。avatar-next 的相关历史说明见其
    - `include/latency.h`/`kernel/latency.c` 在 `struct cpu` 中维护每 CPU
      观测统计：
      - wake→run：`sched_wake_locked()` 在 off-CPU 唤醒时给
-       `task.wake_ns` 打时间戳，`sched_schedule()` 选中该 task 时结算并清零；
+       `task.timing.wake_ns` 打时间戳，`sched_schedule()` 选中该 task 时结算并清零；
      - tick_gap：真实 1 kHz tick 的 TSC 间隔，慢 tick 是长 IRQ-off/长临界区
        的近似指示；
      - timer IRQ：hrtimer deadline 到 timer ISR 入口的延迟（同时写入
-       task.timer_irq_latency_ns）；
+       task.timing.timer_irq_latency_ns）；
      - context switches：`sched_schedule()` 实际切换计数。
    - 统计只在本地 CPU 写，不做远端原子操作；开机即开启。当前没有
      `/proc` 或 tracefs 入口，task-lab 通过 `test-perf` 读取并打印。

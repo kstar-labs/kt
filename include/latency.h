@@ -8,7 +8,7 @@ struct task;
 /*
  * Always-on, low-cost scheduling/timer latency observations (phase 8a).
  *
- * - wake->run: sched_wake_locked() stamps task.wake_ns; the scheduler
+ * - wake->run: sched_wake_locked() stamps task.timing.wake_ns; the scheduler
  *   settles it when the task is selected.
  * - tick_gap: TSC interval between real 1 kHz timer ticks.
  * - timer_irq: deadline -> timer ISR entry for expired high-res sleepers.

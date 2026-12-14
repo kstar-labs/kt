@@ -45,9 +45,9 @@ bool wait_queue_wait(wait_queue_t *wq, wait_condition_fn cond, void *arg,
          * never takes wait-queue locks); a signal wakeup removes it.  Remove
          * any leftover unconditionally before checking the condition again.
          */
-        if (list_contains(&wq->waiters, &cur->wait_node))
-            list_delete(&wq->waiters, &cur->wait_node);
-        cur->wait_queue = NULL;
+        if (list_contains(&wq->waiters, &cur->links.wait))
+            list_delete(&wq->waiters, &cur->links.wait);
+        cur->wait.queue = NULL;
 
         if (cond(arg)) {
             spin_unlock_irqrestore(&wq->lock, flags);
@@ -90,8 +90,8 @@ static void wait_queue_wake_one_locked(wait_queue_t *wq)
     if (node == NULL)
         return;
 
-    waiter = list_node_parent(node, struct task, wait_node);
-    waiter->wait_queue = NULL;
+    waiter = list_node_parent(node, struct task, links.wait);
+    waiter->wait.queue = NULL;
     task_unblock(waiter);
 }
 

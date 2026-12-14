@@ -163,28 +163,28 @@ static void prepare_self_wake_race(struct phase6_ctx *ctx)
     uint64_t flags;
 
     spin_lock_irqsave(&ctx->race_wq.lock, &flags);
-    if (cur->state != TASK_STATE_RUNNING || cur->wait_queue != NULL)
+    if (cur->state != TASK_STATE_RUNNING || cur->wait.queue != NULL)
         panic("phase6: bad task state before race test");
     cur->state = TASK_STATE_BLOCKED;
-    cur->wake_pending = false;
-    cur->wait_queue = &ctx->race_wq;
-    cur->wait_timed = false;
-    cur->wait_deadline = 0U;
-    list_insert_last(&ctx->race_wq.waiters, &cur->wait_node);
+    cur->cpu.wake_pending = false;
+    cur->wait.queue = &ctx->race_wq;
+    cur->wait.timed = false;
+    cur->wait.deadline_ticks = 0U;
+    list_insert_last(&ctx->race_wq.waiters, &cur->links.wait);
     spin_unlock_irqrestore(&ctx->race_wq.lock, flags);
 
     /* Signaler path: remove the waiter, then wake the still-on_cpu task. */
     spin_lock_irqsave(&ctx->race_wq.lock, &flags);
-    if (!list_contains(&ctx->race_wq.waiters, &cur->wait_node))
+    if (!list_contains(&ctx->race_wq.waiters, &cur->links.wait))
         panic("phase6: race waiter missing");
-    list_delete(&ctx->race_wq.waiters, &cur->wait_node);
-    cur->wait_queue = NULL;
-    cur->wait_timed = false;
-    cur->wait_deadline = 0U;
+    list_delete(&ctx->race_wq.waiters, &cur->links.wait);
+    cur->wait.queue = NULL;
+    cur->wait.timed = false;
+    cur->wait.deadline_ticks = 0U;
     task_unblock(cur);
     spin_unlock_irqrestore(&ctx->race_wq.lock, flags);
 
-    if (!cur->wake_pending)
+    if (!cur->cpu.wake_pending)
         panic("phase6: wake_pending was not recorded");
 }
 
@@ -199,7 +199,7 @@ static void test_wake_before_block(struct phase6_ctx *ctx)
      */
     prepare_self_wake_race(ctx);
     task_block();
-    if (cur->state != TASK_STATE_RUNNING || cur->wake_pending)
+    if (cur->state != TASK_STATE_RUNNING || cur->cpu.wake_pending)
         panic("phase6: wake-before-block was lost");
     if (!list_is_empty(&ctx->race_wq.waiters))
         panic("phase6: race wait queue not empty");
@@ -211,7 +211,7 @@ static void test_wake_before_block(struct phase6_ctx *ctx)
      */
     prepare_self_wake_race(ctx);
     sched_schedule();
-    if (cur->state != TASK_STATE_RUNNING || cur->wake_pending)
+    if (cur->state != TASK_STATE_RUNNING || cur->cpu.wake_pending)
         panic("phase6: scheduler lost wake_pending");
     if (!list_is_empty(&ctx->race_wq.waiters))
         panic("phase6: race wait queue not empty after scheduler");
@@ -236,8 +236,8 @@ static void wait_main_entry(void *arg)
               WAIT_TIMEOUT_TICKS);
     if (!list_is_empty(&ctx->timeout_wq.waiters))
         panic("phase6: timeout waiter was left on the queue");
-    if (ctx->main_task->wait_queue != NULL || ctx->main_task->wait_timed ||
-        ctx->main_task->wait_deadline != 0U)
+    if (ctx->main_task->wait.queue != NULL || ctx->main_task->wait.timed ||
+        ctx->main_task->wait.deadline_ticks != 0U)
         panic("phase6: main task timeout state leaked");
 
     /* 2. Plain tick sleep with no wait queue. */
@@ -247,7 +247,7 @@ static void wait_main_entry(void *arg)
     if (elapsed < SLEEP_TEST_TICKS)
         panic("phase6: sleep returned too early (%u < %u)", elapsed,
               SLEEP_TEST_TICKS);
-    if (ctx->main_task->wait_timed || ctx->main_task->wait_deadline != 0U)
+    if (ctx->main_task->wait.timed || ctx->main_task->wait.deadline_ticks != 0U)
         panic("phase6: sleep deadline leaked");
 
     /* 3. The wakeup-between-prepare-and-schedule window. */

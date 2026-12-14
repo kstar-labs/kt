@@ -157,8 +157,8 @@ static void rtm_ord_l_entry(void *arg)
     while (atomic_load_acquire_u32(&rtm_ctx.ord_h_attempted) == 0U)
         arch_cpu_relax();
 
-    rtm_ctx.ord_l_pi = cur->pi_priority;
-    rtm_ctx.ord_l_class_fair = cur->sched_class == &sched_class_fair;
+    rtm_ctx.ord_l_pi = cur->pi.priority;
+    rtm_ctx.ord_l_class_fair = cur->sched.class == &sched_class_fair;
     rtm_ctx.ord_l_effective = task_effective_rt_prio(cur);
     rtm_ctx.ord_l_medium_loops = rtm_ctx.ord_medium_loops;
     mutex_unlock(&rtm_ctx.ordinary_m);
@@ -202,12 +202,12 @@ static void rtm_pi_l_entry(void *arg)
     while (atomic_load_acquire_u32(&rtm_ctx.pi_h_attempted) == 0U)
         arch_cpu_relax();
 
-    rtm_ctx.pi_l_policy = cur->sched_policy;
-    rtm_ctx.pi_l_base_priority = cur->rt_priority;
-    rtm_ctx.pi_l_pi_before_unlock = cur->pi_priority;
+    rtm_ctx.pi_l_policy = cur->sched.policy;
+    rtm_ctx.pi_l_base_priority = cur->sched.rt_priority;
+    rtm_ctx.pi_l_pi_before_unlock = cur->pi.priority;
     rtm_ctx.pi_l_effective_before_unlock = task_effective_rt_prio(cur);
     rtm_ctx.pi_l_class_rt_before_unlock =
-        cur->sched_class == &sched_class_rt;
+        cur->sched.class == &sched_class_rt;
     rtm_ctx.pi_l_medium_loops = rtm_ctx.pi_medium_loops;
     rt_mutex_unlock(&rtm_ctx.pi_m);
     rtm_park();
@@ -239,14 +239,14 @@ static void rtm_chain_l_entry(void *arg)
     (void)arg;
 
     rt_mutex_lock(&rtm_ctx.chain_m1);
-    rtm_ctx.chain_l_base_priority = cur->rt_priority;
+    rtm_ctx.chain_l_base_priority = cur->sched.rt_priority;
     wait_queue_signal_one(&rtm_ctx.chain_l_wq, rtm_set_flag,
                           (void *)&rtm_ctx.chain_l_ready);
     while (atomic_load_acquire_u32(&rtm_ctx.chain_h_attempted) == 0U)
         arch_cpu_relax();
 
-    rtm_ctx.chain_l_policy = cur->sched_policy;
-    rtm_ctx.chain_l_pi = cur->pi_priority;
+    rtm_ctx.chain_l_policy = cur->sched.policy;
+    rtm_ctx.chain_l_pi = cur->pi.priority;
     rtm_ctx.chain_l_effective = task_effective_rt_prio(cur);
     rtm_ctx.chain_l_medium_loops = rtm_ctx.chain_medium_loops;
     rt_mutex_unlock(&rtm_ctx.chain_m1);
@@ -259,17 +259,17 @@ static void rtm_chain_m_entry(void *arg)
     (void)arg;
 
     rt_mutex_lock(&rtm_ctx.chain_m2);
-    rtm_ctx.chain_m_base_priority = cur->rt_priority;
+    rtm_ctx.chain_m_base_priority = cur->sched.rt_priority;
     wait_queue_signal_one(&rtm_ctx.chain_m_wq, rtm_set_flag,
                           (void *)&rtm_ctx.chain_m_ready);
     while (atomic_load_acquire_u32(&rtm_ctx.chain_h_attempted) == 0U)
         arch_cpu_relax();
 
-    rtm_ctx.chain_m_policy = cur->sched_policy;
-    rtm_ctx.chain_m_pi_before_m1 = cur->pi_priority;
+    rtm_ctx.chain_m_policy = cur->sched.policy;
+    rtm_ctx.chain_m_pi_before_m1 = cur->pi.priority;
     rtm_ctx.chain_m_effective_before_m1 = task_effective_rt_prio(cur);
     rt_mutex_lock(&rtm_ctx.chain_m1);
-    rtm_ctx.chain_m_pi_after_m1 = cur->pi_priority;
+    rtm_ctx.chain_m_pi_after_m1 = cur->pi.priority;
     rtm_ctx.chain_m_effective_after_m1 = task_effective_rt_prio(cur);
     rt_mutex_unlock(&rtm_ctx.chain_m1);
     rt_mutex_unlock(&rtm_ctx.chain_m2);
@@ -338,13 +338,13 @@ static void check_pi(struct rt_mutex_test_ctx *ctx)
     if (ctx->pi_l_medium_loops != 0U)
         panic("rt-mutex: medium ran while owner held inherited priority (%u)",
               ctx->pi_l_medium_loops);
-    if (ctx->pi_l->pi_priority != 0U ||
-        ctx->pi_l->sched_class != &sched_class_fair)
+    if (ctx->pi_l->pi.priority != 0U ||
+        ctx->pi_l->sched.class != &sched_class_fair)
         panic("rt-mutex: owner did not return to fair after unlock "
               "pi=%u class=%s",
-              ctx->pi_l->pi_priority,
-              ctx->pi_l->sched_class != NULL
-                  ? ctx->pi_l->sched_class->name : "null");
+              ctx->pi_l->pi.priority,
+              ctx->pi_l->sched.class != NULL
+                  ? ctx->pi_l->sched.class->name : "null");
     console_printf("rt-mutex: pi_owner inherited_prio=%u medium_loops=%u\n",
                    ctx->pi_l_effective_before_unlock,
                    ctx->pi_l_medium_loops);
@@ -387,14 +387,14 @@ static void check_chain(struct rt_mutex_test_ctx *ctx)
     if (ctx->chain_medium_loops != 0U)
         panic("rt-mutex: chain medium ran while chain was active (%llu)",
               (unsigned long long)ctx->chain_medium_loops);
-    if (ctx->chain_l->pi_priority != 0U ||
-        ctx->chain_m->pi_priority != 0U)
+    if (ctx->chain_l->pi.priority != 0U ||
+        ctx->chain_m->pi.priority != 0U)
         panic("rt-mutex: chain boost did not clear L=%u M=%u",
-              ctx->chain_l->pi_priority, ctx->chain_m->pi_priority);
-    if (ctx->chain_l->sched_policy != TASK_SCHED_FIFO ||
-        ctx->chain_l->rt_priority != RTM_CHAIN_L_PRIO ||
-        ctx->chain_m->sched_policy != TASK_SCHED_FIFO ||
-        ctx->chain_m->rt_priority != RTM_CHAIN_M_PRIO)
+              ctx->chain_l->pi.priority, ctx->chain_m->pi.priority);
+    if (ctx->chain_l->sched.policy != TASK_SCHED_FIFO ||
+        ctx->chain_l->sched.rt_priority != RTM_CHAIN_L_PRIO ||
+        ctx->chain_m->sched.policy != TASK_SCHED_FIFO ||
+        ctx->chain_m->sched.rt_priority != RTM_CHAIN_M_PRIO)
         panic("rt-mutex: chain base priority/policy was overwritten");
     console_printf("rt-mutex: pi_chain m_pi=%u l_pi=%u medium_loops=%llu\n",
                    ctx->chain_m_pi_before_m1, ctx->chain_l_pi,

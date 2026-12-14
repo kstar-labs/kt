@@ -11,18 +11,18 @@ struct task;
  *
  * All PI state is protected by one global spinlock in rt_mutex.c.  Lock order
  * is rt_mutex global PI lock -> rq_lock; the scheduler never takes the PI
- * lock.  A task owns a mutex through m->held_node (in task.held_rt_mutexes)
- * and waits on at most one mutex through task.wait_node.
+ * lock.  A task owns a mutex through m->held_node (in task.pi.held_locks)
+ * and waits on at most one mutex through task.links.wait.
  *
  * Ownership is transferred directly to the highest-priority waiter.  The
- * owner's temporary pi_priority is the maximum priority of the waiters on
- * all rt_mutexes it holds; propagation follows owner->pi_blocked_on chains.
+ * owner's temporary pi.priority is the maximum priority of the waiters on
+ * all rt_mutexes it holds; propagation follows owner->pi.blocked_on chains.
  * Base priority, class and FIFO/RR policy are never overwritten.
  */
 typedef struct rt_mutex {
     struct task *owner;
-    list_t waiters;          /* sorted by task.pi_waiter_prio, high first */
-    list_node_t held_node;   /* link in owner->held_rt_mutexes */
+    list_t waiters;          /* sorted by task.pi.waiter_prio, high first */
+    list_node_t held_node;   /* link in owner->pi.held_locks */
 } rt_mutex_t;
 
 void rt_mutex_init(rt_mutex_t *mutex);

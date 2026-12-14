@@ -19,8 +19,9 @@
  * sleep-timeout state; phase 7a adds a scheduler-class pointer, fair weight /
  * vruntime accounting, per-task run ticks and READY/BLOCKED
  * task_set_affinity() support.  Phase 7c adds pinned/unpinned migration and
- * CPU_AFFINITY_ANY.  A task owns a kernel stack
- * and a saved stack pointer.
+ * CPU_AFFINITY_ANY.  A task owns a kernel stack and a saved stack pointer.
+ * Mutable state is grouped into cpu/sched/pi/wait/timing/links sub-structs;
+ * the context-switch stack pointers and identity fields stay top-level.
  * `sp` MUST be the first field: arch/x86_64/switch.S stores the outgoing
  * context at offset 0.  The switch itself saves/restores the x86_64
  * callee-saved GPRs (rbx, rbp, r12-r15) and RSP; it runs with IF=0, so the
@@ -34,8 +35,8 @@ struct rt_mutex;
 
 /*
  * "Any CPU" / unpinned sentinel accepted by task_set_affinity().  A task
- * never stores this value in cpu_affinity: the field always names the CPU
- * where the task is currently queued/running/blocked, while task.pinned says
+ * never stores this value in cpu.affinity: the field always names the CPU
+ * where the task is currently queued/running/blocked, while cpu.pinned says
  * whether the scheduler may move it.
  */
 #define CPU_AFFINITY_ANY ((uint32_t)0xFFFFFFFFU)
@@ -47,41 +48,76 @@ enum task_state {
     TASK_STATE_BLOCKED  /* sleeping; not on CPU and not on a run queue */
 };
 
+/* CPU placement and context-switch handshake state. */
+struct task_cpu_state {
+    uint32_t affinity;       /* current CPU; never CPU_AFFINITY_ANY */
+    bool pinned;             /* false: fair placement may migrate it */
+    bool on_cpu;             /* currently the affinity CPU's current task */
+    bool wake_pending;       /* woken while still on_cpu in BLOCKED state */
+    bool switching_out;      /* switch-out not yet signed off */
+};
+
+/* Scheduler-class membership and fair/RT accounting. */
+struct task_sched_state {
+    const struct sched_class *class; /* RT/fair/idle policy object */
+    uint32_t weight;         /* fair-class relative weight */
+    uint64_t vruntime;       /* fair-class virtual runtime */
+    uint64_t runtime_ticks;  /* ticks charged while running, for stats */
+    uint8_t policy;          /* NORMAL/FIFO/RR base policy */
+    uint8_t rt_priority;     /* base RT priority 1..99 (0 for NORMAL) */
+    uint8_t rt_slice;        /* RR remaining ticks */
+    bool on_rq;              /* linked in its class queue on cpu.affinity */
+    bool yield_requested;    /* sched_yield asked for a tail requeue */
+    bool rt_requeue_head;    /* internal: current RT task requeue at head */
+};
+
+/* rt_mutex ownership/blocking graph. */
+struct task_pi_state {
+    struct rt_mutex *blocked_on; /* mutex this task waits on, if any */
+    list_t held_locks;           /* rt_mutex.held_node list owned by task */
+    uint8_t priority;            /* temporary inherited RT priority 0..99 */
+    uint8_t waiter_prio;         /* priority published while rt_mutex-waiting */
+};
+
+/* Generic wait/sleep state. */
+struct task_wait_state {
+    struct wait_queue *queue;    /* owning wait queue, or NULL */
+    uint32_t deadline_ticks;     /* absolute tick deadline when timed */
+    bool timed;                  /* timeout is active */
+};
+
+/* High-resolution sleep deadline and latency-observation timestamps. */
+struct task_timing_state {
+    uint64_t wake_ns;             /* wake timestamp for observation */
+    uint64_t hrtimer_deadline_ns; /* absolute hi-res deadline; 0 = none */
+    uint64_t timer_irq_latency_ns; /* deadline -> timer ISR latency */
+};
+
+/* Queue membership links.  A task may have run/wait/sleep/hrtimer links
+ * unlinked or linked according to its current blocking state; the switch and
+ * wait-queue protocols decide which sets are valid. */
+struct task_link_state {
+    list_node_t run;       /* class run queue */
+    list_node_t sleep;     /* CPU sleep queue (tick timeout) */
+    list_node_t wait;      /* wait queue / mutex / rt_mutex wait list */
+    list_node_t hrtimer;   /* CPU hrtimer queue (hi-res sleep) */
+};
+
 struct task {
-    uint64_t sp;             /* saved RSP for the context switch */
+    uint64_t sp;             /* saved RSP; MUST stay at offset 0 */
     uintptr_t stack_low;     /* lowest address, holds the stack canary */
     uintptr_t stack_high;    /* one past the highest stack byte */
     enum task_state state;
     uint32_t preempt_count;  /* >0 disables passive preemption; per-task */
-    bool on_cpu;             /* currently the affinity CPU's current task */
-    bool wake_pending;       /* woken while still on_cpu in BLOCKED state */
-    bool switching_out;      /* switch-out not yet signed off */
-    uint32_t cpu_affinity;   /* current CPU; a concrete 0..CONFIG_SMP_CPUS-1 */
-    bool pinned;             /* false: load balancer/wakeup may migrate it */
-    const struct sched_class *sched_class; /* fair/rt/idle policy object */
-    uint8_t sched_policy;    /* NORMAL/FIFO/RR base policy */
-    uint8_t rt_priority;     /* base RT priority 1..99 (0 for NORMAL) */
-    uint8_t pi_priority;     /* temporary rt_mutex inheritance priority */
-    uint8_t rt_slice;        /* RR remaining ticks */
-    uint8_t pi_waiter_prio;  /* priority published while blocked on rt_mutex */
-    bool yield_requested;    /* internal: sched_yield asked for a tail requeue */
-    bool rt_requeue_head;    /* internal: current RT task requeue at head */
-    bool on_rq;              /* linked in the class run queue of cpu_affinity */
-    uint32_t weight;         /* fair-class relative weight */
-    uint64_t vruntime;       /* fair-class virtual runtime */
-    uint64_t runtime_ticks;  /* ticks charged while running (scheduler stats) */
-    uint64_t wake_ns;        /* wake timestamp for latency observation */
-    uint64_t hrtimer_deadline_ns; /* absolute hi-res sleep deadline; 0 = none */
-    uint64_t timer_irq_latency_ns; /* deadline -> timer ISR latency, hi-res */
-    list_node_t run_node;    /* upper-layer class run-queue linkage */
-    list_node_t hrtimer_node; /* membership in cpu.hrtimerq */
-    list_node_t sleep_node;  /* membership in the affinity CPU sleep queue */
-    list_node_t wait_node;   /* membership in a wait queue or mutex wait list */
-    struct wait_queue *wait_queue; /* wait queue owning wait_node, if any */
-    bool wait_timed;         /* wait_deadline is active */
-    uint32_t wait_deadline;  /* absolute timer tick when wait_timed */
-    struct rt_mutex *pi_blocked_on; /* rt_mutex this task sleeps on, if any */
-    list_t held_rt_mutexes;  /* rt_mutex.held_node list owned by this task */
+
+    struct task_cpu_state cpu;
+    struct task_sched_state sched;
+    struct task_pi_state pi;
+    struct task_wait_state wait;
+    struct task_timing_state timing;
+    struct task_link_state links;
+
+    /* Identity and entry metadata. */
     void (*entry)(void *);   /* task entry; must not return */
     void *arg;
     uint32_t id;
@@ -89,16 +125,11 @@ struct task {
 };
 
 /* Effective RT classification used by the scheduler and rt_mutex. */
-static inline bool task_is_rt_base(const struct task *task)
-{
-    return task != NULL && task->sched_policy != TASK_SCHED_NORMAL;
-}
-
 static inline bool task_sched_is_rt(const struct task *task)
 {
     return task != NULL &&
-           (task->sched_policy != TASK_SCHED_NORMAL ||
-            task->pi_priority != 0U);
+           (task->sched.policy != TASK_SCHED_NORMAL ||
+            task->pi.priority != 0U);
 }
 
 static inline uint8_t task_effective_rt_prio_with_pi(const struct task *task,
@@ -108,8 +139,8 @@ static inline uint8_t task_effective_rt_prio_with_pi(const struct task *task,
 
     if (task == NULL)
         return 0U;
-    if (task->sched_policy != TASK_SCHED_NORMAL) {
-        prio = task->rt_priority;
+    if (task->sched.policy != TASK_SCHED_NORMAL) {
+        prio = task->sched.rt_priority;
         if (prio < SCHED_RT_PRIO_MIN)
             prio = SCHED_RT_PRIO_MIN;
         if (prio > SCHED_RT_PRIO_MAX)
@@ -123,7 +154,7 @@ static inline uint8_t task_effective_rt_prio_with_pi(const struct task *task,
 static inline uint8_t task_effective_rt_prio(const struct task *task)
 {
     return task_effective_rt_prio_with_pi(
-        task, task != NULL ? task->pi_priority : 0U);
+        task, task != NULL ? task->pi.priority : 0U);
 }
 
 /*
@@ -133,8 +164,8 @@ static inline uint8_t task_effective_rt_prio(const struct task *task)
  */
 static inline bool task_rt_is_rr_effective(const struct task *task)
 {
-    return task != NULL && task->sched_policy == TASK_SCHED_RR &&
-           task->pi_priority <= task->rt_priority;
+    return task != NULL && task->sched.policy == TASK_SCHED_RR &&
+           task->pi.priority <= task->sched.rt_priority;
 }
 
 /*
@@ -154,7 +185,7 @@ void task_init_boot(void);
  * Create a task from the static pool and prepare its initial stack frame.
  * Returns NULL when the pool is exhausted; a NULL entry is a programming
  * error and panics.  The new task starts in TASK_STATE_READY with its
- * run_node unlinked; the scheduler must enqueue it before it can run.
+ * links.run unlinked; the scheduler must enqueue it before it can run.
  */
 struct task *task_create(void (*entry)(void *), void *arg, const char *name);
 
@@ -210,7 +241,7 @@ struct task *task_init_ap_idle(uint32_t cpu, uintptr_t stack_low,
  *     target CPU's tick domain; the future wake runs on target.
  * Idle tasks, invalid CPU ids, offline CPUs and CPUs without an initialized
  * scheduler return false.  A READY/BLOCKED task whose context switch has not
- * been signed off yet (task.switching_out) also returns false rather than
+ * been signed off yet (task.cpu.switching_out) also returns false rather than
  * racing the switch; this window is short and the caller may retry after the
  * task is fully off-CPU.  The caller must not hold an rq_lock.  This is a
  * pin-policy/READY/BLOCKED migration helper; migrating a currently running
@@ -263,7 +294,7 @@ void task_assert_can_block(const char *who);
 /*
  * Prepare the current task to block while the caller's wait-queue/mutex
  * condition lock is held.  wait_list is the caller's waiter list (task
- * wait_node); wq is the owning wait_queue for generic waits, or NULL for a
+ * links.wait); wq is the owning wait_queue for generic waits, or NULL for a
  * mutex.  This sets state=BLOCKED, records optional timeout data and adds
  * the task to the local CPU's sleep queue when timed; the caller releases
  * its condition lock and then calls task_block().  Lock order is
@@ -275,20 +306,20 @@ void task_prepare_block(list_t *wait_list, struct wait_queue *wq, bool timed,
 /*
  * Schedule the current task away.  The caller must have prepared the task
  * under the wait-queue / mutex lock: state == TASK_STATE_BLOCKED, and any
- * wait_node has been inserted.  This function only performs the scheduling
+ * links.wait has been inserted.  This function only performs the scheduling
  * step after that lock has been dropped.  It returns when the task is woken.
  * If the task was already scheduled/woken before this call, it returns
- * without sleeping.  A wake_pending recorded while the task is still on_cpu
- * is resolved by the scheduler.
+ * without sleeping.  A wake recorded while the task is still on_cpu is stored
+ * in cpu.wake_pending and is resolved by the scheduler.
  */
 void task_block(void);
 
 /*
  * Low-level wakeup of a BLOCKED task.  The caller must already have removed
- * any wait_node from its queue and updated the protected condition.  Safe
- * from task and IRQ context; never schedules.  A task still on_cpu is marked
- * wake_pending and is handled by its own task_block/scheduler path instead
- * of being put on the run queue twice.
+ * any links.wait from its queue and updated the protected condition.  Safe
+ * from task and IRQ context; never schedules.  A task whose cpu.on_cpu is
+ * still set gets cpu.wake_pending and is handled by its own
+ * task_block/scheduler path instead of being put on the run queue twice.
  */
 void task_unblock(struct task *task);
 
@@ -303,7 +334,7 @@ void task_sleep_ticks(uint32_t ticks);
  * High-resolution absolute sleep.  Blocks until time_now_ns() reaches
  * deadline_ns (must use the calibrated TSC/timebase; falls back to tick
  * sleep when the one-shot timer is unavailable).  Callers that need exact
- * timer IRQ latency can inspect task.timer_irq_latency_ns after return.
+ * timer IRQ latency can inspect task.timing.timer_irq_latency_ns after return.
  * While BLOCKED with an active hrtimer deadline, a task is not migrated;
  * the deadline lives on the current CPU's hrtimer queue.
  */

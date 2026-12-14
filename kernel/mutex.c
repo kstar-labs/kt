@@ -31,9 +31,9 @@ void mutex_lock(mutex_t *mutex)
         spin_lock_irqsave(&mutex->lock, &flags);
 
         /* A wakeup path normally removes the node; clean up defensively. */
-        if (list_contains(&mutex->waiters, &cur->wait_node))
-            list_delete(&mutex->waiters, &cur->wait_node);
-        cur->wait_queue = NULL;
+        if (list_contains(&mutex->waiters, &cur->links.wait))
+            list_delete(&mutex->waiters, &cur->links.wait);
+        cur->wait.queue = NULL;
 
         if (mutex->owner == NULL) {
             mutex->owner = cur;
@@ -75,8 +75,8 @@ void mutex_unlock(mutex_t *mutex)
     mutex->owner = NULL;
     if (!list_is_empty(&mutex->waiters)) {
         node = list_delete_first(&mutex->waiters);
-        waiter = list_node_parent(node, struct task, wait_node);
-        waiter->wait_queue = NULL;
+        waiter = list_node_parent(node, struct task, links.wait);
+        waiter->wait.queue = NULL;
         task_unblock(waiter);
     }
     spin_unlock_irqrestore(&mutex->lock, flags);

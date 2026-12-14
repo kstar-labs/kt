@@ -29,16 +29,16 @@ static uint64_t fair_vruntime_floor(struct cpu *cpu)
 
     if (!list_is_empty(&cpu->runq)) {
         list_node_t *node = list_first(&cpu->runq);
-        struct task *first = list_node_parent(node, struct task, run_node);
+        struct task *first = list_node_parent(node, struct task, links.run);
 
-        floor = first->vruntime;
+        floor = first->sched.vruntime;
         found = true;
     }
 
     current = cpu->current;
-    if (current != NULL && current->sched_class == &sched_class_fair) {
-        if (!found || current->vruntime < floor)
-            floor = current->vruntime;
+    if (current != NULL && current->sched.class == &sched_class_fair) {
+        if (!found || current->sched.vruntime < floor)
+            floor = current->sched.vruntime;
         found = true;
     }
 
@@ -53,15 +53,15 @@ static void fair_enqueue(struct cpu *cpu, struct task *task)
 
     if (cpu == NULL || task == NULL)
         panic("fair_enqueue: null cpu/task");
-    if (task->sched_class != &sched_class_fair)
+    if (task->sched.class != &sched_class_fair)
         panic("fair_enqueue: task %u has wrong class", task->id);
-    if (task->on_rq)
+    if (task->sched.on_rq)
         panic("fair_enqueue: task %u is already on a run queue", task->id);
     if (task->state != TASK_STATE_READY)
         panic("fair_enqueue: task %u is not READY", task->id);
-    if (task->cpu_affinity != cpu->cpu_index)
+    if (task->cpu.affinity != cpu->cpu_index)
         panic("fair_enqueue: task %u affinity %u, cpu %u", task->id,
-              task->cpu_affinity, cpu->cpu_index);
+              task->cpu.affinity, cpu->cpu_index);
 
     /*
      * Do not carry an unbounded sleep credit: a waking/new task enters at
@@ -70,41 +70,41 @@ static void fair_enqueue(struct cpu *cpu, struct task *task)
      * bounded; it is revisited if fair wakeup placement needs refinement.
      */
     floor = fair_vruntime_floor(cpu);
-    if (task->vruntime < floor)
-        task->vruntime = floor;
+    if (task->sched.vruntime < floor)
+        task->sched.vruntime = floor;
 
     /* Stable order: equal-vruntime tasks stay behind earlier arrivals. */
     for (node = list_first(&cpu->runq); node != NULL;
          node = list_node_next(node)) {
-        struct task *other = list_node_parent(node, struct task, run_node);
+        struct task *other = list_node_parent(node, struct task, links.run);
 
-        if (task->vruntime < other->vruntime) {
+        if (task->sched.vruntime < other->sched.vruntime) {
             pos = node;
             break;
         }
     }
 
     if (pos != NULL)
-        list_insert_before(&cpu->runq, pos, &task->run_node);
+        list_insert_before(&cpu->runq, pos, &task->links.run);
     else
-        list_insert_last(&cpu->runq, &task->run_node);
-    task->on_rq = true;
+        list_insert_last(&cpu->runq, &task->links.run);
+    task->sched.on_rq = true;
 }
 
 static void fair_dequeue(struct cpu *cpu, struct task *task)
 {
     if (cpu == NULL || task == NULL)
         panic("fair_dequeue: null cpu/task");
-    if (task->sched_class != &sched_class_fair)
+    if (task->sched.class != &sched_class_fair)
         panic("fair_dequeue: task %u has wrong class", task->id);
-    if (!task->on_rq)
+    if (!task->sched.on_rq)
         panic("fair_dequeue: task %u is not queued", task->id);
-    if (!list_contains(&cpu->runq, &task->run_node))
+    if (!list_contains(&cpu->runq, &task->links.run))
         panic("fair_dequeue: task %u is not in cpu %u runq", task->id,
               cpu->cpu_index);
 
-    list_delete(&cpu->runq, &task->run_node);
-    task->on_rq = false;
+    list_delete(&cpu->runq, &task->links.run);
+    task->sched.on_rq = false;
 }
 
 static struct task *fair_pick_next(struct cpu *cpu)
@@ -119,15 +119,15 @@ static struct task *fair_pick_next(struct cpu *cpu)
     if (node == NULL)
         return NULL;
 
-    task = list_node_parent(node, struct task, run_node);
-    if (!task->on_rq)
+    task = list_node_parent(node, struct task, links.run);
+    if (!task->sched.on_rq)
         panic("fair_pick_next: task %u was not on_rq", task->id);
-    if (task->sched_class != &sched_class_fair)
+    if (task->sched.class != &sched_class_fair)
         panic("fair_pick_next: task %u has wrong class", task->id);
     if (task->state != TASK_STATE_READY)
         panic("fair_pick_next: task %u is not READY", task->id);
 
-    task->on_rq = false;
+    task->sched.on_rq = false;
     return task;
 }
 
@@ -138,24 +138,24 @@ static bool fair_tick(struct cpu *cpu, struct task *task)
     (void)cpu;
     if (task == NULL)
         panic("fair_tick: null task");
-    if (task->sched_class != &sched_class_fair)
+    if (task->sched.class != &sched_class_fair)
         panic("fair_tick: task %u has wrong class", task->id);
     if (task->state != TASK_STATE_RUNNING)
         panic("fair_tick: task %u is not RUNNING", task->id);
-    if (task->weight < SCHED_WEIGHT_MIN || task->weight > SCHED_WEIGHT_MAX)
+    if (task->sched.weight < SCHED_WEIGHT_MIN || task->sched.weight > SCHED_WEIGHT_MAX)
         panic("fair_tick: task %u has invalid weight %u", task->id,
-              task->weight);
+              task->sched.weight);
 
-    task->runtime_ticks++;
+    task->sched.runtime_ticks++;
     delta = ((uint64_t)FAIR_TICK_DELTA * SCHED_WEIGHT_DEFAULT) /
-            (uint64_t)task->weight;
+            (uint64_t)task->sched.weight;
     if (delta == 0U)
         delta = 1U;
 
-    if (task->vruntime > ~(uint64_t)0U - delta)
-        task->vruntime = ~(uint64_t)0U;
+    if (task->sched.vruntime > ~(uint64_t)0U - delta)
+        task->sched.vruntime = ~(uint64_t)0U;
     else
-        task->vruntime += delta;
+        task->sched.vruntime += delta;
     return true;
 }
 

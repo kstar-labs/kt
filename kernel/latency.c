@@ -30,7 +30,7 @@ void latency_mark_wake(struct task *task)
         return;
     now = time_now_ns();
     if (now != 0U)
-        task->wake_ns = now;
+        task->timing.wake_ns = now;
 }
 
 void latency_mark_run(struct task *task, uint64_t now_ns)
@@ -38,11 +38,11 @@ void latency_mark_run(struct task *task, uint64_t now_ns)
     struct latency_stats *stats;
     uint64_t delta;
 
-    if (task == NULL || task->wake_ns == 0U)
+    if (task == NULL || task->timing.wake_ns == 0U)
         return;
 
-    delta = now_ns >= task->wake_ns ? now_ns - task->wake_ns : 0U;
-    task->wake_ns = 0U;
+    delta = now_ns >= task->timing.wake_ns ? now_ns - task->timing.wake_ns : 0U;
+    task->timing.wake_ns = 0U;
     stats = latency_stats_current();
 
     if (stats->wake_count == 0U || delta < stats->wake_min_ns)

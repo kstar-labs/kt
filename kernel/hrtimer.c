@@ -11,7 +11,7 @@
 
 /*
  * Per-CPU high-resolution deadline queue.  It is protected by cpu->rq_lock
- * and uses task.hrtimer_node.  The timer ISR calls hrtimer_expire_locked()
+ * and uses task.links.hrtimer.  The timer ISR calls hrtimer_expire_locked()
  * with that lock held; ordinary wakeups call hrtimer_cancel_locked() through
  * sched_wake_locked().
  */
@@ -22,8 +22,8 @@ uint64_t hrtimer_next_deadline_ns_locked(struct cpu *cpu)
 
     for (node = list_first(&cpu->hrtimerq); node != NULL;
          node = list_node_next(node)) {
-        struct task *task = list_node_parent(node, struct task, hrtimer_node);
-        uint64_t deadline = task->hrtimer_deadline_ns;
+        struct task *task = list_node_parent(node, struct task, links.hrtimer);
+        uint64_t deadline = task->timing.hrtimer_deadline_ns;
 
         if (deadline == 0U)
             panic("hrtimer_next: task %u on queue without deadline",
@@ -38,14 +38,14 @@ void hrtimer_cancel_locked(struct cpu *cpu, struct task *task)
 {
     if (cpu == NULL || task == NULL)
         panic("hrtimer_cancel_locked: null cpu/task");
-    if (task->hrtimer_deadline_ns == 0U)
+    if (task->timing.hrtimer_deadline_ns == 0U)
         return;
-    if (!list_contains(&cpu->hrtimerq, &task->hrtimer_node))
+    if (!list_contains(&cpu->hrtimerq, &task->links.hrtimer))
         panic("hrtimer_cancel_locked: task %u not on cpu %u hrtimerq",
               task->id, cpu->cpu_index);
 
-    list_delete(&cpu->hrtimerq, &task->hrtimer_node);
-    task->hrtimer_deadline_ns = 0U;
+    list_delete(&cpu->hrtimerq, &task->links.hrtimer);
+    task->timing.hrtimer_deadline_ns = 0U;
 }
 
 bool hrtimer_expire_locked(struct cpu *cpu, uint64_t isr_now_ns)
@@ -55,19 +55,19 @@ bool hrtimer_expire_locked(struct cpu *cpu, uint64_t isr_now_ns)
 
     while (node != NULL) {
         list_node_t *next = list_node_next(node);
-        struct task *task = list_node_parent(node, struct task, hrtimer_node);
+        struct task *task = list_node_parent(node, struct task, links.hrtimer);
 
-        if (task->hrtimer_deadline_ns != 0U &&
-            isr_now_ns >= task->hrtimer_deadline_ns) {
-            uint64_t deadline = task->hrtimer_deadline_ns;
+        if (task->timing.hrtimer_deadline_ns != 0U &&
+            isr_now_ns >= task->timing.hrtimer_deadline_ns) {
+            uint64_t deadline = task->timing.hrtimer_deadline_ns;
 
-            list_delete(&cpu->hrtimerq, &task->hrtimer_node);
-            task->hrtimer_deadline_ns = 0U;
+            list_delete(&cpu->hrtimerq, &task->links.hrtimer);
+            task->timing.hrtimer_deadline_ns = 0U;
 
             if (task->state == TASK_STATE_BLOCKED) {
-                task->timer_irq_latency_ns =
+                task->timing.timer_irq_latency_ns =
                     isr_now_ns >= deadline ? isr_now_ns - deadline : 0U;
-                latency_timer_irq(task->timer_irq_latency_ns);
+                latency_timer_irq(task->timing.timer_irq_latency_ns);
                 if (sched_wake_locked(cpu, task))
                     woke = true;
             }

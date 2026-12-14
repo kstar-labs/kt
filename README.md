@@ -294,7 +294,7 @@ Avatar OS task 专项学习项目：用 **x86_64 + QEMU/KVM** 做一个 kernel-o
   `now + 1ms`。ISR 仍不调度。
 - **hrtimer 高精度睡眠**：per-CPU `hrtimerq` + `task_sleep_until_ns()`，timer
   ISR 在本地 `rq_lock` 下过期 deadline 并唤醒；记录
-  deadline→timer ISR 的 `timer_irq_latency_ns`。活跃 hrtimer 任务在 BLOCKED
+  deadline→timer ISR 的 `timing.timer_irq_latency_ns`。活跃 hrtimer 任务在 BLOCKED
   期间不迁移；wait queue/mutex 的 timeout 仍按 tick。没有 one-shot 时
   `task_sleep_until_ns()` 向上取整退回 `task_sleep_ticks()`。
 - **常开观测路径**：`struct cpu.latency` 记录 wake→run、tick_gap、timer IRQ
@@ -312,8 +312,8 @@ Avatar OS task 专项学习项目：用 **x86_64 + QEMU/KVM** 做一个 kernel-o
 
 ### 阶段 8 已实现（RT 调度类与 `rt_mutex` PI）
 
-- **任务有效 RT 属性**：`sched_policy`（NORMAL/FIFO/RR）、基础
-  `rt_priority`（1..99）、临时 `pi_priority`。有效优先级为
+- **任务有效 RT 属性**：`sched.policy`（NORMAL/FIFO/RR）、基础
+  `sched.rt_priority`（1..99）、临时 `pi.priority`。有效优先级为
   `max(base, pi)`；NORMAL 任务被继承优先级时成为有效 RT FIFO，基础
   policy/priority 不变。基础 RR 任务只有在继承优先级高于自身基础值时按
   FIFO 处理，否则仍为 RR。RT 任务通过 `task_create_rt_on()` 创建并绑定
@@ -323,7 +323,7 @@ Avatar OS task 专项学习项目：用 **x86_64 + QEMU/KVM** 做一个 kernel-o
   FIFO 队列 + 两个 64-bit bitmap。FIFO 与 RR 都支持；RR 时间片 10 tick
   （1 kHz 下 10 ms）。当前 RT 任务被更高 RT 抢占时插回本优先级队首，
   RR 时间片耗尽或显式 yield 时插到队尾；`sched_yield()` 在关中断下设置
-  `yield_requested`，避免 FIFO 同优先级任务被无关的 need 轮转。
+  `sched.yield_requested`，避免 FIFO 同优先级任务被无关的 need 轮转。
 - **tick 语义**：`sched_class.tick` 改为返回 bool；timer ISR 只在返回 true
   时设置 `need_resched`。fair/idle 仍返回 true；RT FIFO 返回 false；RT RR
   仅时间片耗尽时返回 true，因此 FIFO 不被 tick 抢占。ISR 仍不调用
@@ -333,7 +333,7 @@ Avatar OS task 专项学习项目：用 **x86_64 + QEMU/KVM** 做一个 kernel-o
   在可抢占点立即触发调度；远端沿用 reschedule IPI。同优先级 RT 不立即
   抢占；IRQ-off、spinlock、preempt_count 边界不被绕过。
 - **`rt_mutex` 与 PI**：全局 PI 锁保护 owner/等待者/PI 图；等待者按
-  `pi_priority` 降序排队；阻塞时沿 owner 链传播继承优先级（最多 32 层）；
+  `pi.waiter_prio` 降序排队；阻塞时沿 owner 链传播继承优先级（最多 32 层）；
   unlock 直接转移所有权，pending self-IPI 不会在唤醒前打断 unlock。基础
   policy/priority 不被覆盖。无递归锁、超时、死锁检测或 owner 退出释放；
   普通 `mutex` 仍无 PI。
@@ -699,7 +699,7 @@ driver/                  串口驱动
 kernel/                  cpu、preempt、timer、time、hrtimer、latency、sched、sched_rt、sched_fair、sched_idle、task、waitqueue、mutex、rt_mutex、console、panic、main
 lib/                     最小 string/mem 函数
 tests/                   selftest 任务（task/sched/preempt/lock/wait/smp/fair/affinity/balance/stress/perf/rt_order/rt_wake/rt_mutex/rt_mutex_smp）与 QEMU harness
-docs/adr/                设计决策（0001 启动；0002 SMP；0003 console 锁时机；0004 task switch；0005 协作调度；0006 timer/抢占；0007 抢占控制/spinlock；0008 睡眠/等待队列/mutex；0009 SMP 调度基础；0010 fair 调度与 affinity；0011 迁移/负载均衡；0012 时间基准/hrtimer/观测；0013 RT 类/rt_mutex PI）
+docs/adr/                设计决策（0001 启动；0002 SMP；0003 console 锁时机；0004 task switch；0005 协作调度；0006 timer/抢占；0007 抢占控制/spinlock；0008 睡眠/等待队列/mutex；0009 SMP 调度基础；0010 fair 调度与 affinity；0011 迁移/负载均衡；0012 时间基准/hrtimer/观测；0013 RT 类/rt_mutex PI；0014 task 状态分组）
 docs/stage-logs/         阶段日志（实现、失败、修复、观察）
 logs/                    里程碑原始测试日志快照
 ```
@@ -721,11 +721,18 @@ logs/                    里程碑原始测试日志快照
   `task_create_unpinned()` 或 `task_set_affinity(task, CPU_AFFINITY_ANY)` 解除绑定；
   `cpu_affinity` 始终是具体当前 CPU。任务状态、`on_cpu`/`wake_pending`/
   `switching_out`、`on_rq`、类队列和 sleepq 归属由所属 CPU 的 `rq_lock` 保护。
-  非 idle 的 READY 任务通过 `task.run_node` 挂在对应类的 per-CPU 队列上，
+  非 idle 的 READY 任务通过 `task.links.run` 挂在对应类的 per-CPU 队列上，
   RUNNING 任务不在队列上，idle task 永不入队；调度器只通过
   `task_switch_raw()` 切换。pinned 任务不自动迁移；unpinned 任务在创建/唤醒
   放置或 idle pull 时按负载移动。BLOCKED 的高精度睡眠任务挂在
   `cpu.hrtimerq`；活跃 hrtimer 任务不迁移，`sched_wake_locked()` 负责取消节点。
+  任务可变状态按职责分组（见 ADR 0014）：`cpu`（亲和/切换握手）、`sched`（类/队列/公平与
+  RT 记账）、`pi`（rt_mutex PI 图）、`wait`（等待队列/tick 超时）、`timing`
+  （hrtimer 截止与观测时间戳）、`links`（run/sleep/wait/hrtimer 节点）。
+  `sp`/栈界、`state`/`preempt_count` 和 identity（entry/arg/id/name）仍在
+  `struct task` 顶层；`task_init_state()` 集中初始化 boot、AP idle 和任务池
+  三种来源的公共字段。较早的阶段小节和阶段日志里若有旧的扁平字段名，是当时
+  实现快照。
 - 调度器用静态优先级表选择类（当前 `RT > fair > idle`），`sched_schedule()` 不写死
   fair 策略。RT 类按优先级 1..99 的 per-CPU FIFO 队列 + bitmap 选择；fair 类按
   vruntime 最小选择；权重默认 1024（范围 1..1048576），

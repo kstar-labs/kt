@@ -42,15 +42,15 @@ struct cpu {
 
     /*
      * Phase 3/6/7a/7c scheduler state.  current/idle are per-CPU task pointers;
-     * runq is the fair-class run queue (list of task.run_node) ordered by
+     * runq is the fair-class run queue (list of task.links.run) ordered by
      * vruntime and holds READY non-idle tasks.  Other scheduler classes may
-     * add their own queues; task.on_rq is the generic membership flag.  The
+     * add their own queues; task.sched.on_rq is the generic membership flag.  The
      * idle task is never enqueued.  rq_lock protects class queues,
      * current/idle, task state transitions owned by this CPU and the
      * per-CPU sleep queue; sleepq contains BLOCKED tasks with active tick
-     * timeouts (task.sleep_node).  finish_task is the previous task whose
+     * timeouts (task.links.sleep).  finish_task is the previous task whose
      * context switch has not yet been signed off by the next task; it is
-     * why READY migration must check task.switching_out.  All of this is
+     * why READY migration must check task.cpu.switching_out.  All of this is
      * initialized by sched_init().
      */
     spinlock_t rq_lock;

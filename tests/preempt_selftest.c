@@ -90,13 +90,13 @@ static void verify_preemption(struct preempt_worker_arg *worker)
     if (cpu->idle_task != &task_boot)
         panic("preempt test: idle task pointer changed");
     if (current->state != TASK_STATE_RUNNING ||
-        list_contains(&cpu->runq, &current->run_node))
+        list_contains(&cpu->runq, &current->links.run))
         panic("preempt test: current worker state is wrong");
     if (other == NULL || other->state != TASK_STATE_READY ||
-        !list_contains(&cpu->runq, &other->run_node))
+        !list_contains(&cpu->runq, &other->links.run))
         panic("preempt test: other worker is not queued");
     if (task_boot.state != TASK_STATE_READY ||
-        list_contains(&cpu->runq, &task_boot.run_node))
+        list_contains(&cpu->runq, &task_boot.links.run))
         panic("preempt test: boot/idle task state is wrong");
     if (list_count(&cpu->runq) != 1)
         panic("preempt test: runq count=%d, expected 1",

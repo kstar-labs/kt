@@ -107,12 +107,12 @@ static void rtms_wait(wait_queue_t *wq, volatile uint32_t *flag,
 
 static uint32_t rtms_get_pi(struct task *task)
 {
-    struct cpu *cpu = &cpus[task->cpu_affinity];
+    struct cpu *cpu = &cpus[task->cpu.affinity];
     uint64_t flags = arch_irq_save();
     uint32_t pi;
 
     spin_lock(&cpu->rq_lock);
-    pi = task->pi_priority;
+    pi = task->pi.priority;
     spin_unlock(&cpu->rq_lock);
     arch_irq_restore(flags);
     return pi;
@@ -120,7 +120,7 @@ static uint32_t rtms_get_pi(struct task *task)
 
 static bool rtms_task_is_blocked(struct task *task)
 {
-    struct cpu *cpu = &cpus[task->cpu_affinity];
+    struct cpu *cpu = &cpus[task->cpu.affinity];
     uint64_t flags = arch_irq_save();
     bool blocked;
 
@@ -182,10 +182,10 @@ static void rtms_l_entry(void *arg)
                          (void *)&rtms_ctx.gate_open, 0U))
         panic("rt-mutex-smp: L gate wait returned false");
 
-    rtms_ctx.l_pi = cur->pi_priority;
+    rtms_ctx.l_pi = cur->pi.priority;
     rtms_ctx.l_effective = task_effective_rt_prio(cur);
-    rtms_ctx.l_class_rt = cur->sched_class == &sched_class_rt;
-    rtms_ctx.l_policy = cur->sched_policy;
+    rtms_ctx.l_class_rt = cur->sched.class == &sched_class_rt;
+    rtms_ctx.l_policy = cur->sched.policy;
     rtms_ctx.l_cpu = this_cpu()->cpu_index;
     rtms_ctx.l_medium_loops = rtms_ctx.medium_loops;
     rt_mutex_unlock(&rtms_ctx.mutex);
@@ -283,8 +283,8 @@ static void rtms_controller_entry(void *arg)
               ctx->l_class_rt, ctx->l_policy);
     if (ctx->l_medium_loops == 0U)
         panic("rt-mutex-smp: medium did not run while L was blocked");
-    if (ctx->l->pi_priority != 0U ||
-        ctx->l->sched_class != &sched_class_fair)
+    if (ctx->l->pi.priority != 0U ||
+        ctx->l->sched.class != &sched_class_fair)
         panic("rt-mutex-smp: L did not return to fair after unlock");
     if (ctx->mutex.owner != ctx->h)
         panic("rt-mutex-smp: H is not the final owner");

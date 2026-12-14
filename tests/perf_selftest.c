@@ -129,11 +129,11 @@ static void perf_main_entry(void *arg)
     if (!hrtimer_available() || !timer_oneshot_enabled())
         panic("perf: TSC-deadline one-shot timer is unavailable");
     if (perf_rt_mode) {
-        if (cur->sched_class != &sched_class_rt ||
-            cur->sched_policy != TASK_SCHED_FIFO ||
-            cur->rt_priority != 80U)
+        if (cur->sched.class != &sched_class_rt ||
+            cur->sched.policy != TASK_SCHED_FIFO ||
+            cur->sched.rt_priority != 80U)
             panic("perf: main is not an RT FIFO priority-80 task");
-    } else if (cur->sched_class != &sched_class_fair) {
+    } else if (cur->sched.class != &sched_class_fair) {
         panic("perf: main is not a fair task");
     }
 
@@ -196,7 +196,7 @@ static void perf_main_entry(void *arg)
                     &perf_max, lat);
 
         if (now >= next) {
-            irq_lat = cur->timer_irq_latency_ns;
+            irq_lat = cur->timing.timer_irq_latency_ns;
             perf_record(perf_irq_lat, &perf_irq_samples, &perf_irq_sum,
                         &perf_irq_min, &perf_irq_max, irq_lat);
         }
@@ -288,7 +288,7 @@ static NORETURN void perf_run(bool rt_mode)
     sched_init(&task_boot);
     timer_start();
 
-    if (task_boot.sched_class != &sched_class_idle)
+    if (task_boot.sched.class != &sched_class_idle)
         panic("perf selftest: boot/idle class is wrong");
     if (arch_irq_enabled() || lapic_timer_masked())
         panic("perf selftest: timer/IF setup is wrong");

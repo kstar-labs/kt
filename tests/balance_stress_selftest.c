@@ -148,13 +148,13 @@ static void stress_check_current(struct stress_ctx *ctx)
         arch_irq_restore(flags);
         panic("balance-stress: no current task");
     }
-    affinity = cur->cpu_affinity;
+    affinity = cur->cpu.affinity;
     cpu = this_cpu()->cpu_index;
     if (affinity != cpu) {
         state = (uint32_t)cur->state;
-        on_cpu = cur->on_cpu ? 1U : 0U;
-        on_rq = cur->on_rq ? 1U : 0U;
-        switching = cur->switching_out ? 1U : 0U;
+        on_cpu = cur->cpu.on_cpu ? 1U : 0U;
+        on_rq = cur->sched.on_rq ? 1U : 0U;
+        switching = cur->cpu.switching_out ? 1U : 0U;
         preempt = cur->preempt_count;
         stage = ctx->stage;
         round = atomic_load_acquire_u32(&ctx->round);
@@ -163,7 +163,7 @@ static void stress_check_current(struct stress_ctx *ctx)
               cur->id, affinity, cpu, state, on_cpu, on_rq, switching,
               preempt, stage, round);
     }
-    if (cur->sched_class != &sched_class_fair) {
+    if (cur->sched.class != &sched_class_fair) {
         arch_irq_restore(flags);
         panic("balance-stress: task %u is not fair", cur->id);
     }
@@ -179,7 +179,7 @@ static void park_forever(struct stress_ctx *ctx)
 
 static bool task_is_blocked_offcpu(struct task *task)
 {
-    uint32_t cpu = task->cpu_affinity;
+    uint32_t cpu = task->cpu.affinity;
     uint64_t flags;
     bool blocked;
 
@@ -187,8 +187,8 @@ static bool task_is_blocked_offcpu(struct task *task)
         panic("balance-stress: task %u invalid cpu %u", task->id, cpu);
     flags = arch_irq_save();
     spin_lock(&cpus[cpu].rq_lock);
-    blocked = task->state == TASK_STATE_BLOCKED && !task->on_cpu &&
-              !task->switching_out && task->cpu_affinity == cpu;
+    blocked = task->state == TASK_STATE_BLOCKED && !task->cpu.on_cpu &&
+              !task->cpu.switching_out && task->cpu.affinity == cpu;
     spin_unlock(&cpus[cpu].rq_lock);
     arch_irq_restore(flags);
     return blocked;
@@ -217,8 +217,8 @@ static void anchor_entry(void *arg)
     struct stress_ctx *ctx = anchor->ctx;
     struct task *cur = sched_current();
 
-    if (cur == NULL || !cur->pinned ||
-        cur->cpu_affinity != anchor->expected_cpu ||
+    if (cur == NULL || !cur->cpu.pinned ||
+        cur->cpu.affinity != anchor->expected_cpu ||
         this_cpu()->cpu_index != anchor->expected_cpu)
         panic("balance-stress: anchor not pinned on cpu %u",
               anchor->expected_cpu);
@@ -226,7 +226,7 @@ static void anchor_entry(void *arg)
     wait_queue_signal_all(&ctx->anchor_started_wq, mark_anchor_started, ctx);
 
     for (;;) {
-        if (!cur->pinned || cur->cpu_affinity != anchor->expected_cpu ||
+        if (!cur->cpu.pinned || cur->cpu.affinity != anchor->expected_cpu ||
             this_cpu()->cpu_index != anchor->expected_cpu)
             panic("balance-stress: anchor %u migrated", cur->id);
         arch_cpu_relax();
@@ -244,7 +244,7 @@ static void worker_entry(void *arg)
      */
     while (atomic_load_acquire_u32(&ctx->spawn_go) == 0U) {
         stress_check_current(ctx);
-        if (sched_current()->pinned)
+        if (sched_current()->cpu.pinned)
             panic("balance-stress: spawn barrier worker pinned");
         arch_cpu_relax();
     }
@@ -263,7 +263,7 @@ static void worker_entry(void *arg)
 
         stress_check_current(ctx);
         cur = sched_current();
-        if (cur->pinned)
+        if (cur->cpu.pinned)
             panic("balance-stress: worker %u became pinned", cur->id);
 
         cpu = this_cpu()->cpu_index;
@@ -288,7 +288,7 @@ static void stress_controller_entry(void *arg)
     uint32_t migrations;
 
     stress_check_current(ctx);
-    if (cpu->cpu_index != 0U || cur != ctx->controller || !cur->pinned)
+    if (cpu->cpu_index != 0U || cur != ctx->controller || !cur->cpu.pinned)
         panic("balance-stress: controller is on the wrong cpu/state");
 
     ctx->stage = 1U;
@@ -322,7 +322,7 @@ static void stress_controller_entry(void *arg)
                                                "stress-worker");
         if (ctx->workers[i] == NULL)
             panic("balance-stress: task pool exhausted (worker)");
-        if (ctx->workers[i]->pinned)
+        if (ctx->workers[i]->cpu.pinned)
             panic("balance-stress: unpinned creator pinned a worker");
         sched_enqueue(ctx->workers[i]);
     }
@@ -374,19 +374,19 @@ static void stress_controller_entry(void *arg)
             panic("balance-stress: only %u CPUs ran workers", used_cpus);
     }
 
-    if (task_boot.sched_class != &sched_class_idle ||
+    if (task_boot.sched.class != &sched_class_idle ||
         !task_check_canary(&task_boot) ||
         !task_check_canary(ctx->controller))
         panic("balance-stress: idle/controller state is wrong");
 
     for (uint32_t i = 0U; i < STRESS_ANCHORS; i++) {
-        if (!ctx->anchors[i]->pinned ||
-            ctx->anchors[i]->cpu_affinity != i ||
+        if (!ctx->anchors[i]->cpu.pinned ||
+            ctx->anchors[i]->cpu.affinity != i ||
             !task_check_canary(ctx->anchors[i]))
             panic("balance-stress: anchor %u state/canary is wrong", i);
     }
     for (uint32_t i = 0U; i < STRESS_WORKERS; i++) {
-        if (ctx->workers[i]->pinned ||
+        if (ctx->workers[i]->cpu.pinned ||
             atomic_load_acquire_u32(&ctx->worker_args[i].seen_round) !=
                 STRESS_ROUNDS ||
             !task_check_canary(ctx->workers[i]))

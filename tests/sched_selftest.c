@@ -150,7 +150,7 @@ static void verify_round_robin(struct sched_worker_arg *worker)
     if (cpu->idle_task != &task_boot)
         panic("sched test: idle task pointer changed");
     if (task_boot.state != TASK_STATE_READY ||
-        list_contains(&cpu->runq, &task_boot.run_node))
+        list_contains(&cpu->runq, &task_boot.links.run))
         panic("sched test: boot/idle task state is wrong");
     if (list_count(&cpu->runq) != (int32_t)(SCHED_TEST_TASKS - 1U))
         panic("sched test: runq count=%d, expected %u",
@@ -171,11 +171,11 @@ static void verify_round_robin(struct sched_worker_arg *worker)
                   i, ctx->runs[i], SCHED_TEST_ROUNDS);
         if (task == worker->task) {
             if (task->state != TASK_STATE_RUNNING ||
-                list_contains(&cpu->runq, &task->run_node))
+                list_contains(&cpu->runq, &task->links.run))
                 panic("sched test: current worker %u state is wrong", i);
         } else {
             if (task->state != TASK_STATE_READY ||
-                !list_contains(&cpu->runq, &task->run_node))
+                !list_contains(&cpu->runq, &task->links.run))
                 panic("sched test: worker %u is not queued", i);
         }
         if (!task_check_canary(task))
@@ -187,7 +187,7 @@ static void verify_round_robin(struct sched_worker_arg *worker)
         queued++;
         if (queued > SCHED_TEST_TASKS)
             panic("sched test: run queue is cyclic or too long");
-        task = list_node_parent(node, struct task, run_node);
+        task = list_node_parent(node, struct task, links.run);
         if (task == worker->task || task == &task_boot)
             panic("sched test: current/idle task is on the run queue");
         if (task->state != TASK_STATE_READY)

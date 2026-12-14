@@ -16,7 +16,7 @@ typedef void (*wait_update_fn)(void *arg);
  * wq->lock held; they must not sleep, block, or acquire another lock, and
  * all accesses to the condition data must happen inside those callbacks.
  *
- * The lost-wakeup rule is: condition check + wait_node insertion +
+ * The lost-wakeup rule is: condition check + links.wait insertion +
  * state=BLOCKED happen while holding the same lock that the signaler uses
  * for its condition update (the insertion/state step additionally takes the
  * local CPU rq_lock through task_prepare_block()).  Signalers should use
@@ -26,7 +26,7 @@ typedef void (*wait_update_fn)(void *arg);
  */
 typedef struct wait_queue {
     spinlock_t lock;
-    list_t waiters;         /* list of task.wait_node */
+    list_t waiters;         /* list of task.links.wait */
 } wait_queue_t;
 
 void wait_queue_init(wait_queue_t *wq);
@@ -54,8 +54,8 @@ void wait_queue_update(wait_queue_t *wq, wait_update_fn update, void *arg);
  * wq->lock critical section.  This is the recommended signaler path.
  * update may be NULL for a pure wake, but callers that change a condition
  * must do it inside the callback so the waiter cannot miss the change.
- * These never schedule; a woken task becomes READY (or wake_pending if
- * still on_cpu).
+ * These never schedule; a woken task becomes READY (or cpu.wake_pending if
+ * still cpu.on_cpu).
  */
 void wait_queue_signal_one(wait_queue_t *wq, wait_update_fn update, void *arg);
 void wait_queue_signal_all(wait_queue_t *wq, wait_update_fn update, void *arg);

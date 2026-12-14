@@ -18,7 +18,7 @@ struct task;
 typedef struct mutex {
     spinlock_t lock;         /* protects owner + waiters */
     struct task *owner;
-    list_t waiters;          /* list of task.wait_node, FIFO */
+    list_t waiters;          /* list of task.links.wait, FIFO */
 } mutex_t;
 
 void mutex_init(mutex_t *mutex);

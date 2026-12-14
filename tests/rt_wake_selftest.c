@@ -105,7 +105,7 @@ static void rtw_waker_entry(void *arg)
 
     if (this_cpu()->cpu_index != 0U)
         panic("rt-wake: waker on wrong cpu");
-    if (sched_current()->sched_class != &sched_class_fair)
+    if (sched_current()->sched.class != &sched_class_fair)
         panic("rt-wake: waker is not fair");
 
     /*
