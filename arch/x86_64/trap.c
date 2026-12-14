@@ -1,9 +1,11 @@
 #include "trap.h"
 
-#include "arch/x86_64/cpu.h"
 #include "arch/x86_64/io.h"
+#include "atomic.h"
 #include "barrier.h"
 #include "console.h"
+#include "cpu.h"
+#include "lapic.h"
 #include "panic.h"
 #include "types.h"
 
@@ -113,23 +115,42 @@ static NORETURN void exception_fatal(struct trap_frame *frame)
 {
     uint32_t vector = (uint32_t)frame->vector;
     const char *name = vector < 32U ? exception_names[vector] : "unknown";
+    struct cpu *me = this_cpu();
 
-    console_printf("\nEXCEPTION: %s (vector %u, error=0x%lx)\n",
-                   name, vector, frame->error_code);
+    console_printf("\nEXCEPTION cpu=%u: %s (vector %u, error=0x%lx)\n",
+                   me->cpu_index, name, vector, frame->error_code);
     console_printf("  rip=0x%lx cs=0x%lx rflags=0x%lx\n",
                    frame->rip, frame->cs, frame->rflags);
     console_printf("  rsp=0x%lx ss=0x%lx\n", frame->rsp, frame->ss);
+    if (vector == 14U)
+        console_printf("  cr2=0x%lx\n", arch_read_cr2());
     panic("fatal CPU exception");
 }
 
 void trap_dispatch(struct trap_frame *frame)
 {
     uint32_t vector = (uint32_t)frame->vector;
+    struct cpu *me;
+
+    if (vector == TRAP_VECTOR_IPI) {
+        me = this_cpu();
+        atomic_fetch_add_u32(&me->ipi_count, 1U);
+        lapic_eoi();
+        return;
+    }
+
+    if (vector == TRAP_VECTOR_SPURIOUS) {
+        me = this_cpu();
+        atomic_fetch_add_u32(&me->spurious_count, 1U);
+        return; /* spurious interrupts must not be acknowledged */
+    }
 
     if (vector < 32U) {
         if (vector == TRAP_VECTOR_BREAKPOINT) {
-            console_printf("trap: breakpoint vector=%u rip=0x%lx\n",
-                           vector, frame->rip);
+            me = this_cpu();
+            atomic_fetch_add_u32(&me->breakpoint_count, 1U);
+            console_printf("trap: breakpoint cpu=%u vector=%u rip=0x%lx\n",
+                           me->cpu_index, vector, frame->rip);
             return;
         }
         exception_fatal(frame);

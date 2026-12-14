@@ -1,7 +1,53 @@
 #ifndef TASK_LAB_ARCH_X86_64_CPU_H
 #define TASK_LAB_ARCH_X86_64_CPU_H
 
+#include "arch/x86_64/msr.h"
 #include "types.h"
+
+struct cpu;
+
+/*
+ * Per-CPU base: IA32_GS_BASE points at the current struct cpu.  The first
+ * field of that struct is a self-pointer (see include/cpu.h), so this_cpu()
+ * can recover the pointer with a single GS-relative load.
+ */
+static inline void arch_set_gs_base(uintptr_t base)
+{
+    msr_write(MSR_IA32_GS_BASE, (uint64_t)base);
+}
+
+static inline struct cpu *this_cpu(void)
+{
+    struct cpu *self;
+
+    __asm__ volatile("movq %%gs:0, %0" : "=r"(self)::"memory");
+    return self;
+}
+
+static inline void arch_irq_disable(void)
+{
+    __asm__ volatile("cli" ::: "memory");
+}
+
+static inline void arch_cpu_relax(void)
+{
+    __asm__ volatile("pause" ::: "memory");
+}
+
+/* Halt with interrupts enabled.  The STI shadow makes the "sti; hlt" pair
+ * safe when an interrupt is already pending. */
+static inline void arch_irq_enable_and_halt(void)
+{
+    __asm__ volatile("sti; hlt" ::: "memory");
+}
+
+static inline uint64_t arch_read_cr2(void)
+{
+    uint64_t value;
+
+    __asm__ volatile("movq %%cr2, %0" : "=r"(value));
+    return value;
+}
 
 /* Trigger a software breakpoint in the current CPU.  Used by the IDT selftest. */
 static inline void arch_breakpoint(void)

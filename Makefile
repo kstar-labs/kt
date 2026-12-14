@@ -38,7 +38,9 @@ C_SRCS   := \
 	lib/string.c \
 	driver/serial.c \
 	arch/x86_64/platform.c \
+	arch/x86_64/lapic.c \
 	arch/x86_64/trap.c \
+	kernel/cpu.c \
 	kernel/console.c \
 	kernel/panic.c \
 	kernel/main.c
@@ -89,6 +91,9 @@ test: $(KERNEL_BIN)
 		--expect "boot: BSP reached C" \
 		--expect "trap: breakpoint" \
 		--expect "TEST PASS: interrupts" \
+		--expect "TEST PASS: per-cpu" \
+		--expect "TEST PASS: ipi" \
+		--expect "TEST PASS: idle" \
 		--expect "TEST PASS: boot-serial"
 
 test-matrix: $(KERNEL_BIN)
