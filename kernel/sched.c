@@ -6,6 +6,7 @@
 #include "lapic.h"
 #include "latency.h"
 #include "panic.h"
+#include "rt_mutex.h"
 #include "sched_class.h"
 #include "spinlock.h"
 #include "task.h"
@@ -14,12 +15,9 @@
 #include "trap.h"
 #include "types.h"
 
-/*
- * Class priority order.  Phase 7a has fair before idle; phase 8 will insert
- * the RT class ahead of fair without changing sched_schedule()'s selection
- * loop or either class implementation.
- */
+/* Phase 8 class priority: RT > fair > idle. */
 static const struct sched_class *const sched_classes[] = {
+    &sched_class_rt,
     &sched_class_fair,
     &sched_class_idle,
 };
@@ -212,6 +210,50 @@ static void sched_kick_cpu(struct cpu *cpu)
     lapic_send_ipi(cpu->apic_id, (uint8_t)TRAP_VECTOR_RESCHED);
 }
 
+/* Ask the local CPU to take a reschedule trap after its current critical section. */
+static void sched_kick_self(void)
+{
+    struct cpu *cpu = this_cpu();
+
+    if (in_irq_context() || !cpu->online || cpu->idle_task == NULL)
+        return;
+    lapic_send_ipi(cpu->apic_id, (uint8_t)TRAP_VECTOR_RESCHED);
+}
+
+/*
+ * Would a READY task of this CPU preempt the currently running task?
+ * This is the RT wakeup rule: an effective RT task interrupts fair/boosted
+ * work immediately, and a higher RT priority interrupts a lower RT priority.
+ * Fair wakes still wait for a tick/trap-return scheduling point.
+ */
+static bool sched_ready_preempts_current_locked(struct cpu *cpu,
+                                                struct task *task)
+{
+    struct task *cur = cpu->current;
+
+    if (task == NULL || task->state != TASK_STATE_READY || !task->on_rq)
+        return false;
+    if (cur == NULL || cur == cpu->idle_task)
+        return true;
+    if (!task_sched_is_rt(task))
+        return false;
+    if (!task_sched_is_rt(cur))
+        return true;
+    return task_effective_rt_prio(task) > task_effective_rt_prio(cur);
+}
+
+/* Any class's local run queue has a READY task? */
+static bool sched_local_has_work_locked(struct cpu *cpu)
+{
+    if (!list_is_empty(&cpu->runq))
+        return true;
+    for (uint32_t w = 0U; w < ARRAY_SIZE(cpu->rt_bitmap); w++) {
+        if (cpu->rt_bitmap[w] != 0U)
+            return true;
+    }
+    return false;
+}
+
 /* Wake idle CPUs so their idle-pull path can inspect newly unpinned work. */
 static void sched_kick_idle_cpus(void)
 {
@@ -273,6 +315,10 @@ void sched_init(struct task *idle_task)
 
     spinlock_init(&cpu->rq_lock);
     list_init(&cpu->runq);
+    for (uint32_t p = 0U; p < SCHED_RT_PRIO_LEVELS; p++)
+        list_init(&cpu->rt_queue[p]);
+    for (uint32_t w = 0U; w < ARRAY_SIZE(cpu->rt_bitmap); w++)
+        cpu->rt_bitmap[w] = 0U;
     list_init(&cpu->sleepq);
     list_init(&cpu->hrtimerq);
     cpu->current = idle_task;
@@ -315,6 +361,7 @@ void sched_enqueue(struct task *task)
     uint32_t target_cpu;
     uint64_t flags;
     bool kick = false;
+    bool local_preempt = false;
 
     if (task == NULL)
         panic("sched_enqueue: null task");
@@ -330,6 +377,8 @@ void sched_enqueue(struct task *task)
 
     target_cpu = task->pinned ? task->cpu_affinity
                               : sched_choose_cpu_unpinned();
+    if (task_sched_is_rt(task))
+        target_cpu = task->cpu_affinity; /* no RT load balancing */
     target = &cpus[target_cpu];
     if (target->idle_task == NULL)
         panic("sched_enqueue: cpu %u scheduler not initialized",
@@ -354,11 +403,15 @@ void sched_enqueue(struct task *task)
     sched_class_enqueue_locked(target, task);
     atomic_store_release_u32(&target->need_resched, 1U);
     kick = target != this_cpu();
+    local_preempt = !kick &&
+        sched_ready_preempts_current_locked(target, task);
     spin_unlock(&target->rq_lock);
     arch_irq_restore(flags);
 
     if (kick)
         sched_kick_cpu(target);
+    else if (local_preempt)
+        sched_kick_self();
 }
 
 bool sched_wake_locked(struct cpu *cpu, struct task *task)
@@ -395,6 +448,7 @@ void sched_unblock(struct task *task)
     uint32_t target_cpu;
     bool woke = false;
     bool kick = false;
+    bool local_preempt = false;
 
     if (task == NULL)
         panic("sched_unblock: null task");
@@ -410,7 +464,8 @@ void sched_unblock(struct task *task)
         panic("sched_unblock: cpu %u is offline", source->cpu_index);
 
     target_cpu = source->cpu_index;
-    if (!task->pinned && task->state == TASK_STATE_BLOCKED &&
+    if (!task->pinned && !task_sched_is_rt(task) &&
+        task->state == TASK_STATE_BLOCKED &&
         !task->on_cpu && !task->switching_out &&
         task->hrtimer_deadline_ns == 0U)
         target_cpu = sched_choose_cpu_unpinned();
@@ -439,36 +494,133 @@ void sched_unblock(struct task *task)
             panic("sched_unblock: target wake failed for task %u", task->id);
     }
 
-    if (woke && target_cpu != this_cpu()->cpu_index)
-        kick = true;
+    if (woke) {
+        if (target_cpu != this_cpu()->cpu_index) {
+            kick = true;
+        } else {
+            local_preempt = sched_ready_preempts_current_locked(
+                &cpus[target_cpu], task);
+        }
+    }
 
 out:
     sched_unlock_cpu_pair(&pair);
     if (kick)
         sched_kick_cpu(&cpus[target_cpu]);
+    else if (local_preempt)
+        sched_kick_self();
+}
+
+void sched_set_pi_boost(struct task *task, uint8_t priority)
+{
+    struct cpu *cpu;
+    const struct sched_class *old_class;
+    const struct sched_class *new_class;
+    uint32_t cpu_index;
+    uint64_t flags;
+    bool old_rt;
+    bool new_rt;
+    bool lowered;
+    bool changed;
+    bool requeue;
+    bool local_kick = false;
+    uint8_t old_prio;
+    uint8_t new_prio;
+
+    if (task == NULL)
+        panic("sched_set_pi_boost: null task");
+    if (priority > SCHED_RT_PRIO_MAX)
+        panic("sched_set_pi_boost: invalid priority %u", priority);
+    if (task->sched_class == &sched_class_idle)
+        panic("sched_set_pi_boost: idle task %u", task->id);
+    if (task->pi_priority == priority)
+        return;
+
+    cpu_index = task->cpu_affinity;
+    if (cpu_index >= CONFIG_SMP_CPUS)
+        panic("sched_set_pi_boost: task %u invalid cpu %u", task->id,
+              cpu_index);
+    cpu = &cpus[cpu_index];
+    if (cpu->idle_task == NULL || !cpu->online)
+        panic("sched_set_pi_boost: cpu %u is not ready", cpu_index);
+
+    flags = arch_irq_save();
+    spin_lock(&cpu->rq_lock);
+
+    old_class = task->sched_class;
+    old_rt = task_sched_is_rt(task);
+    old_prio = task_effective_rt_prio(task);
+
+    new_rt = task->sched_policy != TASK_SCHED_NORMAL || priority != 0U;
+    new_prio = task_effective_rt_prio_with_pi(task, priority);
+    new_class = new_rt ? &sched_class_rt : &sched_class_fair;
+    lowered = old_rt && (!new_rt || new_prio < old_prio);
+    changed = old_class != new_class ||
+              (new_rt && old_prio != new_prio);
+    requeue = changed && task->state == TASK_STATE_READY &&
+              task->on_rq && !task->on_cpu;
+
+    /*
+     * Dequeue before changing pi_priority so the old priority queue is
+     * still known; then update the class/priority and re-enqueue.
+     */
+    if (requeue)
+        sched_class_dequeue_locked(cpu, task);
+    task->pi_priority = priority;
+    task->sched_class = new_class;
+    if (task->sched_policy == TASK_SCHED_RR &&
+        task->pi_priority <= task->rt_priority && task->rt_slice == 0U)
+        task->rt_slice = SCHED_RR_QUANTUM_TICKS;
+    if (requeue) {
+        task->rt_requeue_head = false;
+        sched_class_enqueue_locked(cpu, task);
+    }
+
+    if (changed) {
+        if (task->state == TASK_STATE_READY)
+            local_kick = sched_ready_preempts_current_locked(cpu, task);
+        else if (task->state == TASK_STATE_RUNNING && lowered)
+            local_kick = true;
+    }
+    if (local_kick)
+        atomic_store_release_u32(&cpu->need_resched, 1U);
+
+    spin_unlock(&cpu->rq_lock);
+    arch_irq_restore(flags);
+
+    if (local_kick) {
+        if (cpu == this_cpu())
+            sched_kick_self();
+        else
+            sched_kick_cpu(cpu);
+    }
 }
 
 /*
  * Timer tick accounting.  Runs in timer IRQ context and never schedules;
- * the caller still sets need_resched and the trap-return path switches.
+ * it returns true when the current class wants a reschedule decision (fair
+ * accounting, RR slice expiry, or idle).  The caller only raises
+ * need_resched when this returns true or another event set it.
  */
-void sched_tick(void)
+bool sched_tick(void)
 {
     struct cpu *cpu = this_cpu();
     struct task *cur;
     uint64_t flags;
+    bool need = false;
 
     if (cpu->idle_task == NULL)
-        return;
+        return false;
 
     flags = arch_irq_save();
     spin_lock(&cpu->rq_lock);
     cur = cpu->current;
     if (cur != NULL && cur->state == TASK_STATE_RUNNING &&
         cur->sched_class != NULL && cur->sched_class->tick != NULL)
-        cur->sched_class->tick(cpu, cur);
+        need = cur->sched_class->tick(cpu, cur);
     spin_unlock(&cpu->rq_lock);
     arch_irq_restore(flags);
+    return need;
 }
 
 bool sched_balance_idle(void)
@@ -491,7 +643,7 @@ bool sched_balance_idle(void)
 
     flags = arch_irq_save();
     spin_lock(&local->rq_lock);
-    has_work = !list_is_empty(&local->runq);
+    has_work = sched_local_has_work_locked(local);
     spin_unlock(&local->rq_lock);
     arch_irq_restore(flags);
     if (has_work)
@@ -525,7 +677,7 @@ bool sched_balance_idle(void)
     if (!found) {
         flags = arch_irq_save();
         spin_lock(&local->rq_lock);
-        has_work = !list_is_empty(&local->runq);
+        has_work = sched_local_has_work_locked(local);
         spin_unlock(&local->rq_lock);
         arch_irq_restore(flags);
         return has_work;
@@ -538,7 +690,7 @@ bool sched_balance_idle(void)
         sched_unlock_cpu_pair(&pair);
         return false;
     }
-    if (!list_is_empty(&local->runq)) {
+    if (sched_local_has_work_locked(local)) {
         sched_unlock_cpu_pair(&pair);
         return true;
     }
@@ -615,6 +767,8 @@ bool task_set_affinity(struct task *task, uint32_t cpu)
         return false;
     if (task == source->idle_task || task->sched_class == &sched_class_idle)
         return false;
+    if (task_sched_is_rt(task) || rt_mutex_task_is_waiting(task))
+        return false; /* no RT migration or rt_mutex waiter migration */
 
     if (unpin) {
         flags = arch_irq_save();
@@ -713,7 +867,13 @@ out:
 
 void sched_yield(void)
 {
+    uint64_t flags = arch_irq_save();
+    struct cpu *cpu = this_cpu();
+
+    if (cpu->current != NULL)
+        cpu->current->yield_requested = true;
     sched_schedule();
+    arch_irq_restore(flags);
 }
 
 void sched_schedule(void)
@@ -748,14 +908,28 @@ void sched_schedule(void)
         panic("sched_schedule: current task %u is on a run queue", prev->id);
 
     if (prev->state == TASK_STATE_RUNNING) {
+        bool yield = prev->yield_requested;
+
         if (prev->wake_pending)
             panic("sched_schedule: RUNNING task %u has wake_pending",
                   prev->id);
+        prev->yield_requested = false;
+        prev->rt_requeue_head = false;
         if (prev != cpu->idle_task) {
+            if (prev->sched_class == &sched_class_rt) {
+                bool tail = yield;
+
+                if (task_rt_is_rr_effective(prev) &&
+                    prev->rt_slice == 0U)
+                    tail = true;
+                prev->rt_requeue_head = !tail;
+            }
             prev->state = TASK_STATE_READY;
             sched_class_enqueue_locked(cpu, prev);
         }
     } else if (prev->state == TASK_STATE_BLOCKED) {
+        prev->yield_requested = false;
+        prev->rt_requeue_head = false;
         if (prev->wake_pending) {
             prev->wake_pending = false;
             prev->state = TASK_STATE_READY;

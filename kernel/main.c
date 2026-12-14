@@ -58,6 +58,13 @@ NORETURN void kernel_main(uint32_t magic, uint32_t info_phys)
     bool fair_selftest = str_contains(cmdline, "selftest=fair");
     bool affinity_selftest = str_contains(cmdline, "selftest=affinity");
     bool perf_selftest = str_contains(cmdline, "selftest=perf");
+    bool rt_order_selftest = str_contains(cmdline, "selftest=rt-order");
+    bool rt_wake_selftest = str_contains(cmdline, "selftest=rt-wake");
+    bool rt_mutex_smp_selftest =
+        str_contains(cmdline, "selftest=rt-mutex-smp");
+    bool rt_mutex_selftest =
+        str_contains(cmdline, "selftest=rt-mutex") && !rt_mutex_smp_selftest;
+    bool rt_perf_selftest = str_contains(cmdline, "selftest=rt-perf");
     bool balance_stress_selftest =
         str_contains(cmdline, "selftest=balance-stress");
     bool balance_selftest =
@@ -78,6 +85,14 @@ NORETURN void kernel_main(uint32_t magic, uint32_t info_phys)
         panic("smp selftest requires SMP>=2");
     if (fair_selftest && CONFIG_SMP_CPUS != 1U)
         panic("fair selftest requires SMP=1");
+    if (rt_order_selftest && CONFIG_SMP_CPUS != 1U)
+        panic("rt-order selftest requires SMP=1");
+    if (rt_mutex_selftest && CONFIG_SMP_CPUS != 1U)
+        panic("rt-mutex selftest requires SMP=1");
+    if (rt_wake_selftest && CONFIG_SMP_CPUS != 1U)
+        panic("rt-wake selftest requires SMP=1");
+    if (rt_mutex_smp_selftest && CONFIG_SMP_CPUS < 3U)
+        panic("rt-mutex-smp selftest requires SMP>=3");
     if (affinity_selftest && CONFIG_SMP_CPUS < 2U)
         panic("affinity selftest requires SMP>=2");
     if (balance_selftest && CONFIG_SMP_CPUS != 4U)
@@ -94,7 +109,9 @@ NORETURN void kernel_main(uint32_t magic, uint32_t info_phys)
     bool single_cpu_selftest = phase1a_selftest || phase2_selftest ||
                                phase3_selftest || phase4_selftest ||
                                phase5_selftest || phase6_selftest ||
-                               fair_selftest || perf_selftest;
+                               fair_selftest || perf_selftest ||
+                               rt_order_selftest || rt_mutex_selftest ||
+                               rt_wake_selftest || rt_perf_selftest;
     smp_set_ap_scheduler(!single_cpu_selftest || smp_selftest);
 
     cpu_init_bsp();
@@ -114,6 +131,21 @@ NORETURN void kernel_main(uint32_t magic, uint32_t info_phys)
 
     if (perf_selftest)
         selftest_perf();
+
+    if (rt_perf_selftest)
+        selftest_rt_perf();
+
+    if (rt_order_selftest)
+        selftest_rt_order();
+
+    if (rt_wake_selftest)
+        selftest_rt_wake();
+
+    if (rt_mutex_selftest)
+        selftest_rt_mutex();
+
+    if (rt_mutex_smp_selftest)
+        selftest_rt_mutex_smp();
 
     if (fair_selftest)
         selftest_fair();

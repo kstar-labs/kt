@@ -19,5 +19,10 @@ NORETURN void selftest_affinity(void);
 NORETURN void selftest_balance(void);
 NORETURN void selftest_balance_stress(void);
 NORETURN void selftest_perf(void);
+NORETURN void selftest_rt_perf(void);
+NORETURN void selftest_rt_order(void);
+NORETURN void selftest_rt_wake(void);
+NORETURN void selftest_rt_mutex(void);
+NORETURN void selftest_rt_mutex_smp(void);
 
 #endif /* TASK_LAB_SELFTEST_H */

@@ -7,7 +7,8 @@ Avatar OS task 专项学习项目：用 **x86_64 + QEMU/KVM** 做一个 kernel-o
 
 ## 当前状态
 
-**阶段 1a–7 已完成；阶段 8a（RT 前置：高精度时间基准、hrtimer 与观测路径）已完成**。
+**阶段 1a–7 已完成；阶段 8a（RT 前置：高精度时间基准、hrtimer 与观测路径）与
+阶段 8（RT 调度类、唤醒抢占与 `rt_mutex` 优先级继承）均已完成**。
 里程碑 tag：
 
 - `phase1a-1-boot-serial`：BSP 到 C、串口、测试基线；
@@ -31,7 +32,9 @@ Avatar OS task 专项学习项目：用 **x86_64 + QEMU/KVM** 做一个 kernel-o
   switch-out 签收和 balance/stress 验收；
 - `phase7-complete`：阶段 7 总计验收（公平调度、SMP、跨核唤醒、迁移与 idle pull）；
 - `phase8a-complete`：RT 前置的 TSC 时间基准、LAPIC TSC-deadline one-shot、
-  hrtimer 高精度睡眠、常开延迟观测和 fair 性能基线。
+  hrtimer 高精度睡眠、常开延迟观测和 fair 性能基线；
+- `phase8-complete`：RT 调度类（优先级 1..99、FIFO/RR）、RT 唤醒抢占、
+  `rt_mutex` 优先级继承/PI 链、RT 功能与性能验收。
 
 ### 阶段 1a 已实现
 
@@ -114,9 +117,10 @@ Avatar OS task 专项学习项目：用 **x86_64 + QEMU/KVM** 做一个 kernel-o
   - `spin_lock_irqsave()`：保存 flags 到调用点局部变量、关本地 IF、获取锁；
   - `spin_unlock_irqrestore()`：先释放锁（`preempt_enable()` 此时仍 IF=0），
     再恢复调用点 flags，pending timer IRQ 由 trap 返回路径处理；
-- timer ISR 仍然只 tick/EOI/置 `need_resched`；`trap_return_check()` 只在
-  `preemptible()` 时消费 `need_resched`。持普通 spinlock 时 timer IRQ 仍发生，
-  但不会切走持锁任务；
+- timer ISR 仍然只 tick/EOI，并按当前类 `sched_class.tick()` 的结果决定是否
+  置 `need_resched`（阶段 8 起 fair/idle 返回 true，RT FIFO 返回 false，RR 仅在
+  时间片耗尽时返回 true）；`trap_return_check()` 只在 `preemptible()` 时消费
+  `need_resched`。持普通 spinlock 时 timer IRQ 仍发生，但不会切走持锁任务；
 - `sched_schedule()` 拒绝 IRQ context 和 `preempt_count != 0` 的调用；
   `preempt_enable()` 在计数归零、IF 已开且有 pending `need_resched` 时，先在
   本地关中断再调度，避免检查与切换之间的中断窗口；
@@ -181,13 +185,15 @@ Avatar OS task 专项学习项目：用 **x86_64 + QEMU/KVM** 做一个 kernel-o
   加入自动迁移/负载均衡）。
 - `sched_enqueue()`/`task_unblock()` 在目标 CPU 的 `rq_lock` 下入队或置
   `wake_pending`，设置目标 `need_resched`，必要时向目标 CPU 发送向量 `0xF1`
-  的 reschedule IPI；timer/IPI ISR 只计数、EOI、置 `need_resched`，仍不调度。
+  的 reschedule IPI；timer/IPI ISR 只负责计数、EOI，并按当前 `sched_class.tick()`
+  的结果或事件决定是否置 `need_resched`，仍不调度。
 - `sched_schedule()` 只在决定阶段持有本 CPU `rq_lock`，释放后才调用
   `task_switch_raw()`；`on_cpu`/`wake_pending` 状态机保证同一任务不会同时在
   CPU 上和 runqueue 中。
 - 等待队列/mutex 到 `rq_lock` 的锁顺序固定为 condition lock -> target
-  `rq_lock`；timer tick 只扫描本 CPU sleepq，不获取 wait queue/mutex 锁；超时
-  后由等待者醒来时自己摘除可能残留的 `wait_node`。
+  `rq_lock`；阶段 8 的 `rt_mutex` 锁顺序为全局 `rt_mutex_pi_lock -> rq_lock`。
+  timer tick 只扫描本 CPU sleepq，不获取 wait queue/mutex 锁；超时后由等待者
+  醒来时自己摘除可能残留的 `wait_node`。
 - BSP 在启动 AP 前用 PIT 标定 LAPIC timer 一次，AP 复用标定值（避免多个 CPU
   并发使用 PIT）；阶段 1a/2–6 的单核 selftest 仍让 AP 走阶段 1a direct idle，
   normal 启动和 `selftest=smp` 才在 AP 上启动 scheduler/timer。
@@ -199,15 +205,18 @@ Avatar OS task 专项学习项目：用 **x86_64 + QEMU/KVM** 做一个 kernel-o
 
 - 新增 `include/sched_class.h`；`struct task` 增加 `sched_class`、`on_rq`、
   `weight`、`vruntime`、`runtime_ticks`。每 CPU 的 scheduler 按静态优先级表
-  `fair -> idle` 选类；`sched_schedule()` 不再写死 fair 策略；idle 类返回本 CPU
+  `fair -> idle` 选类（阶段 8 已在 fair 前加入 RT，当前为
+  `RT > fair > idle`）；`sched_schedule()` 不再写死 fair 策略；idle 类返回本 CPU
   的 idle task 且永不入队。
 - fair 类以 per-CPU `runq` 保存 READY fair 任务，按 vruntime 升序排列并选择
   最小值；相同 vruntime 保持稳定顺序。默认权重 1024，范围
   `1..1048576`；每个 tick 的 vruntime 增量为
   `1024 * 1024 / weight`（1024:2048 对应 1:2 份额）。
 - 新增 `sched_tick()`：timer ISR 在 `task_sleep_tick()` 后调用它，在本地
-  `rq_lock` 下调用当前任务的 `sched_class->tick()`；fair 类推进
-  `vruntime`/`runtime_ticks`。ISR 仍不调度。
+  `rq_lock` 下调用当前任务的 `sched_class->tick()`；阶段 7a 的 fair 类推进
+  `vruntime`/`runtime_ticks`。阶段 8 起 `tick()` 返回是否需要重新调度的 bool，
+  fair/idle 返回 true、RT FIFO 返回 false、RR 仅时间片耗尽返回 true。ISR 仍不
+  调度。
 - 唤醒/新建任务的 vruntime 规则：入队时把 vruntime 至少抬到本 CPU 当前最小
   可运行 fair vruntime（runq 队首 + 当前 fair 任务）；已有更高 vruntime 的保留，
   不做无界睡眠补偿；相同 vruntime 按到达顺序排队。
@@ -293,7 +302,7 @@ Avatar OS task 专项学习项目：用 **x86_64 + QEMU/KVM** 做一个 kernel-o
   当前没有 `/proc`/tracefs 入口，通过 `test-perf` 读取打印。
 - **性能基线**：`tests/perf_selftest.c`（fair main + fair hog 钉 CPU0，1 ms 绝对
   deadline，100 warmup + 2000 samples）输出总延迟、timer IRQ 延迟、wake→run、
-  tick gap 和 switch 计数。最终 clean 回归（SMP=1）为
+  tick gap 和 switch 计数。阶段 8a clean 回归（SMP=1）为
   `p50=2078 p99=12497 p999=148934 max=152006`（ns），
   `timerirq p99=8256 max=150624`，`wake_avg=1347`，`tick_max=1211830`。
   多次运行的 p50 约 1.9–2.1 µs，p99 约 8–18 µs，p999 约 78–149 µs，尾部受
@@ -301,9 +310,58 @@ Avatar OS task 专项学习项目：用 **x86_64 + QEMU/KVM** 做一个 kernel-o
 - **尚未加入**：真实 IRQ-off/preempt-off 区间 trace（avatar 的 R0.5 可选层）；
   当前 tick_gap 只是近似，不能当作最大关中断时间的严格上界。
 
-阶段 8 的 RT class、优先级/FIFO/RR、`rt_mutex` 优先级继承等尚未实现。
-RT/多级公平类、EEVDF/nice 完整映射、cgroup、NUMA、CPU hotplug 和运行中任务
-迁移等后续内容也尚未开始。
+### 阶段 8 已实现（RT 调度类与 `rt_mutex` PI）
+
+- **任务有效 RT 属性**：`sched_policy`（NORMAL/FIFO/RR）、基础
+  `rt_priority`（1..99）、临时 `pi_priority`。有效优先级为
+  `max(base, pi)`；NORMAL 任务被继承优先级时成为有效 RT FIFO，基础
+  policy/priority 不变。基础 RR 任务只有在继承优先级高于自身基础值时按
+  FIFO 处理，否则仍为 RR。RT 任务通过 `task_create_rt_on()` 创建并绑定
+  指定 CPU；阶段 8 不做 RT 负载均衡，effective-RT 任务及 rt_mutex 等待者
+  拒绝 `task_set_affinity()` 迁移。
+- **RT 类与队列**：类顺序 `RT > fair > idle`；每 CPU 100 个 per-priority
+  FIFO 队列 + 两个 64-bit bitmap。FIFO 与 RR 都支持；RR 时间片 10 tick
+  （1 kHz 下 10 ms）。当前 RT 任务被更高 RT 抢占时插回本优先级队首，
+  RR 时间片耗尽或显式 yield 时插到队尾；`sched_yield()` 在关中断下设置
+  `yield_requested`，避免 FIFO 同优先级任务被无关的 need 轮转。
+- **tick 语义**：`sched_class.tick` 改为返回 bool；timer ISR 只在返回 true
+  时设置 `need_resched`。fair/idle 仍返回 true；RT FIFO 返回 false；RT RR
+  仅时间片耗尽时返回 true，因此 FIFO 不被 tick 抢占。ISR 仍不调用
+  `sched_schedule()`，切换仍由 trap 返回/任务上下文调度点完成。
+- **RT 唤醒抢占**：本地唤醒/入队/PI 提升后，若 READY 任务是
+  effective-RT 且高于当前任务（或当前是 idle），通过 LAPIC self-IPI
+  在可抢占点立即触发调度；远端沿用 reschedule IPI。同优先级 RT 不立即
+  抢占；IRQ-off、spinlock、preempt_count 边界不被绕过。
+- **`rt_mutex` 与 PI**：全局 PI 锁保护 owner/等待者/PI 图；等待者按
+  `pi_priority` 降序排队；阻塞时沿 owner 链传播继承优先级（最多 32 层）；
+  unlock 直接转移所有权，pending self-IPI 不会在唤醒前打断 unlock。基础
+  policy/priority 不被覆盖。无递归锁、超时、死锁检测或 owner 退出释放；
+  普通 `mutex` 仍无 PI。
+- **验收**：`make test-rt` 依次跑 `rt-order`（优先级/FIFO/RR）、`rt-wake`
+  （同 tick 的 self-IPI 立即唤醒）、`rt-mutex`（普通 mutex 反转对照、
+  NORMAL owner 继承、两级 PI 链）、`rt-mutex-smp`（SMP=4 跨核 PI）和
+  `rt-perf`（RT FIFO 1 ms deadline 基线）。最终 clean 回归 26/26 次 QEMU
+  启动全部 PASS；`rt-order` 的 FIFO `trap_sched_delta=0`、RR 切换
+  `rr_elapsed_ticks=10`；`rt-wake` 的 signal/worker tick 相同；PI 测试中
+  NORMAL owner 记录 `pi=80` 且 medium 循环数为 0；SMP PI 中 L 在 CPU1
+  继承 80 后释放给 CPU2 的 H。
+- **性能对照（RT FIFO main + fair hog，1 ms deadline，2000 samples）**：
+  最终 26 启动的 clean 回归中，fair 基线为 SMP=1
+  `p50=2069 p99=10749 p999=34823 max=36340`、SMP=4
+  `p50=2121 p99=9502 p999=75252 max=85780`；RT FIFO 为 SMP=1
+  `p50=2327 p99=13918 p999=101048 max=122503`、SMP=4
+  `p50=2151 p99=9330 p999=66465 max=127015`。最终回归与额外 3 次运行合计的
+  p50/p99/p999 范围（ns）：fair SMP=1
+  `1937–2069 / 6002–13383 / 16098–118633`，RT SMP=1
+  `1969–2327 / 4507–13918 / 40213–107077`；fair SMP=4
+  `1932–2121 / 7870–13670 / 37113–75252`，RT SMP=4
+  `2008–2181 / 5678–12009 / 18960–108826`。所有运行 `overruns=0 early=0`。
+  在这个“一个 fair hog、main 大部分时间睡眠”的轻载场景中，两者延迟都
+  在个位数到一百多 µs，p999/max 主要受 QEMU/KVM 宿主抖动影响，RT 并不
+  保证每次都更低；RT 的确定性由优先级/FIFO/RR/PI 功能测试验证。
+
+RT 的多级公平类、EEVDF/nice 完整映射、cgroup、NUMA、CPU hotplug 和运行中
+任务迁移等后续内容尚未开始。
 
 ## 已知限制
 
@@ -325,12 +383,14 @@ RT/多级公平类、EEVDF/nice 完整映射、cgroup、NUMA、CPU hotplug 和�
 - 没有 TSS/IST、用户态、每任务地址空间；除 `#BP` 外的异常都按 fatal 处理。
 - 低地址 `0x7000..0x7FFF` 被 AP trampoline/mailbox 占用；未来分配器必须避开。
 - GDT/页表/IDT 目前是共享的全局结构；没有每 CPU 的 TSS 或页表。
-- 调度器目前只有 fair 与 idle 两个类；fair 是简化的 weight+vruntime，没有
-  RT 类、EEVDF、nice 完整映射或 cgroup。类优先级表是编译期静态表，替换策略
-  需要重编。每 CPU 独立 fair runqueue；7c 只实现 pinned/unpinned 的简单
-  weight_sum+nr 负载均衡、创建/唤醒放置和 idle pull，没有 RT 负载均衡、NUMA、
-  工作窃取、cgroup 或 CPU hotplug。负载是临时扫描，不是每 CPU 维护的 O(1)
-  指标。
+- 调度器当前有 RT、fair 与 idle 三个类；fair 是简化的 weight+vruntime，RT
+  支持 1..99、FIFO/RR 和 `rt_mutex` PI；没有 EEVDF、nice 完整映射、cgroup、
+  RT throttling、DEADLINE、RT 负载均衡或 RT 组调度。类优先级表是编译期静态表，
+  替换策略需要重编。每 CPU 独立 fair runqueue 和 RT per-priority 队列；7c 只
+  实现 fair pinned/unpinned 的简单 weight_sum+nr 负载均衡、创建/唤醒放置和
+  idle pull。RT 任务 pinned，effective-RT 任务和 rt_mutex 等待者拒绝 affinity
+  迁移。没有 NUMA、工作窃取、CPU hotplug；负载是临时扫描，不是每 CPU 维护的
+  O(1) 指标。
 - `task_create()`/`task_create_on()` 默认 pinned；`task_create_unpinned()` 或
   `task_set_affinity(task, CPU_AFFINITY_ANY)` 解除绑定，`cpu_affinity` 始终是
   具体当前 CPU。`task_set_affinity()` 支持 READY/BLOCKED off-CPU 的 exact CPU
@@ -341,7 +401,9 @@ RT/多级公平类、EEVDF/nice 完整映射、cgroup、NUMA、CPU hotplug 和�
   vruntime 是每 CPU 的域：READY 迁移按目标 CPU floor 重新钳制；BLOCKED 迁移
   把 sleepq 和剩余 timeout 移到目标 CPU tick 域。timer 超时唤醒在本地 CPU
   入队；wait queue 显式唤醒会做放置，idle pull 可在源 CPU 仍有其他 runnable
-  时再迁移。阶段 2–6 的单核验收仍限定 SMP=1/CPU0；阶段 1a 的 AP 保持 direct
+  时再迁移。阶段 8 起，effective-RT 任务和正在 rt_mutex 中等待的任务在
+  `task_set_affinity()` 入口直接返回 false（不做 RT 迁移，也不迁移 PI 图里的
+  等待节点）。阶段 2–6 的单核验收仍限定 SMP=1/CPU0；阶段 1a 的 AP 保持 direct
   idle。
 - 上下文切换本身只保存 callee-saved GPR/RSP；不保存 FPU/SIMD。调度器在公共
   入口保存/恢复调用点的中断 flags；timer trap 的 RFLAGS 由 trap frame/IRETQ
@@ -365,14 +427,21 @@ RT/多级公平类、EEVDF/nice 完整映射、cgroup、NUMA、CPU hotplug 和�
 - console 使用正式 irqsave spinlock（本地关中断 + `preempt_disable`），
   一次公共输出调用串行化；锁不可重入，timer/IPI ISR 不得打印。异步
   log/ring buffer 仍是更后面的可选演进。
+- `rt_mutex` 已实现 owner/waiter 优先级继承和最多 32 层 PI 链，但使用一个全局
+  PI 锁，且没有等待超时、递归锁检测、死锁检测或 owner 退出自动释放；每个任务
+  同一时刻只能等待一个 rt_mutex。普通 `mutex`/wait queue 仍不做 PI。NORMAL
+  owner 在提升期间不推进 fair vruntime，恢复 fair 时沿用提升前的值。RT 任务
+  不参与负载均衡；没有 RT throttling，FIFO RT hog 可以无限占用 CPU；也没有
+  DEADLINE、cgroup RT 或 RT 优先级设置 API。
 - 延迟观测目前是常开的 per-CPU 统计（wake→run、tick_gap、timer IRQ、switch
   计数），由 `test-perf` 读取；没有 `/proc`/tracefs 接口，也没有真实
   IRQ-off/preempt-off 区间 trace；tick_gap 只是近似。统计进入 wake/run/tick/
   switch 热路径，基线数字包含这部分开销。
 - spinlock/preempt 语义已用跨 CPU 共享计数、跨 CPU mutex 和 SMP=2/4/8 验收；
-  仍没有 `spin_trylock`、锁顺序检查、ticket lock 公平性或优先级继承。当前锁
-  顺序契约是 condition mutex/waitqueue lock -> target `rq_lock`；timer 只取
-  本 CPU `rq_lock`。
+  仍没有 `spin_trylock`、锁顺序检查或 ticket lock 公平性。普通 mutex/wait queue
+  不做 PI；`rt_mutex` 有 PI。当前锁顺序契约是 condition mutex/waitqueue lock ->
+  target `rq_lock`，以及 `rt_mutex_pi_lock -> rq_lock`；timer 只取本 CPU
+  `rq_lock`。
 - 未引入 `preempt_schedule_depth`：当前调度入口在 IF=0 下进入
   `sched_schedule()`，状态由 per-task `preempt_count`、本地 IF 和每 CPU
   `rq_lock` 保护；后续更复杂的抢占入口可能需要补 per-task depth。
@@ -401,6 +470,12 @@ make test-balance-stress SMP=4  # 7c：多轮迁移压力（SMP>=4；也可 8）
 make test-phase7c          # balance + stress(SMP=4/8)
 make test-phase7           # 阶段 7 全部验收（fair/affinity/smp/balance/stress）
 make test-perf             # 阶段 8a fair 高精度延迟基线（SMP=1/4，CPU0）
+make test-rt               # 阶段 8 RT：order/wake/mutex/mutex-smp/rt-perf
+make test-rt-order         # RT 优先级、FIFO、RR（SMP=1）
+make test-rt-wake          # 同 CPU self-IPI 立即唤醒（SMP=1）
+make test-rt-mutex         # 普通 mutex 反转对照、rt_mutex PI 与 PI 链（SMP=1）
+make test-rt-mutex-smp     # SMP=4 跨核 rt_mutex PI
+make test-rt-perf          # RT FIFO 1 ms deadline 性能（SMP=1/4，CPU0）
 make test-matrix           # SMP=1,2,4 依次跑阶段 1a 的 selftest
 make clean
 ```
@@ -583,17 +658,48 @@ samples。要求：
 - `test-perf` 把 AP 留在 direct idle，避免多核中断噪声；可以指定
   `SMP=1` 或 `SMP=4`，measured task 仍在 CPU0。结果包含常开观测开销。
 
+`make test-rt` 是阶段 8 的 RT 总验收，依次跑 6 个 QEMU 测试：
+
+- `test-rt-order SMP=1`：控制器 RT99 在 CPU0 安排 RT80/RT20、两个 FIFO50、
+  两个 RR50 与 fair hog。要求优先级顺序为 80 后 20、FIFO 任务在 5 个 tick 内
+  不被 tick 调度（`trap_sched_delta=0`）且同优先级 B 不运行、RR 在
+  `rt_slice=10` 后轮转（`rr_elapsed_ticks=10`）；标记
+  `TEST PASS: rt-priority`、`rt-fifo`、`rt-rr`、`rt-order`。
+- `test-rt-wake SMP=1`：fair waker 在对齐 tick 后关中断唤醒 RT80 worker；
+  worker 记录自己运行时的 tick。`signal_tick == worker_tick` 证明 self-IPI
+  在同一个 tick 内抢占 fair waker，而不是等下一 tick；标记
+  `TEST PASS: rt-wakeup-preempt`、`rt-wake`。
+- `test-rt-mutex SMP=1`：先让普通 mutex 的 NORMAL owner 被 RT40 medium 延迟
+  20 tick，验证普通 mutex 不提升优先级；再让 rt_mutex 的 NORMAL owner 在
+  RT80 waiter 阻塞后继承 80、跑过 RT40 medium（owner 记录 `pi=80`、
+  medium_loops=0）；最后验证 H(80) -> M(60) -> L(50) 两级 PI 链在 RT65
+  medium 存在时传播，L/M 均记录 80；标记
+  `TEST PASS: rt-mutex-ordinary-inversion`、`rt-mutex-pi`、
+  `rt-mutex-pi-chain`、`rt-mutex`。
+- `test-rt-mutex-smp SMP=4`：L 在 CPU1、H 在 CPU2；L 持有 rt_mutex 并睡眠，
+  H 阻塞后 L 的 `pi_priority` 变为 80，CPU1 上的 RT40 medium 无法阻止 L
+  被唤醒后释放锁，H 在 CPU2 最终取得锁；标记
+  `TEST PASS: rt-mutex-smp-pi`、`rt-mutex-smp`。
+- `test-rt-perf SMP=1/4`：与 `test-perf` 相同场景，但 main 为 RT FIFO 80，
+  hog 仍为 fair。输出 `perf: class=rt-fifo ...`、timerirq 和 observe 行；
+  标记 `TEST PASS: rt-perf-clock`、`rt-perf-timerlat`、`rt-perf`。结果包含
+  常开观测开销，尾部受 QEMU/KVM 宿主抖动影响明显。
+
+每个目标都检查 CPU online 行、串口标记和动态数据行；任何 `PANIC:`、
+`TEST FAIL`、超时或非 PASS 退出码都算失败。`make test-rt` 的目录中会保留
+各子测试的串口日志。
+
 ## 目录
 
 ```text
 TASK_LEARNING_PLAN.md    学习计划
 arch/x86_64/             启动、异常入口、AP trampoline、LAPIC、延迟、task switch、链接脚本
-include/                 公共契约头（cpu/sched/sched_class/task/list/trap/lapic/timer/preempt/spinlock/...）与 arch/x86_64/ 架构原语
+include/                 公共契约头（cpu/sched/sched_class/sched_prio/rt_mutex/task/time/latency/list/trap/lapic/timer/preempt/spinlock/...）与 arch/x86_64/ 架构原语
 driver/                  串口驱动
-kernel/                  cpu、preempt、timer、sched、sched_fair、sched_idle、task、waitqueue、mutex、console、panic、main
+kernel/                  cpu、preempt、timer、time、hrtimer、latency、sched、sched_rt、sched_fair、sched_idle、task、waitqueue、mutex、rt_mutex、console、panic、main
 lib/                     最小 string/mem 函数
-tests/                   selftest 任务（task/sched/preempt/lock/wait/smp/fair/affinity/balance/stress/perf）与 QEMU harness
-docs/adr/                设计决策（0001 启动；0002 SMP；0003 console 锁时机；0004 task switch；0005 协作调度；0006 timer/抢占；0007 抢占控制/spinlock；0008 睡眠/等待队列/mutex；0009 SMP 调度基础；0010 fair 调度与 affinity；0011 迁移/负载均衡；0012 时间基准/hrtimer/观测）
+tests/                   selftest 任务（task/sched/preempt/lock/wait/smp/fair/affinity/balance/stress/perf/rt_order/rt_wake/rt_mutex/rt_mutex_smp）与 QEMU harness
+docs/adr/                设计决策（0001 启动；0002 SMP；0003 console 锁时机；0004 task switch；0005 协作调度；0006 timer/抢占；0007 抢占控制/spinlock；0008 睡眠/等待队列/mutex；0009 SMP 调度基础；0010 fair 调度与 affinity；0011 迁移/负载均衡；0012 时间基准/hrtimer/观测；0013 RT 类/rt_mutex PI）
 docs/stage-logs/         阶段日志（实现、失败、修复、观察）
 logs/                    里程碑原始测试日志快照
 ```
@@ -604,12 +710,14 @@ logs/                    里程碑原始测试日志快照
 - 编译关闭 red zone、SSE/MMX/x87，避免内核隐式依赖 FPU/SIMD 上下文。
 - 手写汇编只在 `arch/x86_64/`；通用 C 代码不写 inline asm。
 - 所有 per-CPU 状态都在 `struct cpu`，通过 `this_cpu()`（GS 基址）访问；
-  不允许为了方便改成全局变量。current/idle/各调度类队列（当前为 fair `runq`）、
+  不允许为了方便改成全局变量。current/idle/各调度类队列（fair `runq` +
+  RT per-priority 队列）、
   `rq_lock`/sleepq、阶段 4 的 irq_depth/need_resched/timer_ticks/
   trap_sched_count/resched_ipi_count 都在其中；preempt_count 则相反，必须放在
   `struct task`，任务切换后跟随任务。
-- 每个任务属于一个 `sched_class`（当前 fair 或 idle），并有 `cpu_affinity` 与
-  `pinned`。`task_create()`/`task_create_on()` 默认 pinned；
+- 每个任务属于一个 `sched_class`（当前 RT、fair 或 idle；NORMAL 被 PI 提升时
+  临时进入 RT），并有 `cpu_affinity` 与 `pinned`。`task_create()`/
+  `task_create_on()` 默认 pinned；
   `task_create_unpinned()` 或 `task_set_affinity(task, CPU_AFFINITY_ANY)` 解除绑定；
   `cpu_affinity` 始终是具体当前 CPU。任务状态、`on_cpu`/`wake_pending`/
   `switching_out`、`on_rq`、类队列和 sleepq 归属由所属 CPU 的 `rq_lock` 保护。
@@ -618,8 +726,9 @@ logs/                    里程碑原始测试日志快照
   `task_switch_raw()` 切换。pinned 任务不自动迁移；unpinned 任务在创建/唤醒
   放置或 idle pull 时按负载移动。BLOCKED 的高精度睡眠任务挂在
   `cpu.hrtimerq`；活跃 hrtimer 任务不迁移，`sched_wake_locked()` 负责取消节点。
-- 调度器用静态优先级表选择类（当前 `fair -> idle`），`sched_schedule()` 不写死
-  fair 策略。fair 类按 vruntime 最小选择；权重默认 1024（范围 1..1048576），
+- 调度器用静态优先级表选择类（当前 `RT > fair > idle`），`sched_schedule()` 不写死
+  fair 策略。RT 类按优先级 1..99 的 per-CPU FIFO 队列 + bitmap 选择；fair 类按
+  vruntime 最小选择；权重默认 1024（范围 1..1048576），
   每个 tick 的 vruntime 增量为 `1024*1024/weight`。入队时将 vruntime 至少钳到
   本 CPU 当前最小可运行 fair vruntime（runq 队首 + 当前 fair 任务），避免长
   睡眠/新任务获得无界低 vruntime；等 vruntime 保持稳定到达顺序。
@@ -642,16 +751,21 @@ logs/                    里程碑原始测试日志快照
   `rq_lock` 前设置 `prev->switching_out`/`cpu->finish_task`，next 任务在
   `sched_finish_switch()` 签收后才允许该 READY 任务被迁移；RUNNING 任务仍不做
   远程迁移。
-- 中断入口只做计数/EOI、处理本 CPU sleepq 的超时、设置 `need_resched` 或 panic，
-  不在 ISR 内切换；trap 返回钩子消费 `need_resched`，`sched_schedule()` 拒绝 IRQ
+- 中断入口只做计数/EOI、处理本 CPU sleepq 的超时、按当前类 tick 结果/事件
+  设置 `need_resched` 或 panic，不在 ISR 内切换；trap 返回钩子消费 `need_resched`，
+  `sched_schedule()` 拒绝 IRQ
   context。timer ISR 的 `task_sleep_tick()` 不获取 wait queue/mutex 锁，也不调用
   调度器；其后 `sched_tick()` 在本地 `rq_lock` 下调用当前任务的
-  `sched_class->tick()`（fair 推进 vruntime/runtime_ticks），也不调度。被唤醒的
-  等待者自己清理可能残留的 `wait_node`。
+  `sched_class->tick()`（fair 推进 vruntime/runtime_ticks；返回 bool 决定是否置
+  need_resched；RT FIFO 不因 tick 置 need），也不调度。被唤醒的等待者自己清理
+  可能残留的 `wait_node`。`rt_mutex` 使用独立的全局 PI 锁，锁顺序
+  `rt_mutex_pi_lock -> rq_lock`；阻塞的 rt_mutex 等待者复用 `wait_node`，
+  owner 通过 `pi_priority` 临时继承最高等待者优先级，unlock 直接转移所有权并
+  唤醒新 owner。
 - 锁对象不保存 IRQ flags；irqsave 的 flags 必须在调用点局部变量中。
   `sched_schedule()` 拒绝 IRQ context 和 preempt_count != 0，spinlock 持锁
   期间不得睡眠/让出。SMP 锁顺序：wait-queue/mutex condition lock ->
-  target `rq_lock`；timer 只取本 CPU `rq_lock`。
+  target `rq_lock`；`rt_mutex_pi_lock -> rq_lock`；timer 只取本 CPU `rq_lock`。
 - console 的一次公共输出调用由 irqsave spinlock 串行化；ISR 不得打印，锁不可重入。
   任何使用 console 锁/`this_cpu()` 的路径之前都必须先初始化 per-CPU GS。
 - 阻塞原语入口统一调用 `task_assert_can_block()`：IRQ、持锁/关中断、idle、
@@ -662,13 +776,14 @@ logs/                    里程碑原始测试日志快照
   回调在锁内执行，禁止睡眠、阻塞或再取锁。
 - AP 的 scheduler/idle/timer 由 `smp_set_ap_scheduler()` 在 BSP 启动 AP 前决定；
   BSP 的 LAPIC timer 标定（或 TSC-deadline 模式选择）必须发生在 AP 启动之前。
-  阶段 1a/2–6、7a 单核 selftest 以及 8a perf（CPU0-only）走 AP direct idle；
-  normal、SMP bridge、affinity 和 phase7c balance/stress selftest 走 AP scheduler。
+  阶段 1a/2–6、7a 单核 selftest、8a perf 以及 8 的 order/wake/mutex/rt-perf
+  （CPU0-only）走 AP direct idle；normal、SMP bridge、affinity、phase7c
+  balance/stress 和 8 的 rt-mutex-smp（SMP=4）selftest 走 AP scheduler。
 - 每个小阶段先写清契约和验收，再实现；改 SMP 等编译配置必须用独立构建目录，
   不能复用不同配置的 `.o`。对象名保留 `.c`/`.S` 扩展，避免同名 C/汇编碰撞。
 - 协作更新（2026-12-15）：用户明确让 AI 继续写实现、由用户审查；
   原计划中 switch/调度器/锁由用户先写的默认分工对阶段 2/3/4/5/6、SMP 基础、
-  阶段 7a/7c 及阶段 8a 放宽。
+  阶段 7a/7c、阶段 8a 及阶段 8 放宽。
   阶段日志中列出了审查问题和契约。console 锁已按 ADR 0003 在阶段 4 启用 timer
   前引入，并在阶段 5 迁移到正式 irqsave spinlock。selftest 源码当前位于 `tests/`；
   提交 `15d7288` 从 `kernel/` 移入，旧阶段日志中的 `kernel/*_selftest.c` 是

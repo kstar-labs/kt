@@ -18,6 +18,7 @@
 #   make test-phase7c     run balance and stress tests
 #   make test-phase7      run all phase 7 acceptance targets
 #   make test-perf        run the fair high-res baseline performance test
+#   make test-rt          run phase 8 RT order/wakeup/mutex/PI/RT-perf tests
 #   make test-matrix      run the phase 1a selftest for TEST_SMP_MATRIX
 #   make clean
 #
@@ -74,6 +75,8 @@ C_SRCS   := \
 	kernel/latency.c \
 	kernel/timer.c \
 	kernel/sched.c \
+	kernel/rt_mutex.c \
+	kernel/sched_rt.c \
 	kernel/sched_fair.c \
 	kernel/sched_idle.c \
 	tests/selftest.c \
@@ -89,6 +92,10 @@ C_SRCS   := \
 	tests/balance_selftest.c \
 	tests/balance_stress_selftest.c \
 	tests/perf_selftest.c \
+	tests/rt_order_selftest.c \
+	tests/rt_wake_selftest.c \
+	tests/rt_mutex_selftest.c \
+	tests/rt_mutex_smp_selftest.c \
 	kernel/console.c \
 	kernel/panic.c \
 	kernel/main.c
@@ -108,7 +115,7 @@ QEMU_BASE := -machine q35 -enable-kvm -cpu host -smp $(SMP) -m 256M \
              -display none -no-reboot
 QEMU_RUN  := $(QEMU_BASE) -serial mon:stdio -kernel $(KERNEL_BIN)
 
-.PHONY: all kernel run test test-phase2 test-phase3 test-phase4 test-phase5 test-phase6 test-smp test-smp-matrix test-fair test-affinity test-phase7a test-balance test-balance-stress test-phase7c test-phase7 test-perf test-matrix clean
+.PHONY: all kernel run test test-phase2 test-phase3 test-phase4 test-phase5 test-phase6 test-smp test-smp-matrix test-fair test-affinity test-phase7a test-balance test-balance-stress test-phase7c test-phase7 test-perf test-rt-order test-rt-wake test-rt-mutex test-rt-mutex-smp test-rt-perf test-rt test-matrix clean
 
 all: kernel
 
@@ -348,6 +355,16 @@ test-perf: $(KERNEL_BIN)
 		--expect-regex '^perf: observe wake_n=[0-9]+ wake_min=[0-9]+ wake_avg=[0-9]+ wake_max=[0-9]+ tick_n=[0-9]+ tick_avg=[0-9]+ tick_max=[0-9]+ switches=[0-9]+' \
 		--expect-cpu-lines
 
+# Phase 8 RT: ordering/FIFO/RR, immediate wakeup, PI (single and cross-CPU),
+# and RT FIFO high-res performance (the phase 8a fair baseline is test-perf).
+test-rt:
+	$(MAKE) --no-print-directory test-rt-order SMP=1
+	$(MAKE) --no-print-directory test-rt-wake SMP=1
+	$(MAKE) --no-print-directory test-rt-mutex SMP=1
+	$(MAKE) --no-print-directory test-rt-mutex-smp SMP=4
+	$(MAKE) --no-print-directory test-rt-perf SMP=1
+	$(MAKE) --no-print-directory test-rt-perf SMP=4
+
 test-phase7:
 	$(MAKE) --no-print-directory test-fair SMP=1
 	$(MAKE) --no-print-directory test-affinity SMP=2
@@ -398,6 +415,94 @@ test-phase3: $(KERNEL_BIN)
 		--expect "TEST PASS: sched-no-timer" \
 		--expect "TEST PASS: sched-round-robin" \
 		--expect "TEST PASS: sched" \
+		--expect-cpu-lines
+
+test-rt-perf: $(KERNEL_BIN)
+	python3 tests/qemu_harness.py \
+		--qemu "$(QEMU)" \
+		--kernel "$(KERNEL_BIN)" \
+		--smp $(SMP) \
+		--timeout $(TEST_TIMEOUT) \
+		--append "selftest=rt-perf" \
+		--log "$(BUILD_DIR)/test-rt-perf.log" \
+		--expect "time: tsc=" \
+		--expect "timer: mode=tsc-deadline" \
+		--expect "TEST PASS: rt-perf-clock" \
+		--expect "TEST PASS: rt-perf-timerlat" \
+		--expect "TEST PASS: rt-perf" \
+		--expect-regex '^perf: class=rt-fifo period=1000000 warmup=100 samples=2000 min=[0-9]+ avg=[0-9]+ p50=[0-9]+ p99=[0-9]+ p999=[0-9]+ max=[0-9]+ overruns=[0-9]+ early=[0-9]+ hog_iters=[1-9][0-9]*' \
+		--expect-regex '^perf: timerirq samples=[0-9]+ min=[0-9]+ avg=[0-9]+ p99=[0-9]+ max=[0-9]+' \
+		--expect-regex '^perf: observe wake_n=[0-9]+ wake_min=[0-9]+ wake_avg=[0-9]+ wake_max=[0-9]+ tick_n=[0-9]+ tick_avg=[0-9]+ tick_max=[0-9]+ switches=[0-9]+' \
+		--expect-cpu-lines
+
+test-rt-mutex-smp: $(KERNEL_BIN)
+	@test "$(SMP)" = "4" || { echo "test-rt-mutex-smp requires SMP=4"; exit 1; }
+	python3 tests/qemu_harness.py \
+		--qemu "$(QEMU)" \
+		--kernel "$(KERNEL_BIN)" \
+		--smp $(SMP) \
+		--timeout $(TEST_TIMEOUT) \
+		--append "selftest=rt-mutex-smp" \
+		--log "$(BUILD_DIR)/test-rt-mutex-smp.log" \
+		--expect "boot: BSP reached C" \
+		--expect "smp: online=4/4" \
+		--expect "TEST PASS: rt-mutex-smp-pi" \
+		--expect "TEST PASS: rt-mutex-smp" \
+		--expect-regex '^rt-mutex-smp: l_cpu=1 h_cpu=2 l_pi=80 medium_loops=[1-9][0-9]*' \
+		--expect-cpu-lines
+
+test-rt-mutex: $(KERNEL_BIN)
+	@test "$(SMP)" = "1" || { echo "test-rt-mutex requires SMP=1"; exit 1; }
+	python3 tests/qemu_harness.py \
+		--qemu "$(QEMU)" \
+		--kernel "$(KERNEL_BIN)" \
+		--smp $(SMP) \
+		--timeout $(TEST_TIMEOUT) \
+		--append "selftest=rt-mutex" \
+		--log "$(BUILD_DIR)/test-rt-mutex.log" \
+		--expect "boot: BSP reached C" \
+		--expect "smp: online=1/1" \
+		--expect "TEST PASS: rt-mutex-ordinary-inversion" \
+		--expect "TEST PASS: rt-mutex-pi" \
+		--expect "TEST PASS: rt-mutex-pi-chain" \
+		--expect "TEST PASS: rt-mutex" \
+		--expect-regex '^rt-mutex: pi_owner inherited_prio=80 medium_loops=0' \
+		--expect-regex '^rt-mutex: pi_chain m_pi=80 l_pi=80 medium_loops=0' \
+		--expect-cpu-lines
+
+test-rt-wake: $(KERNEL_BIN)
+	@test "$(SMP)" = "1" || { echo "test-rt-wake requires SMP=1"; exit 1; }
+	python3 tests/qemu_harness.py \
+		--qemu "$(QEMU)" \
+		--kernel "$(KERNEL_BIN)" \
+		--smp $(SMP) \
+		--timeout $(TEST_TIMEOUT) \
+		--append "selftest=rt-wake" \
+		--log "$(BUILD_DIR)/test-rt-wake.log" \
+		--expect "boot: BSP reached C" \
+		--expect "smp: online=1/1" \
+		--expect "TEST PASS: rt-wakeup-preempt" \
+		--expect "TEST PASS: rt-wake" \
+		--expect-regex '^rt-wake: signal_tick=[0-9]+ worker_tick=[0-9]+ worker_cpu=0' \
+		--expect-cpu-lines
+
+test-rt-order: $(KERNEL_BIN)
+	@test "$(SMP)" = "1" || { echo "test-rt-order requires SMP=1"; exit 1; }
+	python3 tests/qemu_harness.py \
+		--qemu "$(QEMU)" \
+		--kernel "$(KERNEL_BIN)" \
+		--smp $(SMP) \
+		--timeout $(TEST_TIMEOUT) \
+		--append "selftest=rt-order" \
+		--log "$(BUILD_DIR)/test-rt-order.log" \
+		--expect "boot: BSP reached C" \
+		--expect "smp: online=1/1" \
+		--expect "TEST PASS: rt-priority" \
+		--expect "TEST PASS: rt-fifo" \
+		--expect "TEST PASS: rt-rr" \
+		--expect "TEST PASS: rt-order" \
+		--expect-regex '^rt-order: fifo_a_ticks=[0-9]+ trap_sched_delta=0' \
+		--expect-regex '^rt-order: rr_elapsed_ticks=[0-9]+' \
 		--expect-cpu-lines
 
 test-matrix: $(KERNEL_BIN)

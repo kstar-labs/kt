@@ -1,0 +1,16 @@
+
+[task-lab] x86_64 BSP: entered C
+boot: BSP reached C (magic=0x2badb002 info=0x9500 flags=0x24f)
+boot: mem lower=639 KiB upper=260988 KiB
+boot: cmdline "/home/ajax/Desktop/Project/Kernel/task-lab/build/smp1/kernel.bin selftest=rt-mutex"
+time: tsc=2415 MHz source=pit
+cpu 0: online apic_id=0
+smp: online=1/1
+timer: mode=tsc-deadline
+rt-mutex: ordinary_inversion medium_loops=9688832 owner_medium_loops=9688832
+TEST PASS: rt-mutex-ordinary-inversion
+rt-mutex: pi_owner inherited_prio=80 medium_loops=0
+TEST PASS: rt-mutex-pi
+rt-mutex: pi_chain m_pi=80 l_pi=80 medium_loops=0
+TEST PASS: rt-mutex-pi-chain
+TEST PASS: rt-mutex

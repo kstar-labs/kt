@@ -4,11 +4,12 @@
 #include "types.h"
 
 /*
- * Periodic per-CPU tick policy at TIMER_TICK_HZ.  The BSP calibrates the
- * LAPIC timer once before AP bringup; every CPU then starts its own timer
- * with the calibrated ticks/interrupt.  The tick handler expires local
- * sleep-queue deadlines, calls sched_tick() for class accounting, and sets
- * need_resched, but never calls the scheduler.
+ * Per-CPU tick policy at TIMER_TICK_HZ (periodic, or a 1kHz tick inside the
+ * TSC-deadline one-shot timer).  The BSP calibrates the LAPIC timer once
+ * before AP bringup; every CPU then starts its own timer.  The tick handler
+ * expires local sleep-queue deadlines, calls sched_tick() for class
+ * accounting, and sets need_resched only when that class hook reports a
+ * reschedule (or another event did), but never calls the scheduler.
  */
 #define TIMER_TICK_HZ 1000U
 #define TIMER_TICK_PERIOD_NS (1000000000ULL / TIMER_TICK_HZ)

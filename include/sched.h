@@ -37,8 +37,9 @@ struct cpu;
  *     queued;
  *   - sched_schedule() saves/restores interrupt flags and rejects calls from
  *     IRQ context or from a task with preempt_count != 0; the timer/tick and
- *     reschedule IPI paths only account events and set need_resched, and the
- *     trap-return hook consumes it when preemptible;
+ *     reschedule IPI paths only account events and may set need_resched
+ *     (tick sets it only when the class tick hook asks), and the trap-return
+ *     hook consumes it when preemptible;
  *   - preempt_enable() may consume a pending need_resched after preempt_count
  *     reaches zero (with IF enabled); the trap-return hook does the same for
  *     normal timer ticks;
@@ -108,6 +109,17 @@ void sched_yield(void);
 bool sched_balance_idle(void);
 
 /*
+ * Change a task's temporary rt_mutex inheritance priority (0 clears it).
+ * Effective RT priority is max(base rt_priority, pi_priority); a NORMAL task
+ * with a nonzero pi_priority becomes an effective RT FIFO task.  If the task
+ * is READY/queued it is dequeued and re-enqueued in the new class/priority;
+ * a running task changes class/priority in place.  A higher-priority READY
+ * task wakes the target CPU through a reschedule IPI when necessary.
+ * Caller must not hold an rq_lock (rt_mutex holds its global PI lock).
+ */
+void sched_set_pi_boost(struct task *task, uint8_t priority);
+
+/*
  * Called by the first code that runs after a context switch (task_bootstrap
  * for a new task, or the post-switch path in sched_schedule for an existing
  * task).  It signs off the previous task's switching_out window under the
@@ -119,10 +131,12 @@ void sched_finish_switch(void);
 /*
  * Timer-tick accounting entry for the current CPU.  Runs in timer IRQ
  * context, calls the current task's sched_class->tick hook under the local
- * rq_lock (fair advances vruntime and runtime_ticks), and never schedules;
- * the timer ISR and trap-return path still own need_resched/scheduling.
+ * rq_lock (fair advances vruntime/runtime_ticks; RR consumes its slice), and
+ * never schedules.  Returns true when the class wants the timer ISR to raise
+ * need_resched; a FIFO RT tick returns false.  The timer ISR and trap-return
+ * path still own need_resched/scheduling.
  */
-void sched_tick(void);
+bool sched_tick(void);
 
 /*
  * Core scheduling point for the current CPU.  It may be called with IF

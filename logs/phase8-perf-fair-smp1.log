@@ -1,0 +1,16 @@
+
+[task-lab] x86_64 BSP: entered C
+boot: BSP reached C (magic=0x2badb002 info=0x9500 flags=0x24f)
+boot: mem lower=639 KiB upper=260988 KiB
+boot: cmdline "/home/ajax/Desktop/Project/Kernel/task-lab/build/smp1/kernel.bin selftest=perf"
+time: tsc=2415 MHz source=pit
+cpu 0: online apic_id=0
+smp: online=1/1
+timer: mode=tsc-deadline
+perf: clock tsc_mhz=2415 source=pit timer=tsc-deadline
+TEST PASS: perf-clock
+perf: class=fair period=1000000 warmup=100 samples=2000 min=1876 avg=2408 p50=2069 p99=10749 p999=34823 max=36340 overruns=0 early=0 hog_iters=7530045990
+perf: timerirq samples=2000 min=395 avg=868 p99=6775 max=34582
+perf: observe wake_n=2000 wake_min=1205 wake_avg=1343 wake_max=12577 tick_n=2003 tick_avg=1000000 tick_max=1188545 switches=4004
+TEST PASS: perf-timerlat
+TEST PASS: perf

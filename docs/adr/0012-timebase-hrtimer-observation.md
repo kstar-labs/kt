@@ -6,6 +6,11 @@
   hrtimer 高精度睡眠、常开延迟观测与当前 fair 调度器的性能基线
 - 前提：`phase7-complete`（fair/idle、SMP 唤醒、迁移与 idle pull）
 
+> 阶段 8 更新（ADR 0013）：timer tick 是否设置 `need_resched` 改为由
+> `sched_class.tick()` 的返回值决定；fair/idle 仍返回 true，RT FIFO 返回
+> false，RR 仅在时间片耗尽时返回 true。本文中“timer 中断置 need_resched”
+> 的描述是阶段 8a 当时的状态。
+
 ## 背景
 
 到阶段 7 结束，task-lab 的定时器仍是 1 kHz 周期 LAPIC timer，时间轴只有

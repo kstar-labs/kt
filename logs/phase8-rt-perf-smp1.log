@@ -1,0 +1,16 @@
+
+[task-lab] x86_64 BSP: entered C
+boot: BSP reached C (magic=0x2badb002 info=0x9500 flags=0x24f)
+boot: mem lower=639 KiB upper=260988 KiB
+boot: cmdline "/home/ajax/Desktop/Project/Kernel/task-lab/build/smp1/kernel.bin selftest=rt-perf"
+time: tsc=2410 MHz source=pit
+cpu 0: online apic_id=0
+smp: online=1/1
+timer: mode=tsc-deadline
+perf: clock tsc_mhz=2410 source=pit timer=tsc-deadline
+TEST PASS: rt-perf-clock
+perf: class=rt-fifo period=1000000 warmup=100 samples=2000 min=1917 avg=3140 p50=2327 p99=13918 p999=101048 max=122503 overruns=0 early=0 hog_iters=7057478547
+perf: timerirq samples=2000 min=525 avg=1226 p99=10253 max=119677
+perf: observe wake_n=2000 wake_min=1249 wake_avg=1665 wake_max=17991 tick_n=2002 tick_avg=1000071 tick_max=1142536 switches=4000
+TEST PASS: rt-perf-timerlat
+TEST PASS: rt-perf

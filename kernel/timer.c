@@ -90,8 +90,8 @@ void timer_rearm_locked(void)
 
 /*
  * Timer ISR entry.  It is called with IF=0 from trap_handle and never calls
- * the scheduler; it only accounts the tick, expires hrtimer sleepers and
- * raises need_resched.
+ * the scheduler; it accounts a due tick, expires hrtimer sleepers, and raises
+ * need_resched only when sched_tick()/a wake event asks for it.
  */
 void timer_interrupt(void)
 {
@@ -118,8 +118,8 @@ void timer_interrupt(void)
         atomic_fetch_add_u32(&cpu->timer_ticks, 1U);
         latency_tick(isr_now_ns);
         task_sleep_tick(); /* expire tick-timeout sleepers; no schedule */
-        sched_tick();      /* charge the current class; no schedule */
-        atomic_store_release_u32(&cpu->need_resched, 1U);
+        if (sched_tick())  /* class accounting; no schedule */
+            atomic_store_release_u32(&cpu->need_resched, 1U);
     }
 
     if (cpu->timer_oneshot != 0U) {

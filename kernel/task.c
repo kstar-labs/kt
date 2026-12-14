@@ -47,6 +47,13 @@ void task_init_boot(void)
     task_boot.wake_pending = false;
     task_boot.switching_out = false;
     task_boot.sched_class = &sched_class_idle;
+    task_boot.sched_policy = TASK_SCHED_NORMAL;
+    task_boot.rt_priority = 0U;
+    task_boot.pi_priority = 0U;
+    task_boot.rt_slice = 0U;
+    task_boot.pi_waiter_prio = 0U;
+    task_boot.yield_requested = false;
+    task_boot.rt_requeue_head = false;
     task_boot.on_rq = false;
     task_boot.weight = SCHED_WEIGHT_DEFAULT;
     task_boot.vruntime = 0U;
@@ -61,6 +68,8 @@ void task_init_boot(void)
     task_boot.wait_queue = NULL;
     task_boot.wait_timed = false;
     task_boot.wait_deadline = 0U;
+    task_boot.pi_blocked_on = NULL;
+    list_init(&task_boot.held_rt_mutexes);
     task_boot.cpu_affinity = 0U;
     task_boot.pinned = true;
     task_boot.entry = NULL;
@@ -104,6 +113,13 @@ static struct task *task_create_common(bool pinned, uint32_t cpu,
     task->cpu_affinity = cpu;
     task->pinned = pinned;
     task->sched_class = &sched_class_fair;
+    task->sched_policy = TASK_SCHED_NORMAL;
+    task->rt_priority = 0U;
+    task->pi_priority = 0U;
+    task->rt_slice = 0U;
+    task->pi_waiter_prio = 0U;
+    task->yield_requested = false;
+    task->rt_requeue_head = false;
     task->on_rq = false;
     task->weight = SCHED_WEIGHT_DEFAULT;
     task->vruntime = 0U;
@@ -118,6 +134,8 @@ static struct task *task_create_common(bool pinned, uint32_t cpu,
     task->wait_queue = NULL;
     task->wait_timed = false;
     task->wait_deadline = 0U;
+    task->pi_blocked_on = NULL;
+    list_init(&task->held_rt_mutexes);
 
     task_write_canary(task);
     arch_task_init_context(task);
@@ -142,6 +160,36 @@ struct task *task_create(void (*entry)(void *), void *arg, const char *name)
     return task_create_on(this_cpu()->cpu_index, entry, arg, name);
 }
 
+struct task *task_create_rt_on(uint32_t cpu, enum task_sched_policy policy,
+                               uint8_t priority, void (*entry)(void *),
+                               void *arg, const char *name)
+{
+    struct task *task;
+
+    if (policy != TASK_SCHED_FIFO && policy != TASK_SCHED_RR)
+        panic("task_create_rt_on: invalid policy %u", (uint32_t)policy);
+    if (priority < SCHED_RT_PRIO_MIN || priority > SCHED_RT_PRIO_MAX)
+        panic("task_create_rt_on: invalid priority %u", priority);
+
+    task = task_create_common(true, cpu, entry, arg, name);
+    if (task == NULL)
+        return NULL;
+    task->sched_policy = (uint8_t)policy;
+    task->rt_priority = priority;
+    task->pi_priority = 0U;
+    task->rt_slice = 0U;
+    task->sched_class = &sched_class_rt;
+    return task;
+}
+
+struct task *task_create_rt(enum task_sched_policy policy, uint8_t priority,
+                            void (*entry)(void *), void *arg,
+                            const char *name)
+{
+    return task_create_rt_on(this_cpu()->cpu_index, policy, priority,
+                             entry, arg, name);
+}
+
 struct task *task_init_ap_idle(uint32_t cpu, uintptr_t stack_low,
                                uintptr_t stack_high)
 {
@@ -164,6 +212,13 @@ struct task *task_init_ap_idle(uint32_t cpu, uintptr_t stack_low,
     task->cpu_affinity = cpu;
     task->pinned = true;
     task->sched_class = &sched_class_idle;
+    task->sched_policy = TASK_SCHED_NORMAL;
+    task->rt_priority = 0U;
+    task->pi_priority = 0U;
+    task->rt_slice = 0U;
+    task->pi_waiter_prio = 0U;
+    task->yield_requested = false;
+    task->rt_requeue_head = false;
     task->on_rq = false;
     task->weight = SCHED_WEIGHT_DEFAULT;
     task->vruntime = 0U;
@@ -178,6 +233,8 @@ struct task *task_init_ap_idle(uint32_t cpu, uintptr_t stack_low,
     task->wait_queue = NULL;
     task->wait_timed = false;
     task->wait_deadline = 0U;
+    task->pi_blocked_on = NULL;
+    list_init(&task->held_rt_mutexes);
     task->entry = NULL;
     task->arg = NULL;
     task->id = 0x80000000U | cpu;

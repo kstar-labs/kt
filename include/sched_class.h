@@ -16,20 +16,24 @@ struct task;
  * not sleep, block, schedule, or acquire another lock.  The scheduler
  * selects classes in the priority order declared in sched.c; a class that
  * has no runnable task returns NULL from pick_next().
+ *
+ * tick() returns true when this tick should lead to a reschedule decision
+ * (e.g. fair accounting, or an RR slice expiring).  FIFO RT and idle-only
+ * ticks may return false so the timer ISR does not force a switch.
  */
 struct sched_class {
     const char *name;
     void (*enqueue)(struct cpu *cpu, struct task *task);
     void (*dequeue)(struct cpu *cpu, struct task *task);
     struct task *(*pick_next)(struct cpu *cpu);
-    void (*tick)(struct cpu *cpu, struct task *task);
+    bool (*tick)(struct cpu *cpu, struct task *task);
 };
 
 /*
  * Higher-priority classes are tried first; idle is the final fallback.
- * fair is the phase 7a stand-in for the NORMAL policy; RT will be inserted
- * ahead of it in phase 8.
+ * Phase 8 adds RT ahead of fair; fair is the NORMAL policy.
  */
+extern const struct sched_class sched_class_rt;
 extern const struct sched_class sched_class_fair;
 extern const struct sched_class sched_class_idle;
 

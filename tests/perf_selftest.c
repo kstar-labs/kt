@@ -48,6 +48,17 @@ static uint64_t perf_irq_min;
 static uint64_t perf_irq_max;
 static uint32_t perf_overruns;
 static uint32_t perf_early;
+static bool perf_rt_mode;
+
+static const char *perf_prefix(void)
+{
+    return perf_rt_mode ? "rt-perf" : "perf";
+}
+
+static const char *perf_class_label(void)
+{
+    return perf_rt_mode ? "rt-fifo" : "fair";
+}
 
 static void perf_hog_entry(void *arg)
 {
@@ -117,13 +128,19 @@ static void perf_main_entry(void *arg)
         panic("perf: high-resolution TSC timebase is unavailable");
     if (!hrtimer_available() || !timer_oneshot_enabled())
         panic("perf: TSC-deadline one-shot timer is unavailable");
-    if (cur->sched_class != &sched_class_fair)
+    if (perf_rt_mode) {
+        if (cur->sched_class != &sched_class_rt ||
+            cur->sched_policy != TASK_SCHED_FIFO ||
+            cur->rt_priority != 80U)
+            panic("perf: main is not an RT FIFO priority-80 task");
+    } else if (cur->sched_class != &sched_class_fair) {
         panic("perf: main is not a fair task");
+    }
 
     console_printf("perf: clock tsc_mhz=%llu source=%s timer=tsc-deadline\n",
                    (unsigned long long)(time_tsc_frequency() / 1000000ULL),
                    time_source());
-    console_write("TEST PASS: perf-clock\n");
+    console_printf("TEST PASS: %s-clock\n", perf_prefix());
 
     perf_samples = 0U;
     perf_irq_samples = 0U;
@@ -143,9 +160,19 @@ static void perf_main_entry(void *arg)
         panic("perf: task pool exhausted");
     sched_enqueue(ctx->hog);
 
-    /* Ensure the hog really got CPU time before measuring anything. */
-    while (atomic_load_acquire_u32(&ctx->hog_started) == 0U)
-        sched_yield();
+    /*
+     * Ensure the fair hog really gets CPU time before measuring.  A fair
+     * main can yield to an equal-class hog; an RT main would immediately
+     * select itself again, so it must sleep (hrtimer) while the hog runs.
+     */
+    if (perf_rt_mode) {
+        task_sleep_until_ns(time_now_ns() + 2ULL * PERF_PERIOD_NS);
+    } else {
+        while (atomic_load_acquire_u32(&ctx->hog_started) == 0U)
+            sched_yield();
+    }
+    if (atomic_load_acquire_u32(&ctx->hog_started) == 0U)
+        panic("perf: hog never got CPU time");
 
     next = time_now_ns() + PERF_PERIOD_NS;
     for (uint32_t i = 0U; i < PERF_WARMUP; i++) {
@@ -198,9 +225,10 @@ static void perf_main_entry(void *arg)
         ls->switches == 0U)
         panic("perf: observation counters are empty");
 
-    console_printf("perf: class=fair period=%llu warmup=%u samples=%u "
+    console_printf("perf: class=%s period=%llu warmup=%u samples=%u "
                    "min=%llu avg=%llu p50=%llu p99=%llu p999=%llu max=%llu "
                    "overruns=%u early=%u hog_iters=%llu\n",
+                   perf_class_label(),
                    (unsigned long long)PERF_PERIOD_NS, PERF_WARMUP,
                    perf_samples, (unsigned long long)perf_min,
                    (unsigned long long)(perf_samples == 0U
@@ -243,18 +271,19 @@ static void perf_main_entry(void *arg)
                    (unsigned long long)ls->tick_gap_max_ns,
                    (unsigned long long)ls->switches);
 
-    console_write("TEST PASS: perf-timerlat\n");
-    console_write("TEST PASS: perf\n");
+    console_printf("TEST PASS: %s-timerlat\n", perf_prefix());
+    console_printf("TEST PASS: %s\n", perf_prefix());
     platform_exit(PLATFORM_EXIT_PASS);
 }
 
-NORETURN void selftest_perf(void)
+static NORETURN void perf_run(bool rt_mode)
 {
     struct task *main_task;
 
     if (arch_irq_enabled())
         panic("perf selftest requires a quiescent setup");
 
+    perf_rt_mode = rt_mode;
     task_init_boot();
     sched_init(&task_boot);
     timer_start();
@@ -264,7 +293,12 @@ NORETURN void selftest_perf(void)
     if (arch_irq_enabled() || lapic_timer_masked())
         panic("perf selftest: timer/IF setup is wrong");
 
-    main_task = task_create(perf_main_entry, &perf_ctx, "perf-main");
+    if (rt_mode)
+        main_task = task_create_rt_on(0U, TASK_SCHED_FIFO, 80U,
+                                      perf_main_entry, &perf_ctx,
+                                      "rt-perf-main");
+    else
+        main_task = task_create(perf_main_entry, &perf_ctx, "perf-main");
     if (main_task == NULL)
         panic("perf selftest: task pool exhausted");
     perf_ctx.main = main_task;
@@ -273,4 +307,14 @@ NORETURN void selftest_perf(void)
 
     sched_schedule();
     cpu_idle_loop();
+}
+
+NORETURN void selftest_perf(void)
+{
+    perf_run(false);
+}
+
+NORETURN void selftest_rt_perf(void)
+{
+    perf_run(true);
 }

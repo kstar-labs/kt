@@ -131,7 +131,7 @@ static struct task *fair_pick_next(struct cpu *cpu)
     return task;
 }
 
-static void fair_tick(struct cpu *cpu, struct task *task)
+static bool fair_tick(struct cpu *cpu, struct task *task)
 {
     uint64_t delta;
 
@@ -156,6 +156,7 @@ static void fair_tick(struct cpu *cpu, struct task *task)
         task->vruntime = ~(uint64_t)0U;
     else
         task->vruntime += delta;
+    return true;
 }
 
 const struct sched_class sched_class_fair = {

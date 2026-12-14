@@ -4,6 +4,7 @@
 #include "arch.h"
 #include "latency.h"
 #include "list.h"
+#include "sched_prio.h"
 #include "spinlock.h"
 #include "types.h"
 
@@ -56,7 +57,9 @@ struct cpu {
     struct task *current;
     struct task *idle_task;
     struct task *finish_task; /* previous task not yet signed off */
-    list_t runq;
+    list_t runq;             /* fair run queue (vruntime ordered) */
+    list_t rt_queue[SCHED_RT_PRIO_LEVELS]; /* phase 8: RT FIFO/RR queues */
+    uint64_t rt_bitmap[(SCHED_RT_PRIO_LEVELS + 63U) / 64U];
     list_t sleepq;
     list_t hrtimerq;         /* BLOCKED tasks with high-res ns deadlines */
 
@@ -70,9 +73,10 @@ struct cpu {
     /*
      * Phase 4 timer/trap scheduling.  irq_depth counts active trap
      * dispatch (so the scheduler can reject calls from IRQ context);
-     * timer_ticks is incremented by the timer ISR; the ISR only sets
-     * need_resched, which the trap-return path consumes.  trap_sched_count
-     * counts scheduling decisions made by that return path.
+     * timer_ticks is incremented by the timer ISR; the ISR sets
+     * need_resched only when the current class tick hook/event asks, which
+     * the trap-return path consumes.  trap_sched_count counts scheduling
+     * decisions made by that return path.
      */
     uint32_t irq_depth;
     uint32_t need_resched;

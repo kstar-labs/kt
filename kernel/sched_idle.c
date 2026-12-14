@@ -29,10 +29,11 @@ static struct task *idle_pick_next(struct cpu *cpu)
     return cpu->idle_task;
 }
 
-static void idle_tick(struct cpu *cpu, struct task *task)
+static bool idle_tick(struct cpu *cpu, struct task *task)
 {
     (void)cpu;
     (void)task;
+    return true;
 }
 
 const struct sched_class sched_class_idle = {

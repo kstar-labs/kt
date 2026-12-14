@@ -7,6 +7,9 @@
   高精度睡眠、常开延迟观测和 fair 性能基线
 - 协作说明：按用户要求，在实现 RT 之前先做“观测路径 + 当前性能测试”，
   参考 avatar-next 的高精度时间基准、hrtimer 和 cyclictest/timerlat 观测模型。
+- 后续更新：阶段 8（ADR 0013）把 tick 是否置 `need_resched` 改为由
+  `sched_class.tick()` 返回值决定；fair/idle 仍返回 true，RT FIFO/部分 RR
+  的行为见阶段 8 日志。本日志是阶段 8a 当时的行为快照。
 
 ## 实现
 

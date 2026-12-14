@@ -2,6 +2,7 @@
 #define TASK_LAB_TASK_H
 
 #include "list.h"
+#include "sched_prio.h"
 #include "types.h"
 
 /*
@@ -29,6 +30,7 @@
  */
 struct wait_queue;
 struct sched_class;
+struct rt_mutex;
 
 /*
  * "Any CPU" / unpinned sentinel accepted by task_set_affinity().  A task
@@ -56,7 +58,14 @@ struct task {
     bool switching_out;      /* switch-out not yet signed off */
     uint32_t cpu_affinity;   /* current CPU; a concrete 0..CONFIG_SMP_CPUS-1 */
     bool pinned;             /* false: load balancer/wakeup may migrate it */
-    const struct sched_class *sched_class; /* fair/idle policy object */
+    const struct sched_class *sched_class; /* fair/rt/idle policy object */
+    uint8_t sched_policy;    /* NORMAL/FIFO/RR base policy */
+    uint8_t rt_priority;     /* base RT priority 1..99 (0 for NORMAL) */
+    uint8_t pi_priority;     /* temporary rt_mutex inheritance priority */
+    uint8_t rt_slice;        /* RR remaining ticks */
+    uint8_t pi_waiter_prio;  /* priority published while blocked on rt_mutex */
+    bool yield_requested;    /* internal: sched_yield asked for a tail requeue */
+    bool rt_requeue_head;    /* internal: current RT task requeue at head */
     bool on_rq;              /* linked in the class run queue of cpu_affinity */
     uint32_t weight;         /* fair-class relative weight */
     uint64_t vruntime;       /* fair-class virtual runtime */
@@ -71,11 +80,62 @@ struct task {
     struct wait_queue *wait_queue; /* wait queue owning wait_node, if any */
     bool wait_timed;         /* wait_deadline is active */
     uint32_t wait_deadline;  /* absolute timer tick when wait_timed */
+    struct rt_mutex *pi_blocked_on; /* rt_mutex this task sleeps on, if any */
+    list_t held_rt_mutexes;  /* rt_mutex.held_node list owned by this task */
     void (*entry)(void *);   /* task entry; must not return */
     void *arg;
     uint32_t id;
     const char *name;
 };
+
+/* Effective RT classification used by the scheduler and rt_mutex. */
+static inline bool task_is_rt_base(const struct task *task)
+{
+    return task != NULL && task->sched_policy != TASK_SCHED_NORMAL;
+}
+
+static inline bool task_sched_is_rt(const struct task *task)
+{
+    return task != NULL &&
+           (task->sched_policy != TASK_SCHED_NORMAL ||
+            task->pi_priority != 0U);
+}
+
+static inline uint8_t task_effective_rt_prio_with_pi(const struct task *task,
+                                                    uint8_t pi_priority)
+{
+    uint8_t prio = 0U;
+
+    if (task == NULL)
+        return 0U;
+    if (task->sched_policy != TASK_SCHED_NORMAL) {
+        prio = task->rt_priority;
+        if (prio < SCHED_RT_PRIO_MIN)
+            prio = SCHED_RT_PRIO_MIN;
+        if (prio > SCHED_RT_PRIO_MAX)
+            prio = SCHED_RT_PRIO_MAX;
+    }
+    if (pi_priority > prio)
+        prio = pi_priority;
+    return prio;
+}
+
+static inline uint8_t task_effective_rt_prio(const struct task *task)
+{
+    return task_effective_rt_prio_with_pi(
+        task, task != NULL ? task->pi_priority : 0U);
+}
+
+/*
+ * A base RR task remains round-robin unless inheritance actually raised its
+ * effective priority above its base.  A NORMAL task with a pi boost is
+ * effective-RT and behaves as FIFO; a base FIFO task is always FIFO.
+ */
+static inline bool task_rt_is_rr_effective(const struct task *task)
+{
+    return task != NULL && task->sched_policy == TASK_SCHED_RR &&
+           task->pi_priority <= task->rt_priority;
+}
 
 /*
  * CPU0's boot context.  Phase 2 uses it as the task that switches away from
@@ -110,6 +170,19 @@ struct task *task_create_on(uint32_t cpu, void (*entry)(void *), void *arg,
                             const char *name);
 struct task *task_create_unpinned(void (*entry)(void *), void *arg,
                                   const char *name);
+
+/*
+ * Create a pinned RT task with base policy TASK_SCHED_FIFO or TASK_SCHED_RR
+ * and priority 1..99.  RT tasks are intentionally created pinned: phase 8
+ * does not implement RT load balancing.  The scheduler's effective class is
+ * decided by task_sched_is_rt()/task_effective_rt_prio().
+ */
+struct task *task_create_rt_on(uint32_t cpu, enum task_sched_policy policy,
+                               uint8_t priority, void (*entry)(void *),
+                               void *arg, const char *name);
+struct task *task_create_rt(enum task_sched_policy policy, uint8_t priority,
+                            void (*entry)(void *), void *arg,
+                            const char *name);
 
 /*
  * Initialize the static idle task used by an AP (cpu >= 1).  The AP calls

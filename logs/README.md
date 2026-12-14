@@ -38,3 +38,14 @@
 - `phase8a-perf-fair-smp1.log`：阶段 8a RT 前置基线（fair main + fair hog，
   CPU0，1ms 绝对 deadline，SMP=1；含 time/timer 模式、总延迟、timer IRQ 和观测行）。
 - `phase8a-perf-fair-smp4.log`：同一基线在 SMP=4 启动下的结果（AP direct idle）。
+- `phase8-rt-order.log`：阶段 8 RT 优先级/fair 抢占/FIFO/RR 顺序验收
+  （`trap_sched_delta=0`，`rr_elapsed_ticks=10`）。
+- `phase8-rt-wake.log`：同 CPU fair waker 唤醒 RT80 worker 的 self-IPI
+  立即抢占验收（signal/worker tick 相同）。
+- `phase8-rt-mutex.log`：普通 mutex 反转对照、NORMAL owner 继承 80 和
+  两级 `rt_mutex` PI 链（RT65 medium 未能运行）。
+- `phase8-rt-mutex-smp4.log`：SMP=4 跨 CPU rt_mutex PI（L CPU1、H CPU2）。
+- `phase8-rt-perf-smp1.log`、`phase8-rt-perf-smp4.log`：RT FIFO 80 main +
+  fair hog 的 1ms deadline 性能快照（与 `phase8-perf-fair-smp{1,4}.log` 对照）。
+- `phase8-perf-fair-smp1.log`、`phase8-perf-fair-smp4.log`：阶段 8 后重新
+  固化的 fair 1ms 基线，用于与 RT FIFO 结果对照；常开观测开销相同。
