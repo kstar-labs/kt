@@ -25,6 +25,7 @@
 #   make test-review-affinity run review: affinity/PI guard contracts (SMP>=2)
 #   make test-review-wait run review: wait-queue/mutex edge semantics (SMP=1)
 #   make test-review-timebase run review: TSC/hrtimer edge semantics (SMP=1)
+#   make test-review-lifecycle run review: concurrent pool/join lifecycle (SMP>=4)
 #   make test-matrix      run the phase 1a selftest for TEST_SMP_MATRIX
 #   make clean
 #
@@ -107,6 +108,7 @@ C_SRCS   := \
 	tests/review_affinity_selftest.c \
 	tests/review_wait_selftest.c \
 	tests/review_timebase_selftest.c \
+	tests/review_lifecycle_selftest.c \
 	kernel/console.c \
 	kernel/panic.c \
 	kernel/main.c
@@ -126,7 +128,7 @@ QEMU_BASE := -machine q35 -enable-kvm -cpu host -smp $(SMP) -m 256M \
              -display none -no-reboot
 QEMU_RUN  := $(QEMU_BASE) -serial mon:stdio -kernel $(KERNEL_BIN)
 
-.PHONY: all kernel run test test-phase2 test-phase3 test-phase4 test-phase5 test-phase6 test-smp test-smp-matrix test-fair test-affinity test-phase7a test-balance test-balance-stress test-phase7c test-phase7 test-perf test-rt-order test-rt-wake test-rt-mutex test-rt-mutex-smp test-rt-perf test-rt test-task-exit test-task-exit-matrix test-review-timeout test-review-affinity test-review-wait test-review-timebase test-matrix clean
+.PHONY: all kernel run test test-phase2 test-phase3 test-phase4 test-phase5 test-phase6 test-smp test-smp-matrix test-fair test-affinity test-phase7a test-balance test-balance-stress test-phase7c test-phase7 test-perf test-rt-order test-rt-wake test-rt-mutex test-rt-mutex-smp test-rt-perf test-rt test-task-exit test-task-exit-matrix test-review-timeout test-review-affinity test-review-wait test-review-timebase test-review-lifecycle test-matrix clean
 
 all: kernel
 
@@ -478,6 +480,24 @@ test-review-timebase: $(KERNEL_BIN)
 		--expect "TEST PASS: review-hrtimer-cancel-wake" \
 		--expect "TEST PASS: review-hrtimer-resleep" \
 		--expect "TEST PASS: review-sleep-immediate" \
+		--expect-cpu-lines
+
+# Review coverage: lifecycle concurrency, claim race and pool exhaustion.
+test-review-lifecycle: $(KERNEL_BIN)
+	@test "$(SMP)" -ge 4 || { echo "test-review-lifecycle requires SMP>=4"; exit 1; }
+	python3 tests/qemu_harness.py \
+		--qemu "$(QEMU)" \
+		--kernel "$(KERNEL_BIN)" \
+		--smp $(SMP) \
+		--timeout $(TEST_TIMEOUT) \
+		--append "selftest=review-lifecycle" \
+		--log "$(BUILD_DIR)/test-review-lifecycle.log" \
+		--expect "boot: BSP reached C" \
+		--expect "TEST PASS: review-lifecycle-concurrent-pool" \
+		--expect "TEST PASS: review-lifecycle-join-claim" \
+		--expect "TEST PASS: review-lifecycle-negative-status" \
+		--expect "TEST PASS: review-lifecycle-pool-full" \
+		--expect "TEST PASS: review-lifecycle-pool-recover" \
 		--expect-cpu-lines
 
 test-phase7:
