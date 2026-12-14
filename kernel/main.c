@@ -68,6 +68,8 @@ NORETURN void kernel_main(uint32_t magic, uint32_t info_phys)
     bool task_exit_selftest = str_contains(cmdline, "selftest=task-exit");
     bool review_timeout_selftest =
         str_contains(cmdline, "selftest=review-timeout");
+    bool review_affinity_selftest =
+        str_contains(cmdline, "selftest=review-affinity");
     bool balance_stress_selftest =
         str_contains(cmdline, "selftest=balance-stress");
     bool balance_selftest =
@@ -98,6 +100,8 @@ NORETURN void kernel_main(uint32_t magic, uint32_t info_phys)
         panic("rt-mutex-smp selftest requires SMP>=3");
     if (affinity_selftest && CONFIG_SMP_CPUS < 2U)
         panic("affinity selftest requires SMP>=2");
+    if (review_affinity_selftest && CONFIG_SMP_CPUS < 2U)
+        panic("review-affinity selftest requires SMP>=2");
     if (balance_selftest && CONFIG_SMP_CPUS != 4U)
         panic("balance selftest requires SMP=4");
     if (balance_stress_selftest && CONFIG_SMP_CPUS < 4U)
@@ -155,6 +159,9 @@ NORETURN void kernel_main(uint32_t magic, uint32_t info_phys)
 
     if (review_timeout_selftest)
         selftest_review_timeout();
+
+    if (review_affinity_selftest)
+        selftest_review_affinity();
 
     if (fair_selftest)
         selftest_fair();

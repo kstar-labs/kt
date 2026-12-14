@@ -1,5 +1,6 @@
 #include "rt_mutex.h"
 
+#include "atomic.h"
 #include "cpu.h"
 #include "panic.h"
 #include "sched.h"
@@ -161,6 +162,9 @@ bool rt_mutex_task_is_waiting(struct task *task)
         return false;
     spin_lock_irqsave(&rt_mutex_pi_lock, &flags);
     waiting = task->pi.blocked_on != NULL;
+    if ((atomic_load_acquire_u32(&task->pi.waiting) != 0U) != waiting)
+        panic("rt_mutex_task_is_waiting: task %u wait mirror mismatch",
+              task->id);
     spin_unlock_irqrestore(&rt_mutex_pi_lock, flags);
     return waiting;
 }
@@ -229,6 +233,7 @@ void rt_mutex_lock(rt_mutex_t *mutex)
          */
         cur->pi.blocked_on = mutex;
         cur->pi.waiter_prio = task_effective_rt_prio(cur);
+        atomic_store_release_u32(&cur->pi.waiting, 1U);
         task_prepare_block(&mutex->waiters, NULL, false, 0U);
         list_delete(&mutex->waiters, &cur->links.wait);
         rtm_insert_waiter_locked(mutex, cur);
@@ -299,6 +304,7 @@ bool rt_mutex_unlock(rt_mutex_t *mutex)
         mutex->owner = next;
         next->pi.blocked_on = NULL;
         next->pi.waiter_prio = 0U;
+        atomic_store_release_u32(&next->pi.waiting, 0U);
         rtm_attach_owner_locked(mutex, next);
     } else {
         mutex->owner = NULL;

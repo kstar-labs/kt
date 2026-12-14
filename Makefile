@@ -22,6 +22,7 @@
 #   make test-task-exit   run task DEAD/exit/join/slot-reuse test
 #   make test-task-exit-matrix run the lifecycle test at SMP=1 and SMP=4
 #   make test-review-timeout  run review: timed-wait migration regression
+#   make test-review-affinity run review: affinity/PI guard contracts (SMP>=2)
 #   make test-matrix      run the phase 1a selftest for TEST_SMP_MATRIX
 #   make clean
 #
@@ -101,6 +102,7 @@ C_SRCS   := \
 	tests/rt_mutex_smp_selftest.c \
 	tests/task_exit_selftest.c \
 	tests/review_timeout_selftest.c \
+	tests/review_affinity_selftest.c \
 	kernel/console.c \
 	kernel/panic.c \
 	kernel/main.c
@@ -120,7 +122,7 @@ QEMU_BASE := -machine q35 -enable-kvm -cpu host -smp $(SMP) -m 256M \
              -display none -no-reboot
 QEMU_RUN  := $(QEMU_BASE) -serial mon:stdio -kernel $(KERNEL_BIN)
 
-.PHONY: all kernel run test test-phase2 test-phase3 test-phase4 test-phase5 test-phase6 test-smp test-smp-matrix test-fair test-affinity test-phase7a test-balance test-balance-stress test-phase7c test-phase7 test-perf test-rt-order test-rt-wake test-rt-mutex test-rt-mutex-smp test-rt-perf test-rt test-task-exit test-task-exit-matrix test-review-timeout test-matrix clean
+.PHONY: all kernel run test test-phase2 test-phase3 test-phase4 test-phase5 test-phase6 test-smp test-smp-matrix test-fair test-affinity test-phase7a test-balance test-balance-stress test-phase7c test-phase7 test-perf test-rt-order test-rt-wake test-rt-mutex test-rt-mutex-smp test-rt-perf test-rt test-task-exit test-task-exit-matrix test-review-timeout test-review-affinity test-matrix clean
 
 all: kernel
 
@@ -411,6 +413,27 @@ test-review-timeout: $(KERNEL_BIN)
 		--expect "TEST PASS: review-timeout-migration" \
 		--expect "TEST PASS: review-timeout-wake-placement" \
 		--expect-regex '^review-timeout: tick_offset=[0-9]+ timeout=200 remaining=[0-9]+' \
+		--expect-cpu-lines
+
+# Review coverage: RT/PI/waiter/idle/lifecycle affinity guards.
+test-review-affinity: $(KERNEL_BIN)
+	@test "$(SMP)" -ge 2 || { echo "test-review-affinity requires SMP>=2"; exit 1; }
+	python3 tests/qemu_harness.py \
+		--qemu "$(QEMU)" \
+		--kernel "$(KERNEL_BIN)" \
+		--smp $(SMP) \
+		--timeout $(TEST_TIMEOUT) \
+		--append "selftest=review-affinity" \
+		--log "$(BUILD_DIR)/test-review-affinity.log" \
+		--expect "boot: BSP reached C" \
+		--expect "smp: online=$(SMP)/$(SMP)" \
+		--expect "TEST PASS: review-affinity-idle-reject" \
+		--expect "TEST PASS: review-affinity-rt-reject" \
+		--expect "TEST PASS: review-affinity-rtmutex-waiter-reject" \
+		--expect "TEST PASS: review-affinity-pi-owner-reject" \
+		--expect "TEST PASS: review-affinity-hrtimer-reject" \
+		--expect "TEST PASS: review-affinity-dead-reject" \
+		--expect "TEST PASS: review-affinity-new-reject" \
 		--expect-cpu-lines
 
 test-phase7:

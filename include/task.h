@@ -81,6 +81,7 @@ struct task_pi_state {
     list_t held_locks;           /* rt_mutex.held_node list owned by task */
     uint8_t priority;            /* temporary inherited RT priority 0..99 */
     uint8_t waiter_prio;         /* priority published while rt_mutex-waiting */
+    uint32_t waiting;            /* atomic mirror of blocked_on!=NULL */
 };
 
 /* Generic wait/sleep state. */

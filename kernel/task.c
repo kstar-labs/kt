@@ -74,6 +74,7 @@ static void task_init_state(struct task *task, const struct sched_class *class,
     list_init(&task->pi.held_locks);
     task->pi.priority = 0U;
     task->pi.waiter_prio = 0U;
+    task->pi.waiting = 0U;
 
     task->wait.queue = NULL;
     task->wait.deadline_ticks = 0U;
