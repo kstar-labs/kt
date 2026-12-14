@@ -537,6 +537,7 @@ test-review-rt: $(KERNEL_BIN)
 		--expect "TEST PASS: review-rtmutex-trylock-held" \
 		--expect "TEST PASS: review-rtmutex-waiter-order" \
 		--expect "TEST PASS: review-rtmutex-transfer-boost" \
+		--expect "TEST PASS: review-rtmutex-ready-requeue" \
 		--expect "TEST PASS: review-rt-rr-pi-fifo" \
 		--expect "TEST PASS: review-rt-rr-pi-slice" \
 		--expect "TEST PASS: review-rt-rr-pi-restore" \

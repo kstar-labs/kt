@@ -81,6 +81,13 @@ struct rx_ctx {
     uint32_t rr_pi_after_unlock;
     uint32_t rr_policy_after_unlock;
     uint32_t rr_base_after_unlock;
+
+    rt_mutex_t ready_m;
+    struct task *ready_owner;
+    struct task *ready_waiter;
+    uint32_t ready_owner_owns;
+    uint32_t ready_go;
+    uint32_t ready_waiter_acquired;
 };
 
 static struct rx_ctx rx;
@@ -288,6 +295,105 @@ static void rx_rr_medium_entry(void *arg)
     task_exit(0);
 }
 
+static bool rx_wait_ready_boosted(struct task *task)
+{
+    uint32_t start = atomic_load_acquire_u32(&cpus[0].timer_ticks);
+
+    for (;;) {
+        uint64_t flags = arch_irq_save();
+        bool ready;
+        uint32_t now;
+
+        spin_lock(&cpus[0].rq_lock);
+        ready = task->pi.priority == RX_RR_HIGH_PRIO &&
+                task->state == TASK_STATE_READY && task->sched.on_rq;
+        spin_unlock(&cpus[0].rq_lock);
+        arch_irq_restore(flags);
+
+        if (ready)
+            return true;
+        now = atomic_load_acquire_u32(&cpus[0].timer_ticks);
+        if (timer_tick_reached(now, start + RX_WAIT_TICKS))
+            return false;
+        task_sleep_ticks(1U);
+    }
+}
+
+static void rx_ready_owner_entry(void *arg)
+{
+    struct rx_ctx *ctx = arg;
+
+    if (this_cpu()->cpu_index != 0U)
+        panic("review-rt: ready owner ran on cpu %u",
+              this_cpu()->cpu_index);
+    rt_mutex_lock(&ctx->ready_m);
+    atomic_store_release_u32(&ctx->ready_owner_owns, 1U);
+    while (atomic_load_acquire_u32(&ctx->ready_go) == 0U)
+        sched_yield();
+    if (!rt_mutex_unlock(&ctx->ready_m))
+        panic("review-rt: ready owner unlock failed");
+    task_exit(0);
+}
+
+static void rx_ready_waiter_entry(void *arg)
+{
+    struct rx_ctx *ctx = arg;
+
+    if (this_cpu()->cpu_index != 0U)
+        panic("review-rt: ready waiter ran on cpu %u",
+              this_cpu()->cpu_index);
+    rt_mutex_lock(&ctx->ready_m);
+    atomic_store_release_u32(&ctx->ready_waiter_acquired, 1U);
+    if (!rt_mutex_unlock(&ctx->ready_m))
+        panic("review-rt: ready waiter unlock failed");
+    task_exit(0);
+}
+
+static void rx_ready_requeue_test(struct rx_ctx *ctx)
+{
+    uint64_t flags;
+
+    rt_mutex_init(&ctx->ready_m);
+    ctx->ready_owner_owns = 0U;
+    ctx->ready_go = 0U;
+    ctx->ready_waiter_acquired = 0U;
+
+    ctx->ready_owner = task_create_on(0U, rx_ready_owner_entry, ctx,
+                                      "rx-ready-owner");
+    if (ctx->ready_owner == NULL)
+        panic("review-rt: ready owner allocation failed");
+    sched_enqueue(ctx->ready_owner);
+    if (!rx_wait_flag(&ctx->ready_owner_owns, RX_WAIT_TICKS))
+        panic("review-rt: ready owner never acquired the mutex");
+
+    ctx->ready_waiter = task_create_rt_on(0U, TASK_SCHED_FIFO,
+                                          RX_RR_HIGH_PRIO,
+                                          rx_ready_waiter_entry, ctx,
+                                          "rx-ready-waiter");
+    if (ctx->ready_waiter == NULL)
+        panic("review-rt: ready waiter allocation failed");
+    sched_enqueue(ctx->ready_waiter);
+    if (!rx_wait_ready_boosted(ctx->ready_owner))
+        panic("review-rt: READY owner was not requeued as boosted RT");
+
+    flags = arch_irq_save();
+    spin_lock(&cpus[0].rq_lock);
+    if (ctx->ready_owner->sched.class != &sched_class_rt ||
+        ctx->ready_owner->pi.priority != RX_RR_HIGH_PRIO ||
+        !ctx->ready_owner->sched.on_rq ||
+        ctx->ready_owner->state != TASK_STATE_READY)
+        panic("review-rt: READY boost requeue state is wrong");
+    spin_unlock(&cpus[0].rq_lock);
+    arch_irq_restore(flags);
+
+    atomic_store_release_u32(&ctx->ready_go, 1U);
+    rx_join_ok(ctx->ready_owner, 0, "ready owner");
+    rx_join_ok(ctx->ready_waiter, 0, "ready waiter");
+    if (ctx->ready_waiter_acquired != 1U)
+        panic("review-rt: ready waiter never acquired the mutex");
+    console_write("TEST PASS: review-rtmutex-ready-requeue\n");
+}
+
 static void rx_multi_test(struct rx_ctx *ctx)
 {
     static const uint32_t priorities[3] = {
@@ -456,6 +562,7 @@ static void rx_controller_entry(void *arg)
         panic("review-rt: controller pointer mismatch");
 
     rx_multi_test(ctx);
+    rx_ready_requeue_test(ctx);
     rx_rr_test(ctx);
     platform_exit(PLATFORM_EXIT_PASS);
 }
