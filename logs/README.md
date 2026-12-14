@@ -19,3 +19,5 @@
   `TEST PASS: list` 自检。
 - `phase4-preempt-smp1.log`：阶段 4 的 1 kHz timer 抢占、trap 返回调度、
   need_resched/irq_depth、console 锁长行原子性验收。
+- `phase5-locks-smp1.log`：阶段 5 的 per-task preempt_count、普通 spinlock
+  持锁时不抢占、irqsave 暂停本地 tick 与恢复后 pending IRQ、console 锁迁移验收。

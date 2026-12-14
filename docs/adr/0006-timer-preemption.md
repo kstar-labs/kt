@@ -77,3 +77,6 @@ trap 处理有一个关键约束：不能在 timer ISR 里直接调用调度器�
   由测试入口维护。`task_switch()` 的手动 IF=0 契约仍保留。
 - 异常/panic 在 console 锁被同一 CPU 持有时没有重入保护；阶段 4 不声称
   ISR/panic 可重入打印，后续锁语义需要处理这个边界。
+
+阶段 5 已按上述边界实现正式 spinlock/preempt_count 语义并把 console 锁
+迁移到 irqsave spinlock；实现记录见 ADR 0007。

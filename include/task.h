@@ -13,8 +13,9 @@
  * while task_switch() remains the state-checked manual helper used by the
  * phase 2 selftest.
  *
- * Phase 4 adds timer preemption.  A task owns a kernel stack and a saved
- * stack pointer.  `sp` MUST be the first field: arch/x86_64/switch.S stores
+ * Phase 4 adds timer preemption; phase 5 adds per-task preempt_count (see
+ * preempt.h/spinlock.h).  A task owns a kernel stack and a saved stack
+ * pointer.  `sp` MUST be the first field: arch/x86_64/switch.S stores
  * the outgoing context at offset 0.  The switch itself saves/restores the
  * x86_64 callee-saved GPRs (rbx, rbp, r12-r15) and RSP; it runs with IF=0,
  * so the caller must save/restore interrupt flags at its API boundary.  New
@@ -32,6 +33,7 @@ struct task {
     uintptr_t stack_low;     /* lowest address, holds the stack canary */
     uintptr_t stack_high;    /* one past the highest stack byte */
     enum task_state state;
+    uint32_t preempt_count;  /* >0 disables passive preemption; per-task */
     list_node_t run_node;    /* membership in the current CPU run queue */
     void (*entry)(void *);   /* task entry; must not return */
     void *arg;

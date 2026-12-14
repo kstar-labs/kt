@@ -105,6 +105,9 @@ void sched_schedule(void)
         panic("sched_schedule: called from IRQ context");
     if (cpu->current == NULL || cpu->idle_task == NULL)
         panic("sched_schedule: scheduler not initialized");
+    if (cpu->current->preempt_count != 0U)
+        panic("sched_schedule: task %u has preempt_count=%u",
+              cpu->current->id, cpu->current->preempt_count);
 
     atomic_store_release_u32(&cpu->need_resched, 0U);
 

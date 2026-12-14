@@ -6,7 +6,8 @@
 struct task;
 
 /*
- * Phase 3 cooperative scheduler (single CPU; SMP=1).
+ * Phase 3 cooperative scheduler (single CPU; SMP=1), extended in phase 5
+ * with per-task preempt_count enforcement.
  *
  * Contract:
  *   - scheduler state is per-CPU: current, idle_task and the FIFO run queue
@@ -17,8 +18,11 @@ struct task;
  *   - RUNNING tasks are not queued; queued tasks are linked through
  *     task.run_node in the per-CPU FIFO list;
  *   - sched_schedule() saves/restores interrupt flags and rejects calls from
- *     IRQ context; the timer ISR only sets need_resched and the trap-return
- *     hook consumes it;
+ *     IRQ context or from a task with preempt_count != 0; the timer ISR only
+ *     sets need_resched and the trap-return hook consumes it when preemptible;
+ *   - preempt_enable() may consume a pending need_resched after preempt_count
+ *     reaches zero (with IF enabled); the trap-return hook does the same for
+ *     normal timer ticks;
  *   - no task exit, blocking or wait queues yet.
  *
  * The scheduler is initialized with the task that is already running on
@@ -51,8 +55,9 @@ void sched_yield(void);
  * Core scheduling point.  It may be called with IF disabled or enabled; it
  * saves flags, disables interrupts for the decision/switch, clears
  * need_resched and restores flags when this task resumes.  It must not be
- * called from IRQ context.  The current task must be RUNNING; non-idle tasks
- * are requeued before the next task is picked.
+ * called from IRQ context or while current->preempt_count != 0.  The current
+ * task must be RUNNING; non-idle tasks are requeued before the next task is
+ * picked.
  */
 void sched_schedule(void);
 

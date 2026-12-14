@@ -17,10 +17,13 @@ NORETURN void kernel_main(uint32_t magic, uint32_t info_phys)
     const char *cmdline = "";
 
     console_init();
-    console_write("\n[task-lab] x86_64 BSP: entered C\n");
 
-    /* Per-CPU addressing must exist before the IDT handler can use it. */
+    /*
+     * Per-CPU addressing must exist before console locking can consult
+     * this_cpu() and before the IDT handler can use it.
+     */
     cpu_init_local(0);
+    console_write("\n[task-lab] x86_64 BSP: entered C\n");
     idt_init();
 
     /* The loader contract: magic in EAX, info pointer in EBX (kept by boot.S). */
@@ -49,17 +52,23 @@ NORETURN void kernel_main(uint32_t magic, uint32_t info_phys)
     bool phase2_selftest = str_contains(cmdline, "selftest=task-switch");
     bool phase3_selftest = str_contains(cmdline, "selftest=sched");
     bool phase4_selftest = str_contains(cmdline, "selftest=preempt");
+    bool phase5_selftest = str_contains(cmdline, "selftest=locks");
 
-    /* Phase 2/3/4 selftests are deliberately single-CPU. */
+    /* Phase 2/3/4/5 selftests are deliberately single-CPU. */
     if (phase2_selftest && CONFIG_SMP_CPUS != 1U)
         panic("task-switch selftest requires SMP=1");
     if (phase3_selftest && CONFIG_SMP_CPUS != 1U)
         panic("sched selftest requires SMP=1");
     if (phase4_selftest && CONFIG_SMP_CPUS != 1U)
         panic("preempt selftest requires SMP=1");
+    if (phase5_selftest && CONFIG_SMP_CPUS != 1U)
+        panic("lock selftest requires SMP=1");
 
     cpu_init_bsp();
     smp_start_secondaries();
+
+    if (phase5_selftest)
+        selftest_phase5();
 
     if (phase4_selftest)
         selftest_phase4();

@@ -7,6 +7,7 @@
 #include "cpu.h"
 #include "lapic.h"
 #include "panic.h"
+#include "preempt.h"
 #include "sched.h"
 #include "types.h"
 
@@ -186,7 +187,7 @@ void trap_return_check(void)
 {
     struct cpu *me = this_cpu();
 
-    if (me->irq_depth != 0U)
+    if (!preemptible())
         return;
     if (atomic_load_acquire_u32(&me->need_resched) == 0U)
         return;

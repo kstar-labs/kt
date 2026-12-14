@@ -1,0 +1,13 @@
+
+[task-lab] x86_64 BSP: entered C
+boot: BSP reached C (magic=0x2badb002 info=0x9500 flags=0x24f)
+boot: mem lower=639 KiB upper=260988 KiB
+boot: cmdline "/home/ajax/Desktop/Project/Kernel/task-lab/build/smp1/kernel.bin selftest=locks"
+cpu 0: online apic_id=0
+smp: online=1/1
+lock: hold_ticks=5 b_runs=1 irqsave_delta=0 trap_sched=1
+TEST PASS: spinlock-normal
+TEST PASS: spinlock-irqsave
+TEST PASS: preempt-count
+TEST PASS: preempt-enable-sched
+TEST PASS: phase5

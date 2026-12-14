@@ -17,7 +17,8 @@
  * `self` MUST be the first member: this_cpu() reads the pointer stored at
  * GS:0, and IA32_GS_BASE points at this object.  The fields that are read
  * by other CPUs go through include/atomic.h; per-CPU state itself must
- * never be replaced by a global variable.
+ * never be replaced by a global variable.  IA32_GS_BASE must be initialized
+ * before any code that uses this_cpu(), including the console spinlock.
  */
 #define MAX_CPUS 8U
 

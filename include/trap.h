@@ -48,9 +48,11 @@ void idt_load(void);
 void trap_dispatch(struct trap_frame *frame);
 
 /*
- * Phase 4 trap-return scheduling hook.  exception.S calls this after
- * trap_dispatch() and before restoring GPRs/IRETQ.  The timer ISR itself
- * never calls the scheduler; this return-path hook consumes need_resched.
+ * Phase 4 trap-return scheduling hook, respecting phase 5 preempt_count.
+ * exception.S calls this after trap_dispatch() and before restoring
+ * GPRs/IRETQ.  The timer ISR itself never calls the scheduler; this
+ * return-path hook consumes need_resched only when the current task is
+ * preemptible.  A pending need_resched is left for preempt_enable().
  */
 void trap_return_check(void);
 

@@ -1,34 +1,17 @@
 #include "console.h"
 
-#include "arch/x86_64/cpu.h"
 #include "arg.h"
-#include "atomic.h"
 #include "serial.h"
+#include "spinlock.h"
 #include "string.h"
 #include "types.h"
 
 /*
- * Minimal phase 4 console serialization: disable local interrupts, then
- * take a global spinlock around one complete output call.  The raw helpers
- * below do not take the lock, so public functions never recurse into it.
- * The lock is not reentrant.
+ * Console serialization: one complete output call holds a global irqsave
+ * spinlock.  The raw helpers below do not take the lock, so public functions
+ * never recurse into it.  The lock is not reentrant.
  */
-static uint32_t console_lock_word;
-
-static uint64_t console_lock(void)
-{
-    uint64_t flags = arch_irq_save();
-
-    while (atomic_exchange_u32(&console_lock_word, 1U) != 0U)
-        arch_cpu_relax();
-    return flags;
-}
-
-static void console_unlock(uint64_t flags)
-{
-    atomic_store_release_u32(&console_lock_word, 0U);
-    arch_irq_restore(flags);
-}
+static spinlock_t console_spinlock = SPINLOCK_INIT;
 
 void console_init(void)
 {
@@ -48,10 +31,11 @@ static void console_write_raw(const char *s)
 
 void console_putc(char c)
 {
-    uint64_t flags = console_lock();
+    uint64_t flags;
 
+    spin_lock_irqsave(&console_spinlock, &flags);
     console_putc_raw(c);
-    console_unlock(flags);
+    spin_unlock_irqrestore(&console_spinlock, flags);
 }
 
 void console_write(const char *s)
@@ -60,9 +44,9 @@ void console_write(const char *s)
 
     if (s == NULL)
         return;
-    flags = console_lock();
+    spin_lock_irqsave(&console_spinlock, &flags);
     console_write_raw(s);
-    console_unlock(flags);
+    spin_unlock_irqrestore(&console_spinlock, flags);
 }
 
 static void print_unsigned(uint64_t value, uint32_t base, bool upper)
@@ -198,19 +182,21 @@ static void console_vprintf_raw(const char *fmt, va_list ap)
 
 void console_vprintf(const char *fmt, va_list ap)
 {
-    uint64_t flags = console_lock();
+    uint64_t flags;
 
+    spin_lock_irqsave(&console_spinlock, &flags);
     console_vprintf_raw(fmt, ap);
-    console_unlock(flags);
+    spin_unlock_irqrestore(&console_spinlock, flags);
 }
 
 void console_printf(const char *fmt, ...)
 {
     va_list ap;
-    uint64_t flags = console_lock();
+    uint64_t flags;
 
+    spin_lock_irqsave(&console_spinlock, &flags);
     va_start(ap, fmt);
     console_vprintf_raw(fmt, ap);
     va_end(ap);
-    console_unlock(flags);
+    spin_unlock_irqrestore(&console_spinlock, flags);
 }

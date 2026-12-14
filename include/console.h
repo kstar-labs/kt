@@ -13,10 +13,12 @@
  * Width, precision and flags are not implemented; using them is a bug.
  *
  * Output is synchronous (busy-wait on the UART).  Public output functions
- * disable local interrupts and take an internal global spinlock for the
- * duration of one call, so a timer cannot preempt a task in the middle of a
- * message.  The lock is not reentrant: interrupt handlers must not print,
- * and callers must not nest one public console function inside another.
+ * take an internal global irqsave spinlock (local IF disable plus
+ * preempt_disable) for the duration of one call, so a timer cannot preempt a
+ * task in the middle of a message.  The lock is not reentrant: interrupt
+ * handlers must not print, and callers must not nest one public console
+ * function inside another.  Per-CPU GS must be initialized before the first
+ * public output (the lock's preempt accounting uses this_cpu()).
  */
 void console_init(void);
 void console_putc(char c);

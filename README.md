@@ -7,7 +7,7 @@ Avatar OS task 专项学习项目：用 **x86_64 + QEMU/KVM** 做一个 kernel-o
 
 ## 当前状态
 
-**阶段 1a、阶段 2、阶段 3、阶段 4 已完成**。里程碑 tag：
+**阶段 1a、阶段 2、阶段 3、阶段 4、阶段 5 已完成**。里程碑 tag：
 
 - `phase1a-1-boot-serial`：BSP 到 C、串口、测试基线；
 - `phase1a-2-idt`：IDT、trap frame、基本异常；
@@ -17,7 +17,9 @@ Avatar OS task 专项学习项目：用 **x86_64 + QEMU/KVM** 做一个 kernel-o
 - `phase3-complete`：per-CPU current/runqueue/idle、FIFO 协作式调度与 4 任务轮转验收；
 - `list-port`：移植 Avatar 双向链表 `list_t/list_node_t`，run queue 改用链表节点，
   增加 `TEST PASS: list` 覆盖率检查；
-- `phase4-complete`：LAPIC timer、trap 返回抢占、need_resched/irq_depth 与 console 锁。
+- `phase4-complete`：LAPIC timer、trap 返回抢占、need_resched/irq_depth 与 console 锁；
+- `phase5-complete`：per-task `preempt_count`、`spin_lock`/`spin_lock_irqsave`、
+  `preempt_enable` 消费 `need_resched`，console 锁迁移到正式 irqsave spinlock。
 
 ### 阶段 1a 已实现
 
@@ -77,7 +79,8 @@ Avatar OS task 专项学习项目：用 **x86_64 + QEMU/KVM** 做一个 kernel-o
 - 新任务经 `task_bootstrap()` 以 IF=1 进入；阶段 2/3 的 selftest 任务在入口
   显式关中断，保持各自阶段的 IF=0 契约；
 - console 串行化：公共输出函数用“本地关中断 + 全局原子 spinlock”包住一次
-  完整输出，内部使用 raw 输出函数避免递归；timer/IPI ISR 不打印；
+  完整输出，内部使用 raw 输出函数避免递归；timer/IPI ISR 不打印
+  （阶段 5 已迁移到正式 irqsave `spinlock_t`）；
 - 正常 BSP 路径在 `sched_init()` 后调用 `timer_start()`；阶段 1a/2/3 的
   selftest 路径不启动 timer；
 - `make test-phase4` 验收：两个从不 yield 的 worker 被 1 kHz timer 抢占，
@@ -86,11 +89,35 @@ Avatar OS task 专项学习项目：用 **x86_64 + QEMU/KVM** 做一个 kernel-o
   regex 校验整行在串口日志中连续出现，验证 console 锁在 timer 抢占下
   不被中断。
 
-阶段 5 及之后的 preempt_count/spinlock、等待队列、mutex、多调度类/公平调度
-等尚未开始；console 锁目前是最小 IRQ-masking spinlock，阶段 5 会把它纳入正式
-spinlock/preempt 语义。
+### 阶段 5 已实现
 
-阶段 4 的 timer 与 scheduler 只在 CPU0/BSP 上初始化，AP 仍走阶段 1a 的
+- `struct task` 增加 per-task `preempt_count`；`preempt_disable()` /
+  `preempt_enable()` / `preemptible()` 基于它工作，任务切换后计数跟随任务；
+- `include/spinlock.h` 引入 `spinlock_t`，锁对象只有 lock word：
+  - `spin_lock()`：`preempt_disable()` + 原子获取，不关中断；
+  - `spin_unlock()`：释放 + `preempt_enable()`；
+  - `spin_lock_irqsave()`：保存 flags 到调用点局部变量、关本地 IF、获取锁；
+  - `spin_unlock_irqrestore()`：先释放锁（`preempt_enable()` 此时仍 IF=0），
+    再恢复调用点 flags，pending timer IRQ 由 trap 返回路径处理；
+- timer ISR 仍然只 tick/EOI/置 `need_resched`；`trap_return_check()` 只在
+  `preemptible()` 时消费 `need_resched`。持普通 spinlock 时 timer IRQ 仍发生，
+  但不会切走持锁任务；
+- `sched_schedule()` 拒绝 IRQ context 和 `preempt_count != 0` 的调用；
+  `preempt_enable()` 在计数归零、IF 已开且有 pending `need_resched` 时，先在
+  本地关中断再调度，避免检查与切换之间的中断窗口；
+- console 锁迁移为正式的全局 irqsave spinlock；公共输出仍包住完整一次调用，
+  raw 输出函数避免递归，ISR 不打印；
+- 首次 console 输出前必须先初始化 per-CPU GS（`cpu_init_local(0)`）；
+  console 锁的抢占计数会通过 `this_cpu()` 读取当前任务；
+- `make test-phase5` 验收：A 持普通 spinlock 跨 5 个 timer tick，期间 timer
+  IRQ 发生但 B 不被调度；A 解锁后 `preempt_enable()` 让 B 运行。B 持 irqsave
+  spinlock 忙等 10 ms，期间 `timer_ticks` 不前进；解锁恢复 flags 后 pending
+  timer tick 触发 trap 返回并切回 A。验收校验锁对象解锁、preempt_count 泄漏、
+  run queue/idle 状态与 canary。
+
+阶段 6 及之后的等待队列、mutex、多调度类/公平调度等尚未开始。
+
+阶段 4/5 的 timer 与 scheduler 只在 CPU0/BSP 上初始化，AP 仍走阶段 1a 的
 direct idle；timer 抢占验收限定 SMP=1。
 
 ## 已知限制
@@ -98,8 +125,8 @@ direct idle；timer 抢占验收限定 SMP=1。
 - `SMP` 是编译期配置；每个 SMP 值使用独立构建目录 `build/smp<N>/`。
 - AP 启动假设 firmware 暴露的 LAPIC ID 为 `0..N-1`，且等于逻辑 CPU 编号。
   没有解析 ACPI MADT/MP table；非默认 QEMU 拓扑或非 0 BSP APIC ID 不保证可用。
-- 只有固定 IPI；LAPIC timer 只在 BSP 的正常/阶段 4 测试路径启动，阶段
-  1a/2/3 的 selftest 路径仍保持 timer masked；LINT0/LINT1/APIC error 与
+- 只有固定 IPI；LAPIC timer 只在 BSP 的正常/阶段 4/阶段 5 测试路径启动，
+  阶段 1a/2/3 的 selftest 路径仍保持 timer masked；LINT0/LINT1/APIC error 与
   legacy 8259 PIC 仍 masked。PIT 用于 BSP 的启动延时、超时轮询和 timer
   标定。
 - BSP 正常启动完成后，boot task 作为 CPU0 的 idle task 进入 `cpu_idle_loop()`；
@@ -109,7 +136,7 @@ direct idle；timer 抢占验收限定 SMP=1。
 - 没有 TSS/IST、用户态、每任务地址空间；除 `#BP` 外的异常都按 fatal 处理。
 - 低地址 `0x7000..0x7FFF` 被 AP trampoline/mailbox 占用；未来分配器必须避开。
 - GDT/页表/IDT 目前是共享的全局结构；没有每 CPU 的 TSS 或页表。
-- **阶段 4 的 scheduler/timer 也只在 CPU0/BSP 上初始化，验收限定 SMP=1**；
+- **阶段 4/5 的 scheduler/timer 仍只在 CPU0/BSP 上初始化，验收限定 SMP=1**；
   AP 仍运行阶段 1a 的 direct idle loop，没有每个 AP 的 task idle、timer、
   任务迁移或 SMP 调度。
 - 上下文切换本身只保存 callee-saved GPR/RSP；不保存 FPU/SIMD。调度器在公共
@@ -120,10 +147,15 @@ direct idle；timer 抢占验收限定 SMP=1。
   为空时验证了 idle 回退；非 idle 任务因 block/exit 回到 idle 的路径留到后续阶段。
 - timer 抢占目前只在 BSP 上；没有 per-AP timer、tickless、
   need_resched IPI 或迁移。
-- console 现在有最小串行化锁：公共输出函数在本地关中断后获取一个全局
-  atomic spinlock，并在一次完整输出结束后按原 flags 恢复中断。锁不可重入，
-  timer/IPI ISR 不得打印；它还不是阶段 5 的正式 spinlock/preempt_count
-  语义，也没有处理异步 log。异步 log/ring buffer 仍是更后面的可选演进。
+- console 使用正式 irqsave spinlock（本地关中断 + `preempt_disable`），
+  一次公共输出调用串行化；锁不可重入，timer/IPI ISR 不得打印。异步
+  log/ring buffer 仍是更后面的可选演进。
+- spinlock/preempt 语义目前只在单核验收；跨 CPU 的真正原子性、内存顺序和
+  run queue 锁（`rq_lock`）按计划留到 7b。尚无 `spin_trylock`、锁顺序检查
+  或优先级继承。
+- 未引入 `preempt_schedule_depth`：阶段 5 的 trap 返回在 IF=0 下进入调度，
+  `preempt_enable()` 也在调用 `sched_schedule()` 前关本地中断，当前单核
+  路径不依赖调度重入深度；后续 SMP/新调度入口需要时再补 per-task depth。
 
 ## 构建、运行与测试
 
@@ -137,6 +169,7 @@ make test SMP=4            # 阶段 1a 全量 selftest
 make test-phase2           # 阶段 2 手工 task switch（必须 SMP=1）
 make test-phase3           # 阶段 3 协作式调度器（必须 SMP=1）
 make test-phase4           # 阶段 4 timer/trap 抢占 + console 锁（必须 SMP=1）
+make test-phase5           # 阶段 5 spinlock/preempt_count（必须 SMP=1）
 make test-matrix           # SMP=1,2,4 依次跑阶段 1a 的 selftest
 make clean
 ```
@@ -193,17 +226,33 @@ make clean
 `make test-phase4` 也在 Makefile 中显式拒绝 `SMP!=1`。harness 新增
 `--expect-regex` 用于对 CRLF 归一化后的日志做多行 regex 检查。
 
+`make test-phase5` 通过 cmdline 中的 `selftest=locks` 触发阶段 5 验收，
+要求：
+
+- A 持普通 spinlock 5 个 timer tick：`timer_ticks` 前进，但 B 没有运行；
+  `preemptible()` 在锁内为 false；
+- A 解锁后 `preempt_enable()` 消费 pending `need_resched` 并调度 B；
+- B 持 irqsave spinlock 忙等 10 ms：`timer_ticks` 不变；解锁后 pending
+  timer IRQ 触发 trap 返回并切回 A；
+- `TEST PASS: spinlock-normal`、`TEST PASS: spinlock-irqsave`、
+  `TEST PASS: preempt-count`、`TEST PASS: preempt-enable-sched`、
+  `TEST PASS: phase5`；
+- 每个 CPU（`SMP=1`）的 online 行；QEMU 退出码为 1；不能有 `PANIC:`。
+
+`test-phase5` 同样显式拒绝 `SMP!=1`；测试文件用编译期断言要求
+`spinlock_t` 只包含 lock word。原始日志：`logs/phase5-locks-smp1.log`。
+
 ## 目录
 
 ```text
 TASK_LEARNING_PLAN.md    学习计划
 arch/x86_64/             启动、异常入口、AP trampoline、LAPIC、延迟、task switch、链接脚本
-include/                 公共契约头（cpu/sched/task/list/trap/lapic/timer/...）与 arch/x86_64/ 架构原语
+include/                 公共契约头（cpu/sched/task/list/trap/lapic/timer/preempt/spinlock/...）与 arch/x86_64/ 架构原语
 driver/                  串口驱动
-kernel/                  cpu、timer、sched、task、selftest、task_selftest、sched_selftest、preempt_selftest、console、panic、main
+kernel/                  cpu、preempt、timer、sched、task、selftest、task_selftest、sched_selftest、preempt_selftest、lock_selftest、console、panic、main
 lib/                     最小 string/mem 函数
 tests/qemu_harness.py    QEMU 启动、日志收取、PASS/FAIL 判定
-docs/adr/                设计决策（0001 启动；0002 SMP；0003 console 锁时机；0004 task switch；0005 协作调度；0006 timer/抢占）
+docs/adr/                设计决策（0001 启动；0002 SMP；0003 console 锁时机；0004 task switch；0005 协作调度；0006 timer/抢占；0007 抢占控制/spinlock）
 docs/stage-logs/         阶段日志（实现、失败、修复、观察）
 logs/                    里程碑原始测试日志快照
 ```
@@ -214,16 +263,22 @@ logs/                    里程碑原始测试日志快照
 - 编译关闭 red zone、SSE/MMX/x87，避免内核隐式依赖 FPU/SIMD 上下文。
 - 手写汇编只在 `arch/x86_64/`；通用 C 代码不写 inline asm。
 - 所有 per-CPU 状态都在 `struct cpu`，通过 `this_cpu()`（GS 基址）访问；
-  不允许为了方便改成全局变量。阶段 3 的 current/idle/run queue 和阶段 4 的
-  irq_depth/need_resched/timer_ticks/trap_sched_count 也在其中。
+  不允许为了方便改成全局变量。阶段 3 的 current/idle/run queue、阶段 4 的
+  irq_depth/need_resched/timer_ticks/trap_sched_count 也在其中；阶段 5 的
+  preempt_count 则相反，必须放在 `struct task`，任务切换后跟随任务。
 - 任务状态和 run queue 归属唯一：非 idle 的 READY 任务通过 `task.run_node`
   挂在 per-CPU `list_t` 上，RUNNING 任务不在队列上，idle task 永不入队；
   调度器只通过 `task_switch_raw()` 切换，任务状态由调度器维护。
 - 中断入口只做计数/EOI、设置 `need_resched` 或 panic，不在 ISR 内切换；
   trap 返回钩子消费 `need_resched`，`sched_schedule()` 拒绝 IRQ context。
-- console 的一次公共输出调用在本地关中断下串行化；ISR 不得打印，锁不可重入。
+- 锁对象不保存 IRQ flags；irqsave 的 flags 必须在调用点局部变量中。
+  `sched_schedule()` 拒绝 IRQ context 和 preempt_count != 0，spinlock 持锁
+  期间不得睡眠/让出。
+- console 的一次公共输出调用由 irqsave spinlock 串行化；ISR 不得打印，锁不可重入。
+  任何使用 console 锁/`this_cpu()` 的路径之前都必须先初始化 per-CPU GS。
 - 每个小阶段先写清契约和验收，再实现；改 SMP 等编译配置必须用独立构建目录，
   不能复用不同配置的 `.o`。对象名保留 `.c`/`.S` 扩展，避免同名 C/汇编碰撞。
 - 协作更新（2026-12-15）：用户明确让 AI 继续写实现、由用户审查；
-  原计划中 switch/调度器/锁由用户先写的默认分工对阶段 2/3/4 放宽。阶段日志中列出
-  了审查问题和契约。console 锁已按 ADR 0003 在阶段 4 启用 timer 前引入。
+  原计划中 switch/调度器/锁由用户先写的默认分工对阶段 2/3/4/5 放宽。阶段日志中
+  列出了审查问题和契约。console 锁已按 ADR 0003 在阶段 4 启用 timer 前引入，
+  并在阶段 5 迁移到正式 irqsave spinlock。
