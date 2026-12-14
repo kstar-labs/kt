@@ -33,5 +33,6 @@ NORETURN void selftest_review_lifecycle(void);
 NORETURN void selftest_review_fair(void);
 NORETURN void selftest_review_rt(void);
 NORETURN void selftest_review_races(void);
+NORETURN void selftest_review_core(void);
 
 #endif /* TASK_LAB_SELFTEST_H */
