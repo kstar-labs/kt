@@ -20,14 +20,17 @@
  * vruntime accounting, per-task run ticks and READY/BLOCKED
  * task_set_affinity() support.  Phase 7c adds pinned/unpinned migration and
  * CPU_AFFINITY_ANY.  A task owns a kernel stack and a saved stack pointer.
- * Mutable state is grouped into cpu/sched/pi/wait/timing/links sub-structs;
- * the context-switch stack pointers and identity fields stay top-level.
+ * Mutable state is grouped into cpu/sched/pi/wait/timing/links/exit
+ * sub-structs; the context-switch stack pointers and identity fields stay
+ * top-level.  The task lifecycle adds TASK_STATE_DEAD: task_exit() switches
+ * away, and task_join() waits for the switch-out sign-off before reusing the
+ * fixed stack/slot.  Task entry may return; task_bootstrap() then exits with
+ * status 0.
  * `sp` MUST be the first field: arch/x86_64/switch.S stores the outgoing
  * context at offset 0.  The switch itself saves/restores the x86_64
  * callee-saved GPRs (rbx, rbp, r12-r15) and RSP; it runs with IF=0, so the
  * caller must save/restore interrupt flags at its API boundary.  New tasks
  * start with IF enabled.  RFLAGS, FPU/SIMD and FS/GS are not switched.
- * There is still no task exit/join.
  */
 struct wait_queue;
 struct sched_class;
@@ -45,7 +48,8 @@ enum task_state {
     TASK_STATE_NEW = 0, /* free slot in the static pool / unstarted task */
     TASK_STATE_READY,   /* runnable; normally queued on its CPU run queue */
     TASK_STATE_RUNNING, /* currently running on its affinity CPU */
-    TASK_STATE_BLOCKED  /* sleeping; not on CPU and not on a run queue */
+    TASK_STATE_BLOCKED, /* sleeping; not on CPU and not on a run queue */
+    TASK_STATE_DEAD     /* exited zombie; waiting for task_join() to reap */
 };
 
 /* CPU placement and context-switch handshake state. */
@@ -103,6 +107,19 @@ struct task_link_state {
     list_node_t hrtimer;   /* CPU hrtimer queue (hi-res sleep) */
 };
 
+/*
+ * Exit/join handshake.  task_exit() publishes exit.status then marks the task
+ * DEAD.  exit.done is set only after sched_finish_switch() signs off the
+ * switch-out, i.e. after the task has really left its stack; joiners wait for
+ * that event before reusing the slot.  exit.claimed is owned by one joiner
+ * and protected by the task pool lock.
+ */
+struct task_exit_state {
+    int status;             /* exit code passed to task_exit() */
+    bool done;              /* switch-out signed off; slot is fully off CPU */
+    bool claimed;           /* a joiner owns this zombie until reaping */
+};
+
 struct task {
     uint64_t sp;             /* saved RSP; MUST stay at offset 0 */
     uintptr_t stack_low;     /* lowest address, holds the stack canary */
@@ -116,9 +133,10 @@ struct task {
     struct task_wait_state wait;
     struct task_timing_state timing;
     struct task_link_state links;
+    struct task_exit_state exit;
 
     /* Identity and entry metadata. */
-    void (*entry)(void *);   /* task entry; must not return */
+    void (*entry)(void *);   /* task entry; returning exits with status 0 */
     void *arg;
     uint32_t id;
     const char *name;
@@ -186,6 +204,8 @@ void task_init_boot(void);
  * Returns NULL when the pool is exhausted; a NULL entry is a programming
  * error and panics.  The new task starts in TASK_STATE_READY with its
  * links.run unlinked; the scheduler must enqueue it before it can run.
+ * Pool allocation/reaping is serialized by a global lock; a slot held by an
+ * unreaped DEAD task is not available to the allocator.
  */
 struct task *task_create(void (*entry)(void *), void *arg, const char *name);
 
@@ -224,6 +244,42 @@ struct task *task_init_ap_idle(uint32_t cpu, uintptr_t stack_low,
                                uintptr_t stack_high);
 
 /*
+ * Terminate the current task with exit status.  Never returns.  The task
+ * switches away in TASK_STATE_DEAD and remains a zombie until task_join()
+ * reaps its slot.  Returning from a task entry is equivalent to
+ * task_exit(0).
+ *
+ * The caller must be a normal RUNNING, non-idle task with IF enabled and
+ * preempt_count == 0.  It must have released ordinary mutexes and wait
+ * objects; spinlocks/irqsave sections are detected by the context checks and
+ * a still-held rt_mutex is rejected.  No held-lock release is automatic.
+ */
+NORETURN void task_exit(int status);
+
+/*
+ * Wait for a task to exit and reclaim its static slot.  The target must be a
+ * live (READY/RUNNING/BLOCKED) or zombie task from the static task pool, and
+ * must not be the caller or an idle task.  The caller must be a normal RUNNING
+ * task (task context); it blocks without a timeout while waiting.
+ *
+ * Only one joiner may claim a target.  On success the exit status is stored
+ * in *status when non-NULL and the slot is returned to TASK_STATE_NEW; the
+ * pointer is invalid after this call until a later task_create() returns the
+ * same slot.  Returns false for an invalid/free/already-claimed target.  A
+ * task that exits without a joiner remains a DEAD zombie and its slot is not
+ * reused.
+ */
+bool task_join(struct task *task, int *status);
+
+/*
+ * Scheduler callback after a DEAD task's switch-out has been signed off by
+ * the next task.  Sets task.exit.done under the join wait-queue lock and
+ * wakes joiners.  The caller must not invoke this before the task has really
+ * left the CPU (sched_finish_switch() is the sign-off point).
+ */
+void task_exit_ready(struct task *task);
+
+/*
  * Change a fair task's CPU affinity / pin policy.
  *
  * cpu is either a concrete CPU id or CPU_AFFINITY_ANY:
@@ -239,8 +295,8 @@ struct task *task_init_ap_idle(uint32_t cpu, uintptr_t stack_low,
  *   - BLOCKED and off-CPU: update affinity, move its active timeout from the
  *     source CPU sleepq to target, and rebase the absolute deadline into the
  *     target CPU's tick domain; the future wake runs on target.
- * Idle tasks, invalid CPU ids, offline CPUs and CPUs without an initialized
- * scheduler return false.  A READY/BLOCKED task whose context switch has not
+ * Idle tasks, NEW/DEAD tasks, invalid CPU ids, offline CPUs and CPUs without
+ * an initialized scheduler return false.  A READY/BLOCKED task whose context switch has not
  * been signed off yet (task.cpu.switching_out) also returns false rather than
  * racing the switch; this window is short and the caller may retry after the
  * task is fully off-CPU.  The caller must not hold an rq_lock.  This is a
@@ -253,7 +309,8 @@ bool task_set_affinity(struct task *task, uint32_t cpu);
 /*
  * Set a fair task's relative weight (SCHED_WEIGHT_MIN..SCHED_WEIGHT_MAX).
  * Weight only affects future tick accounting; the task is not requeued.
- * Returns false for non-fair tasks or an offline/uninitialized target CPU.
+ * Returns false for non-fair, NEW/DEAD tasks or an offline/uninitialized
+ * target CPU.
  * The caller must not hold an rq_lock.  Invalid weight values panic.
  */
 bool task_set_weight(struct task *task, uint32_t weight);

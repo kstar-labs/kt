@@ -43,10 +43,15 @@ struct cpu;
  *   - preempt_enable() may consume a pending need_resched after preempt_count
  *     reaches zero (with IF enabled); the trap-return hook does the same for
  *     normal timer ticks;
- *   - no task exit/join.  Pinned fair tasks never move.  Unpinned fair
- *     tasks may be placed on the least-loaded CPU at enqueue/wake, migrated
- *     by task_set_affinity(), or pulled by an idle CPU.  Running tasks are
- *     never migrated; only READY or BLOCKED-off-CPU tasks are movable.
+ *   - task lifecycle: a task may return from its entry or call task_exit();
+ *     it becomes TASK_STATE_DEAD, is never requeued, and is not reclaimable
+ *     until the next task's sched_finish_switch() signs off its switch-out
+ *     and task_exit_ready() publishes exit.done.  task_join() waits for that
+ *     point before reusing the fixed stack/slot.  Pinned fair tasks never
+ *     move.  Unpinned fair tasks may be placed on the least-loaded CPU at
+ *     enqueue/wake, migrated by task_set_affinity(), or pulled by an idle
+ *     CPU.  Running tasks are never migrated; only READY or BLOCKED-off-CPU
+ *     tasks are movable.
  *   - two-CPU run-queue operations (affinity migration, unpinned wake
  *     placement, idle pull) acquire rq_locks in ascending CPU index order.
  *
@@ -124,7 +129,9 @@ void sched_set_pi_boost(struct task *task, uint8_t priority);
  * for a new task, or the post-switch path in sched_schedule for an existing
  * task).  It signs off the previous task's cpu.switching_out window under the
  * local rq_lock, after which READY migration/idle pull may move that task.
- * Must run with interrupts disabled.  A no-op when no switch is pending.
+ * If the previous task was DEAD, it then calls task_exit_ready() so joiners
+ * learn that the stack/slot is fully off CPU.  Must run with interrupts
+ * disabled.  A no-op when no switch is pending.
  */
 void sched_finish_switch(void);
 
@@ -145,11 +152,13 @@ bool sched_tick(void);
  * decision, releases it before task_switch_raw(), clears need_resched and
  * restores flags when this task resumes.  It must not be called from IRQ
  * context or while current->preempt_count != 0.  The current task may be
- * RUNNING (normal yield/preemption) or BLOCKED (task_block()); a RUNNING
+ * RUNNING (normal yield/preemption), BLOCKED (task_block()), or DEAD
+ * (task_exit()); a RUNNING
  * non-idle task is requeued and a BLOCKED one stays asleep unless
- * cpu.wake_pending records a wakeup that raced the switch.  A task selected
- * from the run queue has RUNNING and cpu.on_cpu published under the same rq_lock
- * before the lock is dropped.
+ * cpu.wake_pending records a wakeup that raced the switch.  A DEAD task is
+ * never requeued and its switch-out is signed off by the next task.  A task
+ * selected from the run queue has RUNNING and cpu.on_cpu published under the
+ * same rq_lock before the lock is dropped.
  */
 void sched_schedule(void);
 

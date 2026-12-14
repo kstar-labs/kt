@@ -8,7 +8,9 @@ Avatar OS task 专项学习项目：用 **x86_64 + QEMU/KVM** 做一个 kernel-o
 ## 当前状态
 
 **阶段 1a–7 已完成；阶段 8a（RT 前置：高精度时间基准、hrtimer 与观测路径）与
-阶段 8（RT 调度类、唤醒抢占与 `rt_mutex` 优先级继承）均已完成**。
+阶段 8（RT 调度类、唤醒抢占与 `rt_mutex` 优先级继承）均已完成。阶段 8 后补充了
+任务生命周期：`TASK_STATE_DEAD`、任务入口返回、`task_exit()`、`task_join()` 与
+静态槽回收（ADR 0015）。**
 里程碑 tag：
 
 - `phase1a-1-boot-serial`：BSP 到 C、串口、测试基线；
@@ -360,8 +362,34 @@ Avatar OS task 专项学习项目：用 **x86_64 + QEMU/KVM** 做一个 kernel-o
   在个位数到一百多 µs，p999/max 主要受 QEMU/KVM 宿主抖动影响，RT 并不
   保证每次都更低；RT 的确定性由优先级/FIFO/RR/PI 功能测试验证。
 
-RT 的多级公平类、EEVDF/nice 完整映射、cgroup、NUMA、CPU hotplug 和运行中
-任务迁移等后续内容尚未开始。
+### 任务生命周期（阶段 8 后）
+
+- **状态与入口**：`TASK_STATE_DEAD` 是退出后的僵尸态。任务入口可以返回，
+  等价于 `task_exit(0)`；也可调用 `task_exit(status)` 显式退出。DEAD 任务
+  不再进入任何调度队列。
+- **回收门槛**：`task_exit()` 只发布 DEAD 并调用调度器，**不在此刻唤醒 joiner**。
+  下一个任务在 `sched_finish_switch()` 签收 switch-out 后，才通过
+  `task_exit_ready()` 发布 `exit.done`；`task_join()` 等这个事件后才复位槽位。
+  因此 DEAD 不等于可以马上复用栈/TCB，SMP 下不会在退出任务仍踩着自己的栈时回收。
+- **join 语义**：`task_join(target, &status)` 只能 join 静态任务池中的 live
+  （READY/RUNNING/BLOCKED）或 zombie 任务；self、idle、NEW/已回收、已被其他
+  joiner claim 的目标返回 false。正常 task context 才能调用，阻塞无超时。
+  成功时返回退出码，并把槽位恢复为 `TASK_STATE_NEW`、清空 identity。
+- **槽位与生命周期锁**：`task_pool_lock` 串行化槽位分配、joiner claim 和回收；
+  当前验收是 CPU0 controller 创建、CPU1 worker 退出/被 join。未 join 的 DEAD
+  任务会一直占着槽位；没有父任务、自动回收或引用计数，join 成功后旧指针失效。
+- **退出约束**：`task_exit()` 要求普通 RUNNING 非 idle 上下文、IF=1、
+  `preempt_count=0`；持有 `rt_mutex` 会 panic；普通 mutex/wait 对象必须由
+  任务退出前自行释放（普通 mutex 持有状态没有集中计数，无法自动检测）。
+- **验收**：`make test-task-exit-matrix` 在 SMP=1 和 SMP=4 下跑
+  `test-task-exit`；覆盖入口返回/status、blocking join、join 已死亡 zombie、
+  超过池容量的 64 轮创建/回收和 self/idle/double join。SMP=4 时 worker 在
+  CPU1、controller 在 CPU0，验证跨 CPU 的 switch-out 签收与唤醒。最终 clean
+  回归 28/28 次 QEMU 启动全部 PASS（既有 26 次 + lifecycle 2 次）。
+
+任务生命周期已补齐；RT 的多级公平类、EEVDF/nice 完整映射、cgroup、NUMA、
+CPU hotplug 和运行中任务迁移等后续内容尚未开始。任务退出/join 为将来 bare VM
+的 vCPU/辅助任务生命周期提供基础，但 VM 本身尚未开始。
 
 ## 已知限制
 
@@ -392,11 +420,11 @@ RT 的多级公平类、EEVDF/nice 完整映射、cgroup、NUMA、CPU hotplug �
   迁移。没有 NUMA、工作窃取、CPU hotplug；负载是临时扫描，不是每 CPU 维护的
   O(1) 指标。
 - `task_create()`/`task_create_on()` 默认 pinned；`task_create_unpinned()` 或
-  `task_set_affinity(task, CPU_AFFINITY_ANY)` 解除绑定，`cpu_affinity` 始终是
+  `task_set_affinity(task, CPU_AFFINITY_ANY)` 解除绑定，`cpu.affinity` 始终是
   具体当前 CPU。`task_set_affinity()` 支持 READY/BLOCKED off-CPU 的 exact CPU
-  迁移、pin/unpin、在 RUNNING 任务上只改 pin 策略；RUNNING 改绑到其他 CPU 仍
-  返回 false。RUNNING 任务自动迁移仍未实现；READY 在上下文保存未签收期间由
-  `switching_out` 保护，next 任务 `sched_finish_switch()` 签收后才可迁移；
+  迁移、pin/unpin、在 RUNNING 任务上只改 pin 策略；NEW/DEAD 任务直接返回 false；
+  RUNNING 改绑到其他 CPU 仍返回 false。RUNNING 任务自动迁移仍未实现；READY 在上下文保存未签收期间由
+  `cpu.switching_out` 保护，next 任务 `sched_finish_switch()` 签收后才可迁移；
   该窗口内 READY/BLOCKED 的 exact CPU 迁移返回 false，调用者需重试/等待签收。
   vruntime 是每 CPU 的域：READY 迁移按目标 CPU floor 重新钳制；BLOCKED 迁移
   把 sleepq 和剩余 timeout 移到目标 CPU tick 域。timer 超时唤醒在本地 CPU
@@ -407,12 +435,16 @@ RT 的多级公平类、EEVDF/nice 完整映射、cgroup、NUMA、CPU hotplug �
   idle。
 - 上下文切换本身只保存 callee-saved GPR/RSP；不保存 FPU/SIMD。调度器在公共
   入口保存/恢复调用点的中断 flags；timer trap 的 RFLAGS 由 trap frame/IRETQ
-  恢复。新任务以 IF=1 启动，任务入口不得返回；阻塞/等待已在阶段 6 实现，
-  仍没有 task exit/join。
+  恢复。新任务以 IF=1 启动；任务入口可以返回（等价 `task_exit(0)`），也可以
+  显式 `task_exit(status)`。DEAD 只是僵尸，必须通过 `task_join()` 显式回收。
 - 任务池和栈都是静态的（`MAX_TASKS=16`）；CPU0 的 idle task 就是 boot task
-  （使用 boot stack），AP 使用各自的静态 idle task 和 AP 栈。任务槽分配、任务
-  创建/退出回收都没有全局锁；当前任务只在 BSP 创建，跨 CPU 并发创建/退出
-  之前需要补 `task_pool` 锁和退出/回收机制。
+  （使用 boot stack），AP 使用各自的静态 idle task 和 AP 栈。任务槽分配、
+  joiner claim 和回收由全局 `task_pool_lock` 串行化；当前生命周期验收是
+  CPU0 controller 创建、CPU1 worker 退出/被 join，跨 CPU 并发创建尚未专门压测。
+- 任务生命周期限制：未 join 的 DEAD 槽不参与分配；没有父任务关系、自动
+  reaper、join 超时/取消、引用计数或 generation，join 后旧指针失效。同一
+  目标只有一个 joiner。退出时不自动释放普通 mutex/wait 对象，持有 rt_mutex
+  会 panic；普通 mutex 持有状态没有集中计数，无法自动检测。
 - 时间基准/定时器：高精度路径依赖 invariant TSC 和 CPUID TSC-deadline；不满足时
   退回周期 1 kHz，`task_sleep_until_ns()` 退回 tick sleep。当前仍没有 tickless、
   timer wheel；wait queue/mutex 的 timeout 仍按 tick，只有显式
@@ -420,10 +452,10 @@ RT 的多级公平类、EEVDF/nice 完整映射、cgroup、NUMA、CPU hotplug �
   高精度睡眠、tick 和调度共享 same CPU timer，ISR 仍只取本地 `rq_lock`。
   阶段 1a/2/3 selftest 和阶段 2–6 的单核 AP 路径不启用 AP timer。
 - 等待队列和 mutex 已做 SMP=2/4/8 的真实跨 CPU 验收，但一个任务仍只有一个
-  `wait_node`，同一时刻只能挂在一个 wait queue 或 mutex 等待表上；mutex 不支持
+  `links.wait`，同一时刻只能挂在一个 wait queue 或 mutex 等待表上；mutex 不支持
   递归、PI、超时或乐观自旋；wait queue 回调必须短小且不能睡眠/再取锁。
   timer tick 不获取 wait queue/mutex 锁；被超时唤醒的任务在重新运行后才会
-  从 wait queue 摘除残留的 `wait_node`。
+  从 wait queue 摘除残留的 `links.wait`。
 - console 使用正式 irqsave spinlock（本地关中断 + `preempt_disable`），
   一次公共输出调用串行化；锁不可重入，timer/IPI ISR 不得打印。异步
   log/ring buffer 仍是更后面的可选演进。
@@ -476,6 +508,8 @@ make test-rt-wake          # 同 CPU self-IPI 立即唤醒（SMP=1）
 make test-rt-mutex         # 普通 mutex 反转对照、rt_mutex PI 与 PI 链（SMP=1）
 make test-rt-mutex-smp     # SMP=4 跨核 rt_mutex PI
 make test-rt-perf          # RT FIFO 1 ms deadline 性能（SMP=1/4，CPU0）
+make test-task-exit        # 任务 DEAD/exit/join/槽回收（任意 SMP；建议 1/4）
+make test-task-exit-matrix # SMP=1 和 SMP=4 各跑一次生命周期测试
 make test-matrix           # SMP=1,2,4 依次跑阶段 1a 的 selftest
 make clean
 ```
@@ -555,7 +589,7 @@ normal 模式下每个 AP 也会初始化 scheduler/idle/timer，随后所有核
 - `wait_queue_wait()` 在 false 条件上按 tick 超时返回，`task_sleep_ticks()`
   也按 tick 返回；
 - "wake before schedule" 的两个路径（`task_block()` 取消与调度器
-  `wake_pending` 处理）均不丢唤醒；
+  `cpu.wake_pending` 处理）均不丢唤醒；
 - 128 轮交替生产者/消费者不丢唤醒（`wait_queue_signal_all()`/等待）；
 - 两个 worker 用 mutex 保护 read-yield-write 计数，最终计数为 128；
 - 标记：`TEST PASS: wait-queue`、`wait-timeout`、`sleep-tick`、
@@ -572,7 +606,7 @@ normal 模式下每个 AP 也会初始化 scheduler/idle/timer，随后所有核
 - `smp: online=N/N`，每个 CPU 的 online 行；
 - `smp: cpus=N stress=... mutex=... resched1=...` 统计行；
 - `TEST PASS: smp-affinity`：每 CPU 一个 pinned stress worker 和 CPU0 controller，
-  worker 在入口校验 `sched_current()->cpu_affinity == this_cpu()->cpu_index`；
+  worker 在入口校验 `sched_current()->cpu.affinity == this_cpu()->cpu_index`；
 - `TEST PASS: smp-spinlock`：每 CPU 用普通 spinlock 累加共享计数，最终计数等于
   `N × 20000`；
 - `TEST PASS: smp-ipi-wake`：CPU1 的 wake worker 真正进入 BLOCKED 且 off-CPU 后，
@@ -612,7 +646,7 @@ normal 模式下每个 AP 也会初始化 scheduler/idle/timer，随后所有核
 
 - 4 个 unpinned worker 在 spawn barrier 前的创建放置覆盖 CPU0..3（mask=0xF）；
 - 3 个 pinned hog（CPU3）和 1 个 pinned guard（CPU2）在运行循环中持续检查
-  `pinned`/`cpu_affinity`/当前 CPU；
+  `cpu.pinned`/`cpu.affinity`/当前 CPU；
 - CPU3 上的 waiter 阻塞并 unpin 后由 controller signal，唤醒放置必须选唯一
   空闲的 CPU1；
 - CPU1 的 pinned blocker 阻塞后，CPU0 仍有 2 个 unpinned READY 任务；CPU1 的
@@ -677,7 +711,7 @@ samples。要求：
   `TEST PASS: rt-mutex-ordinary-inversion`、`rt-mutex-pi`、
   `rt-mutex-pi-chain`、`rt-mutex`。
 - `test-rt-mutex-smp SMP=4`：L 在 CPU1、H 在 CPU2；L 持有 rt_mutex 并睡眠，
-  H 阻塞后 L 的 `pi_priority` 变为 80，CPU1 上的 RT40 medium 无法阻止 L
+  H 阻塞后 L 的 `pi.priority` 变为 80，CPU1 上的 RT40 medium 无法阻止 L
   被唤醒后释放锁，H 在 CPU2 最终取得锁；标记
   `TEST PASS: rt-mutex-smp-pi`、`rt-mutex-smp`。
 - `test-rt-perf SMP=1/4`：与 `test-perf` 相同场景，但 main 为 RT FIFO 80，
@@ -689,6 +723,22 @@ samples。要求：
 `TEST FAIL`、超时或非 PASS 退出码都算失败。`make test-rt` 的目录中会保留
 各子测试的串口日志。
 
+`make test-task-exit-matrix` 依次跑 SMP=1 与 SMP=4 的 `selftest=task-exit`，
+验收任务生命周期：
+
+- SMP=1 时 worker 与 controller 都在 CPU0；SMP=4 时 controller 在 CPU0、
+  worker 在 CPU1，覆盖跨 CPU 的 switch-out 签收、exit.done 唤醒和回收。
+- 要求 `TEST PASS: task-join-invalid`（self/idle join 返回 false）、
+  `task-exit-entry-return`（入口返回 status 0）、`task-exit-status`（显式
+  `task_exit(42)`）、`task-join-blocking`（目标睡眠后退出，join 等其签收）、
+  `task-exit-zombie`（先死亡再 join）、`task-exit-pool-reuse`（64 轮超过
+  `MAX_TASKS` 的创建/回收）和 `task-exit`。
+- 汇总之行分别为
+  `task-exit: worker_cpu=0 created=68 reaped=68 reuse=64`（SMP=1）和
+  `task-exit: worker_cpu=1 created=68 reaped=68 reuse=64`（SMP=4）。
+- 生命周期测试额外连续跑 10 次 SMP=4 均通过；最终 clean 回归包含既有 26 次
+  启动与新的 2 次 lifecycle 启动，共 28/28 PASS。
+
 ## 目录
 
 ```text
@@ -698,8 +748,8 @@ include/                 公共契约头（cpu/sched/sched_class/sched_prio/rt_m
 driver/                  串口驱动
 kernel/                  cpu、preempt、timer、time、hrtimer、latency、sched、sched_rt、sched_fair、sched_idle、task、waitqueue、mutex、rt_mutex、console、panic、main
 lib/                     最小 string/mem 函数
-tests/                   selftest 任务（task/sched/preempt/lock/wait/smp/fair/affinity/balance/stress/perf/rt_order/rt_wake/rt_mutex/rt_mutex_smp）与 QEMU harness
-docs/adr/                设计决策（0001 启动；0002 SMP；0003 console 锁时机；0004 task switch；0005 协作调度；0006 timer/抢占；0007 抢占控制/spinlock；0008 睡眠/等待队列/mutex；0009 SMP 调度基础；0010 fair 调度与 affinity；0011 迁移/负载均衡；0012 时间基准/hrtimer/观测；0013 RT 类/rt_mutex PI；0014 task 状态分组）
+tests/                   selftest 任务（task/sched/preempt/lock/wait/smp/fair/affinity/balance/stress/perf/rt_order/rt_wake/rt_mutex/rt_mutex_smp/task_exit）与 QEMU harness
+docs/adr/                设计决策（0001 启动；0002 SMP；0003 console 锁时机；0004 task switch；0005 协作调度；0006 timer/抢占；0007 抢占控制/spinlock；0008 睡眠/等待队列/mutex；0009 SMP 调度基础；0010 fair 调度与 affinity；0011 迁移/负载均衡；0012 时间基准/hrtimer/观测；0013 RT 类/rt_mutex PI；0014 task 状态分组；0015 任务退出/join/槽回收）
 docs/stage-logs/         阶段日志（实现、失败、修复、观察）
 logs/                    里程碑原始测试日志快照
 ```
@@ -715,24 +765,30 @@ logs/                    里程碑原始测试日志快照
   `rq_lock`/sleepq、阶段 4 的 irq_depth/need_resched/timer_ticks/
   trap_sched_count/resched_ipi_count 都在其中；preempt_count 则相反，必须放在
   `struct task`，任务切换后跟随任务。
-- 每个任务属于一个 `sched_class`（当前 RT、fair 或 idle；NORMAL 被 PI 提升时
-  临时进入 RT），并有 `cpu_affinity` 与 `pinned`。`task_create()`/
+- 每个任务属于一个 `sched.class`（当前 RT、fair 或 idle；NORMAL 被 PI 提升时
+  临时进入 RT），并有 `cpu.affinity` 与 `cpu.pinned`。`task_create()`/
   `task_create_on()` 默认 pinned；
   `task_create_unpinned()` 或 `task_set_affinity(task, CPU_AFFINITY_ANY)` 解除绑定；
-  `cpu_affinity` 始终是具体当前 CPU。任务状态、`on_cpu`/`wake_pending`/
-  `switching_out`、`on_rq`、类队列和 sleepq 归属由所属 CPU 的 `rq_lock` 保护。
+  `cpu.affinity` 始终是具体当前 CPU。任务状态、`cpu.on_cpu`/`cpu.wake_pending`/
+  `cpu.switching_out`、`sched.on_rq`、类队列和 sleepq 归属由所属 CPU 的 `rq_lock` 保护。
   非 idle 的 READY 任务通过 `task.links.run` 挂在对应类的 per-CPU 队列上，
   RUNNING 任务不在队列上，idle task 永不入队；调度器只通过
   `task_switch_raw()` 切换。pinned 任务不自动迁移；unpinned 任务在创建/唤醒
   放置或 idle pull 时按负载移动。BLOCKED 的高精度睡眠任务挂在
   `cpu.hrtimerq`；活跃 hrtimer 任务不迁移，`sched_wake_locked()` 负责取消节点。
-  任务可变状态按职责分组（见 ADR 0014）：`cpu`（亲和/切换握手）、`sched`（类/队列/公平与
-  RT 记账）、`pi`（rt_mutex PI 图）、`wait`（等待队列/tick 超时）、`timing`
-  （hrtimer 截止与观测时间戳）、`links`（run/sleep/wait/hrtimer 节点）。
+  任务可变状态按职责分组（见 ADR 0014 与 ADR 0015）：`cpu`（亲和/切换握手）、
+  `sched`（类/队列/公平与 RT 记账）、`pi`（rt_mutex PI 图）、`wait`（等待队列/
+  tick 超时）、`timing`（hrtimer 截止与观测时间戳）、`links`（run/sleep/wait/
+  hrtimer 节点）、`exit`（退出 status、switch-out done、joiner claim）。
   `sp`/栈界、`state`/`preempt_count` 和 identity（entry/arg/id/name）仍在
   `struct task` 顶层；`task_init_state()` 集中初始化 boot、AP idle 和任务池
   三种来源的公共字段。较早的阶段小节和阶段日志里若有旧的扁平字段名，是当时
   实现快照。
+- 任务生命周期：`task_exit()` 在 `rq_lock` 下写 `exit.status`/DEAD 后直接调度；
+  下一任务在 `sched_finish_switch()` 签收后调用 `task_exit_ready()` 设
+  `exit.done` 并唤醒 joiner。`task_join()` 在 `task_pool_lock` 下 claim 目标，
+  等待 `exit.done` 后把槽位复位为 NEW；`task_pool_lock` 串行化槽位分配、claim
+  和回收。entry 返回等价于 `task_exit(0)`；未 join 的 DEAD 任务不回收。
 - 调度器用静态优先级表选择类（当前 `RT > fair > idle`），`sched_schedule()` 不写死
   fair 策略。RT 类按优先级 1..99 的 per-CPU FIFO 队列 + bitmap 选择；fair 类按
   vruntime 最小选择；权重默认 1024（范围 1..1048576），
@@ -742,8 +798,8 @@ logs/                    里程碑原始测试日志快照
 - 负载均衡只处理 unpinned fair 任务：负载指标是 (weight_sum, nr_running)，
   统计每 CPU 的 fair current + fair runq；`sched_enqueue()`/`sched_unblock()` 选
   最轻 CPU，`sched_balance_idle()` 在 idle loop halt 前主动从忙 CPU 拉一个
-  READY victim（源 CPU 至少两个 fair runnable）。pinned、on_cpu 和未签收的
-  `switching_out` 任务不作为迁移对象；timer 超时唤醒保留在本地 CPU。
+  READY victim（源 CPU 至少两个 fair runnable）。`cpu.pinned`、`cpu.on_cpu` 和未签收的
+  `cpu.switching_out` 任务不作为迁移对象；timer 超时唤醒保留在本地 CPU。
 - TSC 频率在 BSP 启动时标定一次；TSC-deadline 可用时 LAPIC timer 运行在
   one-shot 模式，按 min(下一个 1 kHz tick, 最早 hrtimer) 编程。tick 仍是
   1 kHz；hrtimer-only 中断不进 tick 记账。观测统计在 `struct cpu.latency`
@@ -755,7 +811,7 @@ logs/                    里程碑原始测试日志快照
   READY 任务的显式改绑（`task_set_affinity()`）和自动放置/idle pull 都按 CPU
   编号升序取两把 `rq_lock` 后 dequeue/enqueue；BLOCKED 任务的改绑移动 sleepq，
   并把绝对 timeout 从源 CPU tick 域重基到目标 CPU tick 域。调度器在释放
-  `rq_lock` 前设置 `prev->switching_out`/`cpu->finish_task`，next 任务在
+  `rq_lock` 前设置 `prev->cpu.switching_out`/`cpu->finish_task`，next 任务在
   `sched_finish_switch()` 签收后才允许该 READY 任务被迁移；RUNNING 任务仍不做
   远程迁移。
 - 中断入口只做计数/EOI、处理本 CPU sleepq 的超时、按当前类 tick 结果/事件
@@ -763,11 +819,11 @@ logs/                    里程碑原始测试日志快照
   `sched_schedule()` 拒绝 IRQ
   context。timer ISR 的 `task_sleep_tick()` 不获取 wait queue/mutex 锁，也不调用
   调度器；其后 `sched_tick()` 在本地 `rq_lock` 下调用当前任务的
-  `sched_class->tick()`（fair 推进 vruntime/runtime_ticks；返回 bool 决定是否置
+  `sched.class->tick()`（fair 推进 vruntime/runtime_ticks；返回 bool 决定是否置
   need_resched；RT FIFO 不因 tick 置 need），也不调度。被唤醒的等待者自己清理
-  可能残留的 `wait_node`。`rt_mutex` 使用独立的全局 PI 锁，锁顺序
-  `rt_mutex_pi_lock -> rq_lock`；阻塞的 rt_mutex 等待者复用 `wait_node`，
-  owner 通过 `pi_priority` 临时继承最高等待者优先级，unlock 直接转移所有权并
+  可能残留的 `links.wait`。`rt_mutex` 使用独立的全局 PI 锁，锁顺序
+  `rt_mutex_pi_lock -> rq_lock`；阻塞的 rt_mutex 等待者复用 `links.wait`，
+  owner 通过 `pi.priority` 临时继承最高等待者优先级，unlock 直接转移所有权并
   唤醒新 owner。
 - 锁对象不保存 IRQ flags；irqsave 的 flags 必须在调用点局部变量中。
   `sched_schedule()` 拒绝 IRQ context 和 preempt_count != 0，spinlock 持锁
@@ -776,10 +832,10 @@ logs/                    里程碑原始测试日志快照
 - console 的一次公共输出调用由 irqsave spinlock 串行化；ISR 不得打印，锁不可重入。
   任何使用 console 锁/`this_cpu()` 的路径之前都必须先初始化 per-CPU GS。
 - 阻塞原语入口统一调用 `task_assert_can_block()`：IRQ、持锁/关中断、idle、
-  非 RUNNING 状态都 panic。条件检查、wait_node 入队、state=BLOCKED 和可选的
+  非 RUNNING 状态都 panic。条件检查、links.wait 入队、state=BLOCKED 和可选的
   sleepq 入队由同一个 wait-queue/mutex 锁保护，并在持该锁时通过
   `task_prepare_block()` 取本地 `rq_lock`；唤醒方用同一条件锁更新条件、摘除
-  wait_node 并调用 `task_unblock()`，由它在目标 `rq_lock` 下完成唤醒。wait queue
+  links.wait 并调用 `task_unblock()`，由它在目标 `rq_lock` 下完成唤醒。wait queue
   回调在锁内执行，禁止睡眠、阻塞或再取锁。
 - AP 的 scheduler/idle/timer 由 `smp_set_ap_scheduler()` 在 BSP 启动 AP 前决定；
   BSP 的 LAPIC timer 标定（或 TSC-deadline 模式选择）必须发生在 AP 启动之前。

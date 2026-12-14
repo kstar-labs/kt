@@ -5,6 +5,10 @@
 - 范围：`struct task` 的字段布局、初始化集中化和代码中字段路径
 - 前提：`phase8-complete`
 
+> 后续修订：任务生命周期新增 `struct task_exit_state exit`（见 ADR 0015）。
+> 当前 `struct task` 顶层为 16 个字段、7 个子结构；本文其余内容保留这次
+> 分组整理当时的分组边界与映射。
+
 ## 背景
 
 `struct task` 从阶段 2 到阶段 8 持续增加字段：上下文切换、亲和性、

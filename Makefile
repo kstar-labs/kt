@@ -19,6 +19,8 @@
 #   make test-phase7      run all phase 7 acceptance targets
 #   make test-perf        run the fair high-res baseline performance test
 #   make test-rt          run phase 8 RT order/wakeup/mutex/PI/RT-perf tests
+#   make test-task-exit   run task DEAD/exit/join/slot-reuse test
+#   make test-task-exit-matrix run the lifecycle test at SMP=1 and SMP=4
 #   make test-matrix      run the phase 1a selftest for TEST_SMP_MATRIX
 #   make clean
 #
@@ -96,6 +98,7 @@ C_SRCS   := \
 	tests/rt_wake_selftest.c \
 	tests/rt_mutex_selftest.c \
 	tests/rt_mutex_smp_selftest.c \
+	tests/task_exit_selftest.c \
 	kernel/console.c \
 	kernel/panic.c \
 	kernel/main.c
@@ -115,7 +118,7 @@ QEMU_BASE := -machine q35 -enable-kvm -cpu host -smp $(SMP) -m 256M \
              -display none -no-reboot
 QEMU_RUN  := $(QEMU_BASE) -serial mon:stdio -kernel $(KERNEL_BIN)
 
-.PHONY: all kernel run test test-phase2 test-phase3 test-phase4 test-phase5 test-phase6 test-smp test-smp-matrix test-fair test-affinity test-phase7a test-balance test-balance-stress test-phase7c test-phase7 test-perf test-rt-order test-rt-wake test-rt-mutex test-rt-mutex-smp test-rt-perf test-rt test-matrix clean
+.PHONY: all kernel run test test-phase2 test-phase3 test-phase4 test-phase5 test-phase6 test-smp test-smp-matrix test-fair test-affinity test-phase7a test-balance test-balance-stress test-phase7c test-phase7 test-perf test-rt-order test-rt-wake test-rt-mutex test-rt-mutex-smp test-rt-perf test-rt test-task-exit test-task-exit-matrix test-matrix clean
 
 all: kernel
 
@@ -364,6 +367,32 @@ test-rt:
 	$(MAKE) --no-print-directory test-rt-mutex-smp SMP=4
 	$(MAKE) --no-print-directory test-rt-perf SMP=1
 	$(MAKE) --no-print-directory test-rt-perf SMP=4
+
+# Task lifecycle: entry-return/task_exit -> DEAD, blocking task_join, and
+# static-slot reclaim.  Runs on one CPU and with a cross-CPU joiner.
+test-task-exit: $(KERNEL_BIN)
+	python3 tests/qemu_harness.py \
+		--qemu "$(QEMU)" \
+		--kernel "$(KERNEL_BIN)" \
+		--smp $(SMP) \
+		--timeout $(TEST_TIMEOUT) \
+		--append "selftest=task-exit" \
+		--log "$(BUILD_DIR)/test-task-exit.log" \
+		--expect "boot: BSP reached C" \
+		--expect "smp: online=$(SMP)/$(SMP)" \
+		--expect "TEST PASS: task-join-invalid" \
+		--expect "TEST PASS: task-exit-entry-return" \
+		--expect "TEST PASS: task-exit-status" \
+		--expect "TEST PASS: task-join-blocking" \
+		--expect "TEST PASS: task-exit-zombie" \
+		--expect "TEST PASS: task-exit-pool-reuse" \
+		--expect "TEST PASS: task-exit" \
+		--expect-regex '^task-exit: worker_cpu=[0-9]+ created=68 reaped=68 reuse=64' \
+		--expect-cpu-lines
+
+test-task-exit-matrix:
+	$(MAKE) --no-print-directory test-task-exit SMP=1
+	$(MAKE) --no-print-directory test-task-exit SMP=4
 
 test-phase7:
 	$(MAKE) --no-print-directory test-fair SMP=1

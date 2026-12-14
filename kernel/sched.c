@@ -339,6 +339,7 @@ void sched_finish_switch(void)
     struct cpu *cpu = this_cpu();
     struct task *prev = cpu->finish_task;
     uint64_t flags;
+    bool dead;
 
     if (prev == NULL)
         return;
@@ -349,9 +350,19 @@ void sched_finish_switch(void)
         prev->cpu.affinity != cpu->cpu_index)
         panic("sched_finish_switch: corrupt switch state on cpu %u",
               cpu->cpu_index);
+    dead = prev->state == TASK_STATE_DEAD;
     prev->cpu.switching_out = false;
     cpu->finish_task = NULL;
     spin_unlock(&cpu->rq_lock);
+
+    /*
+     * A DEAD task's stack/slot may only be reused after this sign-off.  The
+     * next task is now executing, so publish exit.done and wake joiners.
+     * No other lock is held here: rq_lock was released above and the join
+     * wait-queue lock is the outer condition lock (condition -> rq order).
+     */
+    if (dead)
+        task_exit_ready(prev);
     arch_irq_restore(flags);
 }
 
@@ -725,6 +736,8 @@ bool task_set_weight(struct task *task, uint32_t weight)
         panic("task_set_weight: null task");
     if (weight < SCHED_WEIGHT_MIN || weight > SCHED_WEIGHT_MAX)
         panic("task_set_weight: invalid weight %u", weight);
+    if (task->state == TASK_STATE_DEAD || task->state == TASK_STATE_NEW)
+        return false;
     if (task->sched.class != &sched_class_fair)
         return false;
     if (task->cpu.affinity >= CONFIG_SMP_CPUS)
@@ -766,6 +779,8 @@ bool task_set_affinity(struct task *task, uint32_t cpu)
     if (source->idle_task == NULL || !source->online)
         return false;
     if (task == source->idle_task || task->sched.class == &sched_class_idle)
+        return false;
+    if (task->state == TASK_STATE_DEAD || task->state == TASK_STATE_NEW)
         return false;
     if (task_sched_is_rt(task) || rt_mutex_task_is_waiting(task))
         return false; /* no RT migration or rt_mutex waiter migration */
@@ -935,6 +950,14 @@ void sched_schedule(void)
             prev->state = TASK_STATE_READY;
             sched_class_enqueue_locked(cpu, prev);
         }
+    } else if (prev->state == TASK_STATE_DEAD) {
+        /*
+         * task_exit() must never make a dead task runnable again.  Its
+         * stack and slot stay reserved until the next task's
+         * sched_finish_switch() publishes exit.done.
+         */
+        prev->sched.yield_requested = false;
+        prev->sched.rt_requeue_head = false;
     } else {
         panic("sched_schedule: current task %u in state %u", prev->id,
               (uint32_t)prev->state);
@@ -942,6 +965,8 @@ void sched_schedule(void)
 
     next = sched_pick_next_locked(cpu);
     if (next == prev) {
+        if (prev->state == TASK_STATE_DEAD)
+            panic("sched_schedule: DEAD task %u selected again", prev->id);
         next->state = TASK_STATE_RUNNING;
         spin_unlock(&cpu->rq_lock);
         arch_irq_restore(flags);

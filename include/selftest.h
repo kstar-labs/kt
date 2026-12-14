@@ -24,5 +24,6 @@ NORETURN void selftest_rt_order(void);
 NORETURN void selftest_rt_wake(void);
 NORETURN void selftest_rt_mutex(void);
 NORETURN void selftest_rt_mutex_smp(void);
+NORETURN void selftest_task_exit(void);
 
 #endif /* TASK_LAB_SELFTEST_H */

@@ -65,6 +65,7 @@ NORETURN void kernel_main(uint32_t magic, uint32_t info_phys)
     bool rt_mutex_selftest =
         str_contains(cmdline, "selftest=rt-mutex") && !rt_mutex_smp_selftest;
     bool rt_perf_selftest = str_contains(cmdline, "selftest=rt-perf");
+    bool task_exit_selftest = str_contains(cmdline, "selftest=task-exit");
     bool balance_stress_selftest =
         str_contains(cmdline, "selftest=balance-stress");
     bool balance_selftest =
@@ -146,6 +147,9 @@ NORETURN void kernel_main(uint32_t magic, uint32_t info_phys)
 
     if (rt_mutex_smp_selftest)
         selftest_rt_mutex_smp();
+
+    if (task_exit_selftest)
+        selftest_task_exit();
 
     if (fair_selftest)
         selftest_fair();
