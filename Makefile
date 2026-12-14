@@ -17,6 +17,7 @@
 #   make test-balance-stress run block/wake migration stress (SMP>=4)
 #   make test-phase7c     run balance and stress tests
 #   make test-phase7      run all phase 7 acceptance targets
+#   make test-perf        run the fair high-res baseline performance test
 #   make test-matrix      run the phase 1a selftest for TEST_SMP_MATRIX
 #   make clean
 #
@@ -59,6 +60,7 @@ C_SRCS   := \
 	driver/serial.c \
 	arch/x86_64/platform.c \
 	arch/x86_64/lapic.c \
+	arch/x86_64/time.c \
 	arch/x86_64/ap_boot.c \
 	arch/x86_64/delay.c \
 	arch/x86_64/task_switch.c \
@@ -67,6 +69,9 @@ C_SRCS   := \
 	kernel/preempt.c \
 	kernel/waitqueue.c \
 	kernel/mutex.c \
+	kernel/time.c \
+	kernel/hrtimer.c \
+	kernel/latency.c \
 	kernel/timer.c \
 	kernel/sched.c \
 	kernel/sched_fair.c \
@@ -83,6 +88,7 @@ C_SRCS   := \
 	tests/affinity_selftest.c \
 	tests/balance_selftest.c \
 	tests/balance_stress_selftest.c \
+	tests/perf_selftest.c \
 	kernel/console.c \
 	kernel/panic.c \
 	kernel/main.c
@@ -102,7 +108,7 @@ QEMU_BASE := -machine q35 -enable-kvm -cpu host -smp $(SMP) -m 256M \
              -display none -no-reboot
 QEMU_RUN  := $(QEMU_BASE) -serial mon:stdio -kernel $(KERNEL_BIN)
 
-.PHONY: all kernel run test test-phase2 test-phase3 test-phase4 test-phase5 test-phase6 test-smp test-smp-matrix test-fair test-affinity test-phase7a test-balance test-balance-stress test-phase7c test-phase7 test-matrix clean
+.PHONY: all kernel run test test-phase2 test-phase3 test-phase4 test-phase5 test-phase6 test-smp test-smp-matrix test-fair test-affinity test-phase7a test-balance test-balance-stress test-phase7c test-phase7 test-perf test-matrix clean
 
 all: kernel
 
@@ -323,6 +329,24 @@ test-phase7c:
 	$(MAKE) --no-print-directory test-balance SMP=4
 	$(MAKE) --no-print-directory test-balance-stress SMP=4
 	$(MAKE) --no-print-directory test-balance-stress SMP=8
+
+test-perf: $(KERNEL_BIN)
+	python3 tests/qemu_harness.py \
+		--qemu "$(QEMU)" \
+		--kernel "$(KERNEL_BIN)" \
+		--smp $(SMP) \
+		--timeout $(TEST_TIMEOUT) \
+		--append "selftest=perf" \
+		--log "$(BUILD_DIR)/test-perf.log" \
+		--expect "time: tsc=" \
+		--expect "timer: mode=tsc-deadline" \
+		--expect "TEST PASS: perf-clock" \
+		--expect "TEST PASS: perf-timerlat" \
+		--expect "TEST PASS: perf" \
+		--expect-regex '^perf: class=fair period=1000000 warmup=100 samples=2000 min=[0-9]+ avg=[0-9]+ p50=[0-9]+ p99=[0-9]+ p999=[0-9]+ max=[0-9]+ overruns=[0-9]+ early=[0-9]+ hog_iters=[1-9][0-9]*' \
+		--expect-regex '^perf: timerirq samples=[0-9]+ min=[0-9]+ avg=[0-9]+ p99=[0-9]+ max=[0-9]+' \
+		--expect-regex '^perf: observe wake_n=[0-9]+ wake_min=[0-9]+ wake_avg=[0-9]+ wake_max=[0-9]+ tick_n=[0-9]+ tick_avg=[0-9]+ tick_max=[0-9]+ switches=[0-9]+' \
+		--expect-cpu-lines
 
 test-phase7:
 	$(MAKE) --no-print-directory test-fair SMP=1

@@ -2,6 +2,7 @@
 #define TASK_LAB_CPU_H
 
 #include "arch.h"
+#include "latency.h"
 #include "list.h"
 #include "spinlock.h"
 #include "types.h"
@@ -57,6 +58,7 @@ struct cpu {
     struct task *finish_task; /* previous task not yet signed off */
     list_t runq;
     list_t sleepq;
+    list_t hrtimerq;         /* BLOCKED tasks with high-res ns deadlines */
 
     uint32_t online;
     uint32_t self_ok;
@@ -77,6 +79,13 @@ struct cpu {
     uint32_t timer_ticks;
     uint32_t trap_sched_count;
     uint32_t resched_ipi_count;
+
+    /* Phase 8a high-resolution timer state. */
+    uint64_t timer_next_tick_ns;   /* absolute next 1kHz tick deadline */
+    uint64_t timer_armed_deadline_ns; /* last programmed abs deadline */
+    uint32_t timer_oneshot;        /* 1: LAPIC TSC-deadline one-shot mode */
+
+    struct latency_stats latency;  /* always-on wake/tick/timerlat stats */
 };
 
 extern struct cpu cpus[MAX_CPUS];

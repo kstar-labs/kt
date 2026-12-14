@@ -35,3 +35,6 @@
   唤醒放置和 idle pull 功能验收。
 - `phase7c-stress-smp4.log`：阶段 7c 64 轮 block/wake 迁移压力（SMP=4）。
 - `phase7c-stress-smp8.log`：阶段 7c 64 轮 block/wake 迁移压力（SMP=8）。
+- `phase8a-perf-fair-smp1.log`：阶段 8a RT 前置基线（fair main + fair hog，
+  CPU0，1ms 绝对 deadline，SMP=1；含 time/timer 模式、总延迟、timer IRQ 和观测行）。
+- `phase8a-perf-fair-smp4.log`：同一基线在 SMP=4 启动下的结果（AP direct idle）。

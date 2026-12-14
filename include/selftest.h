@@ -18,5 +18,6 @@ NORETURN void selftest_fair(void);
 NORETURN void selftest_affinity(void);
 NORETURN void selftest_balance(void);
 NORETURN void selftest_balance_stress(void);
+NORETURN void selftest_perf(void);
 
 #endif /* TASK_LAB_SELFTEST_H */

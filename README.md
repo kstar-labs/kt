@@ -7,7 +7,8 @@ Avatar OS task 专项学习项目：用 **x86_64 + QEMU/KVM** 做一个 kernel-o
 
 ## 当前状态
 
-**阶段 1a–6、SMP 基础（7b）和阶段 7a/7c 已完成（阶段 7 总计完成）**。里程碑 tag：
+**阶段 1a–7 已完成；阶段 8a（RT 前置：高精度时间基准、hrtimer 与观测路径）已完成**。
+里程碑 tag：
 
 - `phase1a-1-boot-serial`：BSP 到 C、串口、测试基线；
 - `phase1a-2-idt`：IDT、trap frame、基本异常；
@@ -28,7 +29,9 @@ Avatar OS task 专项学习项目：用 **x86_64 + QEMU/KVM** 做一个 kernel-o
   调度验收，以及 READY/BLOCKED 的 `task_set_affinity` 基础；
 - `phase7c-complete`：pinned/unpinned fair 任务、创建/唤醒放置、idle pull、
   switch-out 签收和 balance/stress 验收；
-- `phase7-complete`：阶段 7 总计验收（公平调度、SMP、跨核唤醒、迁移与 idle pull）。
+- `phase7-complete`：阶段 7 总计验收（公平调度、SMP、跨核唤醒、迁移与 idle pull）；
+- `phase8a-complete`：RT 前置的 TSC 时间基准、LAPIC TSC-deadline one-shot、
+  hrtimer 高精度睡眠、常开延迟观测和 fair 性能基线。
 
 ### 阶段 1a 已实现
 
@@ -268,8 +271,39 @@ Avatar OS task 专项学习项目：用 **x86_64 + QEMU/KVM** 做一个 kernel-o
   `balance-stress: cpus=N rounds=64 workers=8 migrations=...`。阶段 7 总计验收的
   公平调度、SMP 调度、跨核唤醒、迁移与空闲拉取、类框架均通过。
 
+### 阶段 8a 已实现（RT 前置）
+
+- **高精度时间基准**：BSP 先用 CPUID.15H/16H 探测 TSC 频率，QEMU 不可得时退回
+  PIT channel 2 latch 实测（只用 0x43/0x42，不读 port 0x61）。频率校验区间
+  50 MHz..10 GHz；不可信时禁用高精度路径，`time_now_ns()` 退回 CPU0 粗 tick。
+  `arch_delay_us/ms` 在时间基准就绪后使用 TSC。
+- **LAPIC TSC-deadline one-shot**：TSC 可用且 CPUID.01H:ECX[24] 支持时，
+  `timer_start()` 改用 `MSR_IA32_TSC_DEADLINE`，按
+  `min(下一个 1 kHz tick, 最早 hrtimer deadline)` 编程；否则退回 PIT 标定的
+  周期 1 kHz 模式。只有真实 tick 才增加 `timer_ticks` 和调用 `sched_tick()`；
+  hrtimer-only 中断只处理高精度到期和重新编程。长关中断后不补跑 tick，只对齐到
+  `now + 1ms`。ISR 仍不调度。
+- **hrtimer 高精度睡眠**：per-CPU `hrtimerq` + `task_sleep_until_ns()`，timer
+  ISR 在本地 `rq_lock` 下过期 deadline 并唤醒；记录
+  deadline→timer ISR 的 `timer_irq_latency_ns`。活跃 hrtimer 任务在 BLOCKED
+  期间不迁移；wait queue/mutex 的 timeout 仍按 tick。没有 one-shot 时
+  `task_sleep_until_ns()` 向上取整退回 `task_sleep_ticks()`。
+- **常开观测路径**：`struct cpu.latency` 记录 wake→run、tick_gap、timer IRQ
+  延迟和 context switch 次数；`latency_reset_current()` 用于重置测量窗口。
+  当前没有 `/proc`/tracefs 入口，通过 `test-perf` 读取打印。
+- **性能基线**：`tests/perf_selftest.c`（fair main + fair hog 钉 CPU0，1 ms 绝对
+  deadline，100 warmup + 2000 samples）输出总延迟、timer IRQ 延迟、wake→run、
+  tick gap 和 switch 计数。最终 clean 回归（SMP=1）为
+  `p50=2078 p99=12497 p999=148934 max=152006`（ns），
+  `timerirq p99=8256 max=150624`，`wake_avg=1347`，`tick_max=1211830`。
+  多次运行的 p50 约 1.9–2.1 µs，p99 约 8–18 µs，p999 约 78–149 µs，尾部受
+  QEMU/KVM 宿主调度抖动影响明显；所有测试 `overruns=0 early=0`。
+- **尚未加入**：真实 IRQ-off/preempt-off 区间 trace（avatar 的 R0.5 可选层）；
+  当前 tick_gap 只是近似，不能当作最大关中断时间的严格上界。
+
+阶段 8 的 RT class、优先级/FIFO/RR、`rt_mutex` 优先级继承等尚未实现。
 RT/多级公平类、EEVDF/nice 完整映射、cgroup、NUMA、CPU hotplug 和运行中任务
-迁移等后续内容尚未开始。
+迁移等后续内容也尚未开始。
 
 ## 已知限制
 
@@ -317,9 +351,12 @@ RT/多级公平类、EEVDF/nice 完整映射、cgroup、NUMA、CPU hotplug 和�
   （使用 boot stack），AP 使用各自的静态 idle task 和 AP 栈。任务槽分配、任务
   创建/退出回收都没有全局锁；当前任务只在 BSP 创建，跨 CPU 并发创建/退出
   之前需要补 `task_pool` 锁和退出/回收机制。
-- timer 抢占现在是每 CPU 的；仍没有 tickless、timer wheel；超时唤醒在本地
-  CPU 入队，不做远端放置。每个 CPU 只处理本 CPU 的 sleepq；阶段 1a/2/3
-  selftest 和阶段 2–6 的单核 AP 路径不启用 AP timer。
+- 时间基准/定时器：高精度路径依赖 invariant TSC 和 CPUID TSC-deadline；不满足时
+  退回周期 1 kHz，`task_sleep_until_ns()` 退回 tick sleep。当前仍没有 tickless、
+  timer wheel；wait queue/mutex 的 timeout 仍按 tick，只有显式
+  `task_sleep_until_ns()` 使用 hrtimer。活跃 hrtimer 任务在 BLOCKED 期间不迁移；
+  高精度睡眠、tick 和调度共享 same CPU timer，ISR 仍只取本地 `rq_lock`。
+  阶段 1a/2/3 selftest 和阶段 2–6 的单核 AP 路径不启用 AP timer。
 - 等待队列和 mutex 已做 SMP=2/4/8 的真实跨 CPU 验收，但一个任务仍只有一个
   `wait_node`，同一时刻只能挂在一个 wait queue 或 mutex 等待表上；mutex 不支持
   递归、PI、超时或乐观自旋；wait queue 回调必须短小且不能睡眠/再取锁。
@@ -328,6 +365,10 @@ RT/多级公平类、EEVDF/nice 完整映射、cgroup、NUMA、CPU hotplug 和�
 - console 使用正式 irqsave spinlock（本地关中断 + `preempt_disable`），
   一次公共输出调用串行化；锁不可重入，timer/IPI ISR 不得打印。异步
   log/ring buffer 仍是更后面的可选演进。
+- 延迟观测目前是常开的 per-CPU 统计（wake→run、tick_gap、timer IRQ、switch
+  计数），由 `test-perf` 读取；没有 `/proc`/tracefs 接口，也没有真实
+  IRQ-off/preempt-off 区间 trace；tick_gap 只是近似。统计进入 wake/run/tick/
+  switch 热路径，基线数字包含这部分开销。
 - spinlock/preempt 语义已用跨 CPU 共享计数、跨 CPU mutex 和 SMP=2/4/8 验收；
   仍没有 `spin_trylock`、锁顺序检查、ticket lock 公平性或优先级继承。当前锁
   顺序契约是 condition mutex/waitqueue lock -> target `rq_lock`；timer 只取
@@ -359,6 +400,7 @@ make test-balance SMP=4    # 7c：unpinned 放置/唤醒/idle pull（必须 SMP=
 make test-balance-stress SMP=4  # 7c：多轮迁移压力（SMP>=4；也可 8）
 make test-phase7c          # balance + stress(SMP=4/8)
 make test-phase7           # 阶段 7 全部验收（fair/affinity/smp/balance/stress）
+make test-perf             # 阶段 8a fair 高精度延迟基线（SMP=1/4，CPU0）
 make test-matrix           # SMP=1,2,4 依次跑阶段 1a 的 selftest
 make clean
 ```
@@ -524,6 +566,23 @@ normal 模式下每个 AP 也会初始化 scheduler/idle/timer，随后所有核
 `test-balance-stress SMP=8`；`make test-phase7` 跑阶段 7 的全部验收（fair、
 affinity=2/4/8、smp=2/4/8、balance、stress=4/8）。
 
+`make test-perf` 通过 `selftest=perf` 触发阶段 8a 的 fair 高精度基线。它要求
+TSC 时间基准和 LAPIC TSC-deadline one-shot 可用（否则 panic），并让 CPU0 上的
+fair main 与 fair hog 一起运行：main 做 1 ms 绝对 deadline，100 warmup + 2000
+samples。要求：
+
+- 启动日志有 `time: tsc=...MHz source=...` 和 `timer: mode=tsc-deadline`；
+- 动态行 `perf: class=fair period=1000000 ...`；测试硬性检查 2000 个样本、
+  2000 个 timer IRQ 样本和 `hog_iters` 非零，`overruns/early` 在结果中报告。
+  当前保存基线为 `overruns=0 early=0`；
+- 还有 `perf: timerirq ...`（deadline→ISR）和
+  `perf: observe wake_n=... wake_min=... wake_avg=... wake_max=...
+  tick_n=... tick_avg=... tick_max=... switches=...`；
+- 标记：`TEST PASS: perf-clock`、`perf-timerlat`、`perf`；QEMU 退出码 1；无
+  `PANIC:`。
+- `test-perf` 把 AP 留在 direct idle，避免多核中断噪声；可以指定
+  `SMP=1` 或 `SMP=4`，measured task 仍在 CPU0。结果包含常开观测开销。
+
 ## 目录
 
 ```text
@@ -533,8 +592,8 @@ include/                 公共契约头（cpu/sched/sched_class/task/list/trap/
 driver/                  串口驱动
 kernel/                  cpu、preempt、timer、sched、sched_fair、sched_idle、task、waitqueue、mutex、console、panic、main
 lib/                     最小 string/mem 函数
-tests/                   selftest 任务（task/sched/preempt/lock/wait/smp/fair/affinity/balance/stress）与 QEMU harness
-docs/adr/                设计决策（0001 启动；0002 SMP；0003 console 锁时机；0004 task switch；0005 协作调度；0006 timer/抢占；0007 抢占控制/spinlock；0008 睡眠/等待队列/mutex；0009 SMP 调度基础；0010 fair 调度与 affinity；0011 迁移/负载均衡）
+tests/                   selftest 任务（task/sched/preempt/lock/wait/smp/fair/affinity/balance/stress/perf）与 QEMU harness
+docs/adr/                设计决策（0001 启动；0002 SMP；0003 console 锁时机；0004 task switch；0005 协作调度；0006 timer/抢占；0007 抢占控制/spinlock；0008 睡眠/等待队列/mutex；0009 SMP 调度基础；0010 fair 调度与 affinity；0011 迁移/负载均衡；0012 时间基准/hrtimer/观测）
 docs/stage-logs/         阶段日志（实现、失败、修复、观察）
 logs/                    里程碑原始测试日志快照
 ```
@@ -557,7 +616,8 @@ logs/                    里程碑原始测试日志快照
   非 idle 的 READY 任务通过 `task.run_node` 挂在对应类的 per-CPU 队列上，
   RUNNING 任务不在队列上，idle task 永不入队；调度器只通过
   `task_switch_raw()` 切换。pinned 任务不自动迁移；unpinned 任务在创建/唤醒
-  放置或 idle pull 时按负载移动。
+  放置或 idle pull 时按负载移动。BLOCKED 的高精度睡眠任务挂在
+  `cpu.hrtimerq`；活跃 hrtimer 任务不迁移，`sched_wake_locked()` 负责取消节点。
 - 调度器用静态优先级表选择类（当前 `fair -> idle`），`sched_schedule()` 不写死
   fair 策略。fair 类按 vruntime 最小选择；权重默认 1024（范围 1..1048576），
   每个 tick 的 vruntime 增量为 `1024*1024/weight`。入队时将 vruntime 至少钳到
@@ -568,6 +628,10 @@ logs/                    里程碑原始测试日志快照
   最轻 CPU，`sched_balance_idle()` 在 idle loop halt 前主动从忙 CPU 拉一个
   READY victim（源 CPU 至少两个 fair runnable）。pinned、on_cpu 和未签收的
   `switching_out` 任务不作为迁移对象；timer 超时唤醒保留在本地 CPU。
+- TSC 频率在 BSP 启动时标定一次；TSC-deadline 可用时 LAPIC timer 运行在
+  one-shot 模式，按 min(下一个 1 kHz tick, 最早 hrtimer) 编程。tick 仍是
+  1 kHz；hrtimer-only 中断不进 tick 记账。观测统计在 `struct cpu.latency`
+  中常开，wake 时间戳在 task 上、在调度器选中时结算。
 - `sched_schedule()` 只持有本 CPU 的 `rq_lock` 做决定，释放后才切换；`spin_unlock`
   对旧 current 的 preempt_count 生效，因此必须先释放 `rq_lock`，再发布新的
   `cpu->current`。远端 enqueue/unblock 锁目标 CPU 的 `rq_lock`，设置其
@@ -597,14 +661,14 @@ logs/                    里程碑原始测试日志快照
   wait_node 并调用 `task_unblock()`，由它在目标 `rq_lock` 下完成唤醒。wait queue
   回调在锁内执行，禁止睡眠、阻塞或再取锁。
 - AP 的 scheduler/idle/timer 由 `smp_set_ap_scheduler()` 在 BSP 启动 AP 前决定；
-  BSP 的 LAPIC timer 标定必须发生在 AP 启动之前。阶段 1a/2–6 与阶段 7a 的单核
-  selftest 走 AP direct idle，normal、SMP bridge、affinity 和 phase7c
-  balance/stress selftest 走 AP scheduler。
+  BSP 的 LAPIC timer 标定（或 TSC-deadline 模式选择）必须发生在 AP 启动之前。
+  阶段 1a/2–6、7a 单核 selftest 以及 8a perf（CPU0-only）走 AP direct idle；
+  normal、SMP bridge、affinity 和 phase7c balance/stress selftest 走 AP scheduler。
 - 每个小阶段先写清契约和验收，再实现；改 SMP 等编译配置必须用独立构建目录，
   不能复用不同配置的 `.o`。对象名保留 `.c`/`.S` 扩展，避免同名 C/汇编碰撞。
 - 协作更新（2026-12-15）：用户明确让 AI 继续写实现、由用户审查；
-  原计划中 switch/调度器/锁由用户先写的默认分工对阶段 2/3/4/5/6、SMP 基础及
-  阶段 7a/7c 放宽。
+  原计划中 switch/调度器/锁由用户先写的默认分工对阶段 2/3/4/5/6、SMP 基础、
+  阶段 7a/7c 及阶段 8a 放宽。
   阶段日志中列出了审查问题和契约。console 锁已按 ADR 0003 在阶段 4 启用 timer
   前引入，并在阶段 5 迁移到正式 irqsave spinlock。selftest 源码当前位于 `tests/`；
   提交 `15d7288` 从 `kernel/` 移入，旧阶段日志中的 `kernel/*_selftest.c` 是

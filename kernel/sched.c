@@ -2,11 +2,14 @@
 
 #include "atomic.h"
 #include "cpu.h"
+#include "hrtimer.h"
 #include "lapic.h"
+#include "latency.h"
 #include "panic.h"
 #include "sched_class.h"
 #include "spinlock.h"
 #include "task.h"
+#include "time.h"
 #include "timer.h"
 #include "trap.h"
 #include "types.h"
@@ -140,7 +143,8 @@ static struct task *sched_find_unpinned_victim_locked(struct cpu *cpu)
 
         if (task->sched_class == &sched_class_fair &&
             task->state == TASK_STATE_READY && task->on_rq &&
-            !task->pinned && !task->switching_out)
+            !task->pinned && !task->switching_out &&
+            task->hrtimer_deadline_ns == 0U)
             return task;
         node = list_node_pre(node);
     }
@@ -270,6 +274,7 @@ void sched_init(struct task *idle_task)
     spinlock_init(&cpu->rq_lock);
     list_init(&cpu->runq);
     list_init(&cpu->sleepq);
+    list_init(&cpu->hrtimerq);
     cpu->current = idle_task;
     cpu->idle_task = idle_task;
     cpu->finish_task = NULL;
@@ -366,6 +371,7 @@ bool sched_wake_locked(struct cpu *cpu, struct task *task)
         return false;
 
     sched_detach_sleep_locked(cpu, task);
+    hrtimer_cancel_locked(cpu, task);
 
     if (task->on_cpu) {
         if (task != cpu->current)
@@ -374,6 +380,7 @@ bool sched_wake_locked(struct cpu *cpu, struct task *task)
     } else {
         task->wake_pending = false;
         task->state = TASK_STATE_READY;
+        latency_mark_wake(task);
         sched_class_enqueue_locked(cpu, task);
     }
     atomic_store_release_u32(&cpu->need_resched, 1U);
@@ -404,7 +411,8 @@ void sched_unblock(struct task *task)
 
     target_cpu = source->cpu_index;
     if (!task->pinned && task->state == TASK_STATE_BLOCKED &&
-        !task->on_cpu && !task->switching_out)
+        !task->on_cpu && !task->switching_out &&
+        task->hrtimer_deadline_ns == 0U)
         target_cpu = sched_choose_cpu_unpinned();
     target = &cpus[target_cpu];
 
@@ -415,7 +423,7 @@ void sched_unblock(struct task *task)
         goto out;
 
     if (task->on_cpu || task->pinned || task->switching_out ||
-        target == source) {
+        task->hrtimer_deadline_ns != 0U || target == source) {
         woke = sched_wake_locked(source, task);
         if (woke)
             target_cpu = source->cpu_index;
@@ -648,7 +656,7 @@ bool task_set_affinity(struct task *task, uint32_t cpu)
     if (task->cpu_affinity != old_cpu)
         goto out;
     if (task->on_cpu || task->state == TASK_STATE_RUNNING ||
-        task->switching_out)
+        task->switching_out || task->hrtimer_deadline_ns != 0U)
         goto out;
 
     if (task->state == TASK_STATE_READY) {
@@ -778,6 +786,9 @@ void sched_schedule(void)
 
     if (prev == cpu->idle_task)
         prev->state = TASK_STATE_READY;
+
+    latency_mark_run(next, time_now_ns());
+    latency_switch();
 
     prev->switching_out = true;
     cpu->finish_task = prev;

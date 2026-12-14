@@ -61,7 +61,11 @@ struct task {
     uint32_t weight;         /* fair-class relative weight */
     uint64_t vruntime;       /* fair-class virtual runtime */
     uint64_t runtime_ticks;  /* ticks charged while running (scheduler stats) */
+    uint64_t wake_ns;        /* wake timestamp for latency observation */
+    uint64_t hrtimer_deadline_ns; /* absolute hi-res sleep deadline; 0 = none */
+    uint64_t timer_irq_latency_ns; /* deadline -> timer ISR latency, hi-res */
     list_node_t run_node;    /* upper-layer class run-queue linkage */
+    list_node_t hrtimer_node; /* membership in cpu.hrtimerq */
     list_node_t sleep_node;  /* membership in the affinity CPU sleep queue */
     list_node_t wait_node;   /* membership in a wait queue or mutex wait list */
     struct wait_queue *wait_queue; /* wait queue owning wait_node, if any */
@@ -221,6 +225,16 @@ void task_unblock(struct task *task);
  * they woke should use a wait queue and recheck their condition.
  */
 void task_sleep_ticks(uint32_t ticks);
+
+/*
+ * High-resolution absolute sleep.  Blocks until time_now_ns() reaches
+ * deadline_ns (must use the calibrated TSC/timebase; falls back to tick
+ * sleep when the one-shot timer is unavailable).  Callers that need exact
+ * timer IRQ latency can inspect task.timer_irq_latency_ns after return.
+ * While BLOCKED with an active hrtimer deadline, a task is not migrated;
+ * the deadline lives on the current CPU's hrtimer queue.
+ */
+void task_sleep_until_ns(uint64_t deadline_ns);
 
 /* Called once per timer tick on each CPU to expire that CPU's sleep queue. */
 void task_sleep_tick(void);

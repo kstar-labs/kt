@@ -57,6 +57,7 @@ NORETURN void kernel_main(uint32_t magic, uint32_t info_phys)
     bool smp_selftest = str_contains(cmdline, "selftest=smp");
     bool fair_selftest = str_contains(cmdline, "selftest=fair");
     bool affinity_selftest = str_contains(cmdline, "selftest=affinity");
+    bool perf_selftest = str_contains(cmdline, "selftest=perf");
     bool balance_stress_selftest =
         str_contains(cmdline, "selftest=balance-stress");
     bool balance_selftest =
@@ -85,14 +86,15 @@ NORETURN void kernel_main(uint32_t magic, uint32_t info_phys)
         panic("balance-stress selftest requires SMP>=4");
 
     /*
-     * Single-core selftests keep APs on the phase 1a direct idle loop.
-     * Normal multi-core boots and the SMP bridge start a scheduler, idle
-     * task and LAPIC timer on every AP before it reports online.
+     * Single-core selftests (and the CPU0-only perf benchmark) keep APs on
+     * the phase 1a direct idle loop.  Normal multi-core boots and the SMP
+     * bridge start a scheduler, idle task and LAPIC timer on every AP before
+     * it reports online.
      */
     bool single_cpu_selftest = phase1a_selftest || phase2_selftest ||
                                phase3_selftest || phase4_selftest ||
                                phase5_selftest || phase6_selftest ||
-                               fair_selftest;
+                               fair_selftest || perf_selftest;
     smp_set_ap_scheduler(!single_cpu_selftest || smp_selftest);
 
     cpu_init_bsp();
@@ -109,6 +111,9 @@ NORETURN void kernel_main(uint32_t magic, uint32_t info_phys)
 
     if (balance_selftest)
         selftest_balance();
+
+    if (perf_selftest)
+        selftest_perf();
 
     if (fair_selftest)
         selftest_fair();

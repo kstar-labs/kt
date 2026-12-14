@@ -28,6 +28,14 @@ void lapic_timer_calibrate(uint32_t hz);
  * timer unmasked.
  */
 void lapic_timer_start(uint8_t vector, uint32_t hz);
+
+/*
+ * TSC-deadline one-shot mode.  Start clears the current deadline and puts
+ * the LVT timer in TSC-deadline mode; arm writes an absolute TSC deadline.
+ * Requires IF=0 and CPUID.01H:ECX.TSC_Deadline support.
+ */
+void lapic_timer_start_oneshot(uint8_t vector);
+void lapic_timer_arm_tsc(uint64_t deadline_tsc);
 void lapic_eoi(void);
 void lapic_send_ipi(uint32_t apic_id, uint8_t vector);
 void lapic_send_init(uint32_t apic_id);

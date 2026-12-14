@@ -77,6 +77,16 @@ static inline uint64_t arch_read_cr2(void)
     return value;
 }
 
+/* Unserialized timestamp counter read (low overhead, monotonic on x86_64). */
+static inline uint64_t arch_read_tsc(void)
+{
+    uint32_t low;
+    uint32_t high;
+
+    __asm__ volatile("rdtsc" : "=a"(low), "=d"(high));
+    return ((uint64_t)high << 32) | (uint64_t)low;
+}
+
 /* Trigger a software breakpoint in the current CPU.  Used by the IDT selftest. */
 static inline void arch_breakpoint(void)
 {

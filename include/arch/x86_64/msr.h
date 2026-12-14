@@ -4,6 +4,7 @@
 #include "types.h"
 
 #define MSR_IA32_APIC_BASE 0x0000001BU
+#define MSR_IA32_TSC_DEADLINE 0x000006E0U
 #define MSR_IA32_GS_BASE   0xC0000101U
 
 static inline uint64_t msr_read(uint32_t msr)

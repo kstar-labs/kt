@@ -29,6 +29,7 @@
 #define LAPIC_ICR_BUSY      (1U << 12)
 #define LAPIC_ICR_LEVEL     (1U << 14)
 #define LAPIC_TIMER_PERIODIC (1U << 17)
+#define LAPIC_TIMER_TSC_DEADLINE (1U << 18)
 #define LAPIC_TIMER_DIV_16   0x03U
 
 #define LAPIC_EXPECTED_BASE 0xFEE00000ULL
@@ -132,6 +133,24 @@ void lapic_timer_start(uint8_t vector, uint32_t hz)
     lapic_write(LAPIC_TIMER_ICR, 0U);
     lapic_write(LAPIC_TIMER_ICR, calibrated_ticks);
     lapic_write(LAPIC_LVT_TIMER, LAPIC_TIMER_PERIODIC | (uint32_t)vector);
+}
+
+void lapic_timer_start_oneshot(uint8_t vector)
+{
+    if (arch_irq_enabled())
+        panic("lapic_timer_start_oneshot: interrupts must be disabled");
+
+    lapic_write(LAPIC_TIMER_DCR, LAPIC_TIMER_DIV_16);
+    lapic_write(LAPIC_TIMER_ICR, 0U);
+    lapic_write(LAPIC_LVT_TIMER, LAPIC_LVT_MASKED | (uint32_t)vector);
+    msr_write(MSR_IA32_TSC_DEADLINE, 0U);
+    lapic_write(LAPIC_LVT_TIMER,
+                LAPIC_TIMER_TSC_DEADLINE | (uint32_t)vector);
+}
+
+void lapic_timer_arm_tsc(uint64_t deadline_tsc)
+{
+    msr_write(MSR_IA32_TSC_DEADLINE, deadline_tsc);
 }
 
 void lapic_eoi(void)

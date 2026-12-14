@@ -3,10 +3,12 @@
 #include "ap_boot.h"
 #include "atomic.h"
 #include "console.h"
+#include "hrtimer.h"
 #include "lapic.h"
 #include "panic.h"
 #include "sched.h"
 #include "task.h"
+#include "time.h"
 #include "timer.h"
 #include "trap.h"
 #include "wait.h"
@@ -75,8 +77,18 @@ void cpu_init_bsp(void)
     lapic_init();
     me->apic_id = lapic_id();
 
-    /* The PIT is a global resource; calibrate once on the BSP before APs. */
-    lapic_timer_calibrate(TIMER_TICK_HZ);
+    /*
+     * Calibrate the TSC before the LAPIC timer.  The PIT is a global
+     * resource, so both calibrations happen once on the BSP before APs.
+     */
+    time_init_bsp();
+
+    /*
+     * TSC-deadline one-shot mode uses the absolute TSC and does not need
+     * LAPIC counter calibration.  Keep the periodic fallback calibrated.
+     */
+    if (!hrtimer_available())
+        lapic_timer_calibrate(TIMER_TICK_HZ);
 
     console_printf("cpu %u: online apic_id=%u\n", me->cpu_index, me->apic_id);
 

@@ -6,6 +6,8 @@
 #include "panic.h"
 #include "sched.h"
 #include "sched_class.h"
+#include "hrtimer.h"
+#include "time.h"
 #include "timer.h"
 #include "trap.h"
 #include "types.h"
@@ -49,8 +51,12 @@ void task_init_boot(void)
     task_boot.weight = SCHED_WEIGHT_DEFAULT;
     task_boot.vruntime = 0U;
     task_boot.runtime_ticks = 0U;
+    task_boot.wake_ns = 0U;
+    task_boot.hrtimer_deadline_ns = 0U;
+    task_boot.timer_irq_latency_ns = 0U;
     list_node_init(&task_boot.run_node);
     list_node_init(&task_boot.sleep_node);
+    list_node_init(&task_boot.hrtimer_node);
     list_node_init(&task_boot.wait_node);
     task_boot.wait_queue = NULL;
     task_boot.wait_timed = false;
@@ -102,8 +108,12 @@ static struct task *task_create_common(bool pinned, uint32_t cpu,
     task->weight = SCHED_WEIGHT_DEFAULT;
     task->vruntime = 0U;
     task->runtime_ticks = 0U;
+    task->wake_ns = 0U;
+    task->hrtimer_deadline_ns = 0U;
+    task->timer_irq_latency_ns = 0U;
     list_node_init(&task->run_node);
     list_node_init(&task->sleep_node);
+    list_node_init(&task->hrtimer_node);
     list_node_init(&task->wait_node);
     task->wait_queue = NULL;
     task->wait_timed = false;
@@ -158,8 +168,12 @@ struct task *task_init_ap_idle(uint32_t cpu, uintptr_t stack_low,
     task->weight = SCHED_WEIGHT_DEFAULT;
     task->vruntime = 0U;
     task->runtime_ticks = 0U;
+    task->wake_ns = 0U;
+    task->hrtimer_deadline_ns = 0U;
+    task->timer_irq_latency_ns = 0U;
     list_node_init(&task->run_node);
     list_node_init(&task->sleep_node);
+    list_node_init(&task->hrtimer_node);
     list_node_init(&task->wait_node);
     task->wait_queue = NULL;
     task->wait_timed = false;
@@ -375,6 +389,75 @@ void task_sleep_ticks(uint32_t ticks)
         panic("task_sleep_ticks: task %u left on sleep queue", cur->id);
     cur->wait_timed = false;
     cur->wait_deadline = 0U;
+    spin_unlock(&cpu->rq_lock);
+    arch_irq_restore(flags);
+}
+
+void task_sleep_until_ns(uint64_t deadline_ns)
+{
+    struct cpu *cpu;
+    struct task *cur;
+    uint64_t flags;
+    uint64_t now;
+
+    task_assert_can_block("task_sleep_until_ns");
+    now = time_now_ns();
+    if (deadline_ns <= now)
+        return;
+
+    /*
+     * Precise hrtimer wakeups require the TSC-deadline one-shot path.  In
+     * the periodic fallback, round up to the next tick and use the existing
+     * tick sleep path.
+     */
+    if (!time_highres_available() || !timer_oneshot_enabled()) {
+        uint64_t ticks = (deadline_ns - now + TIMER_TICK_PERIOD_NS - 1ULL) /
+                         TIMER_TICK_PERIOD_NS;
+
+        if (ticks == 0U)
+            ticks = 1U;
+        if (ticks > 0xFFFFFFFFULL)
+            ticks = 0xFFFFFFFFULL;
+        task_sleep_ticks((uint32_t)ticks);
+        return;
+    }
+
+    cpu = this_cpu();
+    cur = cpu->current;
+    flags = arch_irq_save();
+    spin_lock(&cpu->rq_lock);
+    if (cur->state != TASK_STATE_RUNNING)
+        panic("task_sleep_until_ns: task %u is not RUNNING", cur->id);
+    if (cur->hrtimer_deadline_ns != 0U ||
+        list_contains(&cpu->hrtimerq, &cur->hrtimer_node))
+        panic("task_sleep_until_ns: task %u already has a hi-res sleep",
+              cur->id);
+    if (list_contains(&cpu->sleepq, &cur->sleep_node))
+        panic("task_sleep_until_ns: task %u is already on tick sleepq",
+              cur->id);
+
+    cur->wait_queue = NULL;
+    cur->wait_timed = false;
+    cur->wait_deadline = 0U;
+    cur->wake_pending = false;
+    cur->hrtimer_deadline_ns = deadline_ns;
+    cur->timer_irq_latency_ns = 0U;
+    cur->state = TASK_STATE_BLOCKED;
+    list_insert_last(&cpu->hrtimerq, &cur->hrtimer_node);
+    timer_rearm_locked();
+    spin_unlock(&cpu->rq_lock);
+    arch_irq_restore(flags);
+
+    task_block();
+
+    flags = arch_irq_save();
+    spin_lock(&cpu->rq_lock);
+    if (list_contains(&cpu->hrtimerq, &cur->hrtimer_node)) {
+        list_delete(&cpu->hrtimerq, &cur->hrtimer_node);
+        cur->hrtimer_deadline_ns = 0U;
+    }
+    if (cur->hrtimer_deadline_ns != 0U)
+        panic("task_sleep_until_ns: task %u deadline survived", cur->id);
     spin_unlock(&cpu->rq_lock);
     arch_irq_restore(flags);
 }
