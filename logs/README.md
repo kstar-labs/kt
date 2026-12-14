@@ -31,3 +31,7 @@
   固定 200-tick 窗口与 idle fallback 验收。
 - `phase7a-affinity-smp{2,4,8}.log`：READY 迁移 IPI、BLOCKED 超时
   sleepq/deadline 重基和 running-task 迁移拒绝验收。
+- `phase7c-balance-smp4.log`：阶段 7c unpinned 创建放置、pinned 隔离、
+  唤醒放置和 idle pull 功能验收。
+- `phase7c-stress-smp4.log`：阶段 7c 64 轮 block/wake 迁移压力（SMP=4）。
+- `phase7c-stress-smp8.log`：阶段 7c 64 轮 block/wake 迁移压力（SMP=8）。

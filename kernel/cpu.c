@@ -87,6 +87,10 @@ NORETURN void cpu_idle_loop(void)
 {
     for (;;) {
         atomic_fetch_add_u32(&this_cpu()->idle_count, 1U);
+        if (sched_balance_idle()) {
+            sched_schedule();
+            continue;
+        }
         arch_irq_enable_and_halt();
     }
 }

@@ -43,6 +43,7 @@ void task_init_boot(void)
     task_boot.preempt_count = 0U;
     task_boot.on_cpu = true;
     task_boot.wake_pending = false;
+    task_boot.switching_out = false;
     task_boot.sched_class = &sched_class_idle;
     task_boot.on_rq = false;
     task_boot.weight = SCHED_WEIGHT_DEFAULT;
@@ -55,6 +56,7 @@ void task_init_boot(void)
     task_boot.wait_timed = false;
     task_boot.wait_deadline = 0U;
     task_boot.cpu_affinity = 0U;
+    task_boot.pinned = true;
     task_boot.entry = NULL;
     task_boot.arg = NULL;
     task_boot.id = 0U;
@@ -62,15 +64,16 @@ void task_init_boot(void)
     task_write_canary(&task_boot);
 }
 
-struct task *task_create_on(uint32_t cpu, void (*entry)(void *), void *arg,
-                            const char *name)
+static struct task *task_create_common(bool pinned, uint32_t cpu,
+                                       void (*entry)(void *), void *arg,
+                                       const char *name)
 {
     struct task *task = NULL;
 
     if (entry == NULL)
-        panic("task_create_on: null entry");
+        panic("task_create: null entry");
     if (cpu >= CONFIG_SMP_CPUS || cpu >= MAX_CPUS)
-        panic("task_create_on: invalid cpu %u", cpu);
+        panic("task_create: invalid cpu %u", cpu);
 
     for (uint32_t i = 0; i < MAX_TASKS; i++) {
         if (task_pool[i].state == TASK_STATE_NEW) {
@@ -91,7 +94,9 @@ struct task *task_create_on(uint32_t cpu, void (*entry)(void *), void *arg,
     task->preempt_count = 0U;
     task->on_cpu = false;
     task->wake_pending = false;
+    task->switching_out = false;
     task->cpu_affinity = cpu;
+    task->pinned = pinned;
     task->sched_class = &sched_class_fair;
     task->on_rq = false;
     task->weight = SCHED_WEIGHT_DEFAULT;
@@ -108,6 +113,18 @@ struct task *task_create_on(uint32_t cpu, void (*entry)(void *), void *arg,
     arch_task_init_context(task);
     task->state = TASK_STATE_READY;
     return task;
+}
+
+struct task *task_create_on(uint32_t cpu, void (*entry)(void *), void *arg,
+                            const char *name)
+{
+    return task_create_common(true, cpu, entry, arg, name);
+}
+
+struct task *task_create_unpinned(void (*entry)(void *), void *arg,
+                                  const char *name)
+{
+    return task_create_common(false, this_cpu()->cpu_index, entry, arg, name);
 }
 
 struct task *task_create(void (*entry)(void *), void *arg, const char *name)
@@ -133,7 +150,9 @@ struct task *task_init_ap_idle(uint32_t cpu, uintptr_t stack_low,
     task->preempt_count = 0U;
     task->on_cpu = true;
     task->wake_pending = false;
+    task->switching_out = false;
     task->cpu_affinity = cpu;
+    task->pinned = true;
     task->sched_class = &sched_class_idle;
     task->on_rq = false;
     task->weight = SCHED_WEIGHT_DEFAULT;
@@ -160,6 +179,9 @@ struct task *task_init_ap_idle(uint32_t cpu, uintptr_t stack_low,
  */
 NORETURN void task_bootstrap(struct task *task)
 {
+    /* Complete the switch-out sign-off for the task we replaced. */
+    sched_finish_switch();
+
     if (task == NULL || task->entry == NULL)
         panic("task_bootstrap: invalid task");
 

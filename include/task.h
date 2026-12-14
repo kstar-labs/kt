@@ -17,7 +17,8 @@
  * preempt.h/spinlock.h); phase 6 adds BLOCKED tasks, wait nodes and
  * sleep-timeout state; phase 7a adds a scheduler-class pointer, fair weight /
  * vruntime accounting, per-task run ticks and READY/BLOCKED
- * task_set_affinity() support.  A task owns a kernel stack
+ * task_set_affinity() support.  Phase 7c adds pinned/unpinned migration and
+ * CPU_AFFINITY_ANY.  A task owns a kernel stack
  * and a saved stack pointer.
  * `sp` MUST be the first field: arch/x86_64/switch.S stores the outgoing
  * context at offset 0.  The switch itself saves/restores the x86_64
@@ -28,6 +29,14 @@
  */
 struct wait_queue;
 struct sched_class;
+
+/*
+ * "Any CPU" / unpinned sentinel accepted by task_set_affinity().  A task
+ * never stores this value in cpu_affinity: the field always names the CPU
+ * where the task is currently queued/running/blocked, while task.pinned says
+ * whether the scheduler may move it.
+ */
+#define CPU_AFFINITY_ANY ((uint32_t)0xFFFFFFFFU)
 
 enum task_state {
     TASK_STATE_NEW = 0, /* free slot in the static pool / unstarted task */
@@ -44,7 +53,9 @@ struct task {
     uint32_t preempt_count;  /* >0 disables passive preemption; per-task */
     bool on_cpu;             /* currently the affinity CPU's current task */
     bool wake_pending;       /* woken while still on_cpu in BLOCKED state */
-    uint32_t cpu_affinity;   /* current affinity CPU; see task_set_affinity() */
+    bool switching_out;      /* switch-out not yet signed off */
+    uint32_t cpu_affinity;   /* current CPU; a concrete 0..CONFIG_SMP_CPUS-1 */
+    bool pinned;             /* false: load balancer/wakeup may migrate it */
     const struct sched_class *sched_class; /* fair/idle policy object */
     bool on_rq;              /* linked in the class run queue of cpu_affinity */
     uint32_t weight;         /* fair-class relative weight */
@@ -86,11 +97,15 @@ struct task *task_create(void (*entry)(void *), void *arg, const char *name);
 /*
  * Create a task pinned to cpu.  The CPU must be online and have a
  * scheduler when the task is eventually enqueued; creation itself only
- * initializes the descriptor.  Existing task_create() pins to the calling
- * CPU.  There is no migration in this phase.
+ * initializes the descriptor.  task_create() pins to the calling CPU.
+ * task_create_unpinned() creates a fair task that the scheduler may migrate
+ * through wake placement / idle pull.  Enqueue still chooses the initial
+ * CPU for an unpinned task.
  */
 struct task *task_create_on(uint32_t cpu, void (*entry)(void *), void *arg,
                             const char *name);
+struct task *task_create_unpinned(void (*entry)(void *), void *arg,
+                                  const char *name);
 
 /*
  * Initialize the static idle task used by an AP (cpu >= 1).  The AP calls
@@ -101,20 +116,29 @@ struct task *task_init_ap_idle(uint32_t cpu, uintptr_t stack_low,
                                uintptr_t stack_high);
 
 /*
- * Change a fair task's CPU affinity.
+ * Change a fair task's CPU affinity / pin policy.
  *
- * Supported states:
+ * cpu is either a concrete CPU id or CPU_AFFINITY_ANY:
+ *   - CPU_AFFINITY_ANY unpins the task.  It is allowed on a RUNNING/on_cpu
+ *     task because nothing moves immediately; if the task is READY and
+ *     queued, idle CPUs are kicked to pull it.  A later wake/idle pull may
+ *     move it.
+ *   - A concrete CPU pins the task.  Re-pinning to its current CPU is
+ *     allowed on a RUNNING/on_cpu task; migrating to a different CPU is not.
  *   - READY and already queued: claim both CPU rq_locks in ascending CPU
  *     order, dequeue from the source class queue and enqueue on target;
  *   - READY and not queued: update affinity; a later enqueue uses target;
  *   - BLOCKED and off-CPU: update affinity, move its active timeout from the
  *     source CPU sleepq to target, and rebase the absolute deadline into the
  *     target CPU's tick domain; the future wake runs on target.
- * RUNNING/on_cpu tasks, idle tasks, invalid CPU ids, offline CPUs and CPUs
- * without an initialized scheduler are rejected and return false.  The
- * caller must not hold an rq_lock.  This is a READY/BLOCKED migration helper;
- * migrating a currently running task still requires stop/remote coordination
- * and is deliberately not supported here.
+ * Idle tasks, invalid CPU ids, offline CPUs and CPUs without an initialized
+ * scheduler return false.  A READY/BLOCKED task whose context switch has not
+ * been signed off yet (task.switching_out) also returns false rather than
+ * racing the switch; this window is short and the caller may retry after the
+ * task is fully off-CPU.  The caller must not hold an rq_lock.  This is a
+ * pin-policy/READY/BLOCKED migration helper; migrating a currently running
+ * task to another CPU still requires stop/remote coordination and is
+ * deliberately not supported here.
  */
 bool task_set_affinity(struct task *task, uint32_t cpu);
 

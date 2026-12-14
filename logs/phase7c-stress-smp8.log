@@ -1,0 +1,25 @@
+
+[task-lab] x86_64 BSP: entered C
+boot: BSP reached C (magic=0x2badb002 info=0x9500 flags=0x24f)
+boot: mem lower=639 KiB upper=260988 KiB
+boot: cmdline "/home/ajax/Desktop/Project/Kernel/task-lab/build/smp8/kernel.bin selftest=balance-stress"
+cpu 0: online apic_id=0
+smp: starting cpu 1
+cpu 1: online apic_id=1
+smp: starting cpu 2
+cpu 2: online apic_id=2
+smp: starting cpu 3
+cpu 3: online apic_id=3
+smp: starting cpu 4
+cpu 4: online apic_id=4
+smp: starting cpu 5
+cpu 5: online apic_id=5
+smp: starting cpu 6
+cpu 6: online apic_id=6
+smp: starting cpu 7
+cpu 7: online apic_id=7
+smp: online=8/8
+balance-stress: cpus=8 rounds=64 workers=8 migrations=445
+TEST PASS: balance-stress-pinned
+TEST PASS: balance-stress-migrate
+TEST PASS: balance-stress

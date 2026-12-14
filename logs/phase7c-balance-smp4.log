@@ -1,0 +1,19 @@
+
+[task-lab] x86_64 BSP: entered C
+boot: BSP reached C (magic=0x2badb002 info=0x9500 flags=0x24f)
+boot: mem lower=639 KiB upper=260988 KiB
+boot: cmdline "/home/ajax/Desktop/Project/Kernel/task-lab/build/smp4/kernel.bin selftest=balance"
+cpu 0: online apic_id=0
+smp: starting cpu 1
+cpu 1: online apic_id=1
+smp: starting cpu 2
+cpu 2: online apic_id=2
+smp: starting cpu 3
+cpu 3: online apic_id=3
+smp: online=4/4
+TEST PASS: balance-spread
+TEST PASS: balance-pinned
+TEST PASS: balance-wake-placement
+TEST PASS: balance-idle-pull
+balance: spread=4 wake_cpu=1 pull_cpu=1
+TEST PASS: balance

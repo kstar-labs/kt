@@ -57,6 +57,10 @@ NORETURN void kernel_main(uint32_t magic, uint32_t info_phys)
     bool smp_selftest = str_contains(cmdline, "selftest=smp");
     bool fair_selftest = str_contains(cmdline, "selftest=fair");
     bool affinity_selftest = str_contains(cmdline, "selftest=affinity");
+    bool balance_stress_selftest =
+        str_contains(cmdline, "selftest=balance-stress");
+    bool balance_selftest =
+        str_contains(cmdline, "selftest=balance") && !balance_stress_selftest;
 
     /* Phase 2/3/4/5/6 and fair selftests are deliberately single-CPU. */
     if (phase2_selftest && CONFIG_SMP_CPUS != 1U)
@@ -75,6 +79,10 @@ NORETURN void kernel_main(uint32_t magic, uint32_t info_phys)
         panic("fair selftest requires SMP=1");
     if (affinity_selftest && CONFIG_SMP_CPUS < 2U)
         panic("affinity selftest requires SMP>=2");
+    if (balance_selftest && CONFIG_SMP_CPUS != 4U)
+        panic("balance selftest requires SMP=4");
+    if (balance_stress_selftest && CONFIG_SMP_CPUS < 4U)
+        panic("balance-stress selftest requires SMP>=4");
 
     /*
      * Single-core selftests keep APs on the phase 1a direct idle loop.
@@ -95,6 +103,12 @@ NORETURN void kernel_main(uint32_t magic, uint32_t info_phys)
 
     if (affinity_selftest)
         selftest_affinity();
+
+    if (balance_stress_selftest)
+        selftest_balance_stress();
+
+    if (balance_selftest)
+        selftest_balance();
 
     if (fair_selftest)
         selftest_fair();

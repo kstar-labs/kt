@@ -7,7 +7,7 @@ Avatar OS task 专项学习项目：用 **x86_64 + QEMU/KVM** 做一个 kernel-o
 
 ## 当前状态
 
-**阶段 1a–6、SMP 基础（7b 前置）和阶段 7a 已完成**。里程碑 tag：
+**阶段 1a–6、SMP 基础（7b）和阶段 7a/7c 已完成（阶段 7 总计完成）**。里程碑 tag：
 
 - `phase1a-1-boot-serial`：BSP 到 C、串口、测试基线；
 - `phase1a-2-idt`：IDT、trap frame、基本异常；
@@ -25,7 +25,10 @@ Avatar OS task 专项学习项目：用 **x86_64 + QEMU/KVM** 做一个 kernel-o
 - `smp-bridge`：per-CPU `rq_lock`/sleepq、AP scheduler/idle/timer、任务亲和性、
   跨核唤醒与 reschedule IPI，SMP=2/4/8 的 affinity/spinlock/mutex 验收；
 - `phase7a-complete`：`sched_class` fair/idle、权重与 vruntime、固定 tick 公平
-  调度验收，以及 READY/BLOCKED 的 `task_set_affinity` 基础。
+  调度验收，以及 READY/BLOCKED 的 `task_set_affinity` 基础；
+- `phase7c-complete`：pinned/unpinned fair 任务、创建/唤醒放置、idle pull、
+  switch-out 签收和 balance/stress 验收；
+- `phase7-complete`：阶段 7 总计验收（公平调度、SMP、跨核唤醒、迁移与 idle pull）。
 
 ### 阶段 1a 已实现
 
@@ -171,7 +174,8 @@ Avatar OS task 专项学习项目：用 **x86_64 + QEMU/KVM** 做一个 kernel-o
   online；CPU0 仍使用 boot task 作为 idle task。
 - `struct task` 增加 `cpu_affinity`；`task_create_on(cpu, ...)` 创建钉在
   指定 CPU 的任务，`task_create()` 默认钉在当前 CPU；SMP bridge 阶段不做
-  迁移/负载均衡（阶段 7a 另加入 READY/BLOCKED 的 `task_set_affinity` 基础）。
+  迁移/负载均衡（7a 加入 READY/BLOCKED 的显式 `task_set_affinity` 基础，7c
+  加入自动迁移/负载均衡）。
 - `sched_enqueue()`/`task_unblock()` 在目标 CPU 的 `rq_lock` 下入队或置
   `wake_pending`，设置目标 `need_resched`，必要时向目标 CPU 发送向量 `0xF1`
   的 reschedule IPI；timer/IPI ISR 只计数、EOI、置 `need_resched`，仍不调度。
@@ -223,8 +227,49 @@ Avatar OS task 专项学习项目：用 **x86_64 + QEMU/KVM** 做一个 kernel-o
   SMP bridge 模式下每个 CPU 仍有 scheduler/idle/timer；SMP bridge 回归
   SMP=2/4/8 通过。
 
-阶段 7c 的自动迁移/负载均衡、idle pull 和正在运行任务迁移，以及
-`CPU_AFFINITY_ANY`、RT/多级公平类、EEVDF/nice 映射和 cgroup 等尚未开始。
+### 阶段 7c 已实现
+
+- `struct task` 增加 `pinned` 与 `switching_out`；`cpu_affinity` 仍是当前具体的
+  CPU 编号。`task_create()`/`task_create_on()` 默认 pinned；
+  `task_create_unpinned()` 创建可由调度器自动迁移的 fair 任务；
+  `task_set_affinity(task, CPU_AFFINITY_ANY)` 解除绑定。
+- 负载指标先采用 (fair weight sum, nr_running)：统计每颗 CPU 当前 fair current
+  和 fair runq；最轻 CPU 按 weight sum、再按 nr 选择，平手保留较小 CPU 编号。
+  `sched_enqueue()` 为新 unpinned 任务选最轻 CPU；`sched_unblock()` 对 off-CPU 的
+  unpinned 任务做唤醒放置。pinned、仍在 on_cpu 或正在切换中的任务不会被唤醒迁移。
+- idle pull：`cpu_idle_loop()` 在 halt 前调用 `sched_balance_idle()`。本地是 idle
+  且 rq 为空时，扫描其他在线 CPU 上“有 unpinned READY victim 且至少两个 fair
+  runnable 任务”的源 CPU，按最高 weight sum 选择；取 runq 尾部（高 vruntime）
+  victim，按源/本地 CPU 升序获取两把 `rq_lock`，dequeue -> 改 affinity -> enqueue，
+  置本地 `need_resched`，随后由 idle loop 调度；成功后继续循环而不是 halt，因此
+  空闲 CPU 主动拉取，不需要等待下一次 tick。
+- 显式 affinity 迁移、创建/唤醒放置、idle pull 的双 CPU 操作都按 CPU 编号升序
+  取 `rq_lock`；既有的 wait-queue/mutex condition lock -> target `rq_lock` 的顺序
+  不变；timer 仍只取本 CPU `rq_lock`，ISR 不调度。
+- switch-out 窗口：调度器在释放 `rq_lock` 前记录
+  `prev->switching_out`/`cpu->finish_task`；下一个任务在 `task_bootstrap()` 或
+  `sched_schedule()` 的切换后路径调用 `sched_finish_switch()` 签收。所有 READY
+  迁移路径跳过 `switching_out` 任务，避免其上下文保存尚未完成时被另一颗 CPU
+  入队。仍然不支持直接从一颗 CPU 迁移 RUNNING 任务。
+- timer 超时唤醒发生在 timer ISR，保留在本地 CPU 入队（不在 ISR 跨 CPU 取锁）；
+  如果源 CPU 还有其他可运行 fair 任务，idle pull 可以再迁移。wait queue/mutex 的
+  显式信号唤醒走 `sched_unblock()` 的放置路径。
+- `task_set_affinity()` 支持 exact CPU 的 READY/BLOCKED 迁移、pin/unpin、在 RUNNING
+  任务上仅改 pin 策略（ANY 或当前 CPU）；改绑到其他 CPU 对 RUNNING 仍返回 false。
+  BLOCKED 迁移仍搬 sleepq 并按 tick 域重基 timeout。
+- 测试：`tests/balance_selftest.c`（SMP=4）用 spawn barrier 验证 unpinned 创建放置、
+  pinned hog/guard 不迁移、blocked waiter 从 CPU3 唤醒到 CPU1，以及 CPU1 blocker
+  退出后 idle pull；`tests/balance_stress_selftest.c`（SMP=4/8）用 8 个 unpinned
+  worker 和 4 个 pinned anchor 做 64 轮“全部阻塞 -> 全部唤醒”迁移压力，每轮要求
+  恰好 N 个 done、无重复/丢失、任务按 affinity 运行，并检查 canary 和迁移次数。
+- `make test-balance SMP=4`、`make test-balance-stress SMP=4/8`、
+  `make test-phase7c`、`make test-phase7`；动态行
+  `balance: spread=4 wake_cpu=1 pull_cpu=1` 与
+  `balance-stress: cpus=N rounds=64 workers=8 migrations=...`。阶段 7 总计验收的
+  公平调度、SMP 调度、跨核唤醒、迁移与空闲拉取、类框架均通过。
+
+RT/多级公平类、EEVDF/nice 完整映射、cgroup、NUMA、CPU hotplug 和运行中任务
+迁移等后续内容尚未开始。
 
 ## 已知限制
 
@@ -248,13 +293,22 @@ Avatar OS task 专项学习项目：用 **x86_64 + QEMU/KVM** 做一个 kernel-o
 - GDT/页表/IDT 目前是共享的全局结构；没有每 CPU 的 TSS 或页表。
 - 调度器目前只有 fair 与 idle 两个类；fair 是简化的 weight+vruntime，没有
   RT 类、EEVDF、nice 完整映射或 cgroup。类优先级表是编译期静态表，替换策略
-  需要重编。每 CPU 独立 fair runqueue，没有自动迁移、负载均衡、idle pull、
-  工作窃取或 CPU hotplug。
-- `task_set_affinity` 只支持 READY（已入队/未入队）和 BLOCKED off-CPU 任务；
-  RUNNING/on_cpu 返回 false，正在运行任务的迁移仍未实现，也没有
-  `CPU_AFFINITY_ANY`。vruntime 是每 CPU 的域：READY 迁移按目标 CPU floor
-  重新钳制；BLOCKED 迁移把 sleepq 和剩余 timeout 移到目标 CPU tick 域。
-  阶段 2–6 的单核验收仍限定 SMP=1/CPU0；阶段 1a 的 AP 保持 direct idle。
+  需要重编。每 CPU 独立 fair runqueue；7c 只实现 pinned/unpinned 的简单
+  weight_sum+nr 负载均衡、创建/唤醒放置和 idle pull，没有 RT 负载均衡、NUMA、
+  工作窃取、cgroup 或 CPU hotplug。负载是临时扫描，不是每 CPU 维护的 O(1)
+  指标。
+- `task_create()`/`task_create_on()` 默认 pinned；`task_create_unpinned()` 或
+  `task_set_affinity(task, CPU_AFFINITY_ANY)` 解除绑定，`cpu_affinity` 始终是
+  具体当前 CPU。`task_set_affinity()` 支持 READY/BLOCKED off-CPU 的 exact CPU
+  迁移、pin/unpin、在 RUNNING 任务上只改 pin 策略；RUNNING 改绑到其他 CPU 仍
+  返回 false。RUNNING 任务自动迁移仍未实现；READY 在上下文保存未签收期间由
+  `switching_out` 保护，next 任务 `sched_finish_switch()` 签收后才可迁移；
+  该窗口内 READY/BLOCKED 的 exact CPU 迁移返回 false，调用者需重试/等待签收。
+  vruntime 是每 CPU 的域：READY 迁移按目标 CPU floor 重新钳制；BLOCKED 迁移
+  把 sleepq 和剩余 timeout 移到目标 CPU tick 域。timer 超时唤醒在本地 CPU
+  入队；wait queue 显式唤醒会做放置，idle pull 可在源 CPU 仍有其他 runnable
+  时再迁移。阶段 2–6 的单核验收仍限定 SMP=1/CPU0；阶段 1a 的 AP 保持 direct
+  idle。
 - 上下文切换本身只保存 callee-saved GPR/RSP；不保存 FPU/SIMD。调度器在公共
   入口保存/恢复调用点的中断 flags；timer trap 的 RFLAGS 由 trap frame/IRETQ
   恢复。新任务以 IF=1 启动，任务入口不得返回；阻塞/等待已在阶段 6 实现，
@@ -263,9 +317,9 @@ Avatar OS task 专项学习项目：用 **x86_64 + QEMU/KVM** 做一个 kernel-o
   （使用 boot stack），AP 使用各自的静态 idle task 和 AP 栈。任务槽分配、任务
   创建/退出回收都没有全局锁；当前任务只在 BSP 创建，跨 CPU 并发创建/退出
   之前需要补 `task_pool` 锁和退出/回收机制。
-- timer 抢占现在是每 CPU 的；仍没有 tickless、timer wheel 或任务迁移。
-  每个 CPU 只处理本 CPU 的 sleepq；阶段 1a/2/3 selftest 和阶段 2–6 的单核
-  AP 路径不启用 AP timer。
+- timer 抢占现在是每 CPU 的；仍没有 tickless、timer wheel；超时唤醒在本地
+  CPU 入队，不做远端放置。每个 CPU 只处理本 CPU 的 sleepq；阶段 1a/2/3
+  selftest 和阶段 2–6 的单核 AP 路径不启用 AP timer。
 - 等待队列和 mutex 已做 SMP=2/4/8 的真实跨 CPU 验收，但一个任务仍只有一个
   `wait_node`，同一时刻只能挂在一个 wait queue 或 mutex 等待表上；mutex 不支持
   递归、PI、超时或乐观自旋；wait queue 回调必须短小且不能睡眠/再取锁。
@@ -301,6 +355,10 @@ make test-smp-matrix       # 默认 SMP=2,4 依次跑 SMP bridge
 make test-fair             # 阶段 7a fair 权重/vruntime（必须 SMP=1）
 make test-affinity SMP=2   # READY/BLOCKED task_set_affinity（必须 SMP>=2）
 make test-phase7a          # fair + affinity 两个验收
+make test-balance SMP=4    # 7c：unpinned 放置/唤醒/idle pull（必须 SMP=4）
+make test-balance-stress SMP=4  # 7c：多轮迁移压力（SMP>=4；也可 8）
+make test-phase7c          # balance + stress(SMP=4/8)
+make test-phase7           # 阶段 7 全部验收（fair/affinity/smp/balance/stress）
 make test-matrix           # SMP=1,2,4 依次跑阶段 1a 的 selftest
 make clean
 ```
@@ -432,6 +490,40 @@ normal 模式下每个 AP 也会初始化 scheduler/idle/timer，随后所有核
   `affinity: cpus=N timeout_ticks=... resched1=...`；QEMU 退出码 1；无 `PANIC:`。
 - `make test-phase7a` 依次跑 `test-fair SMP=1` 和 `test-affinity SMP=2`。
 
+`make test-balance` 通过 `selftest=balance` 触发阶段 7c 功能验收，Makefile 要求
+`SMP=4`。要求：
+
+- 4 个 unpinned worker 在 spawn barrier 前的创建放置覆盖 CPU0..3（mask=0xF）；
+- 3 个 pinned hog（CPU3）和 1 个 pinned guard（CPU2）在运行循环中持续检查
+  `pinned`/`cpu_affinity`/当前 CPU；
+- CPU3 上的 waiter 阻塞并 unpin 后由 controller signal，唤醒放置必须选唯一
+  空闲的 CPU1；
+- CPU1 的 pinned blocker 阻塞后，CPU0 仍有 2 个 unpinned READY 任务；CPU1 的
+  idle loop 必须主动拉取一个任务，而不是等 tick；
+- RUNNING controller 的 `CPU_AFFINITY_ANY`/当前 CPU 重新绑定不移动任务；
+- 检查 lock/class/canary 并输出动态行 `balance: spread=4 wake_cpu=1 pull_cpu=1`；
+- 标记：`TEST PASS: balance-spread`、`balance-pinned`、`balance-wake-placement`、
+  `balance-idle-pull`、`balance`；QEMU 退出码 1；无 `PANIC:`。
+
+`make test-balance-stress` 通过 `selftest=balance-stress` 触发阶段 7c 迁移压力，
+要求 `SMP>=4`（本次验证 SMP=4/8）：
+
+- 8 个 unpinned worker + 4 个 pinned anchor（CPU0..3）+ CPU0 controller，
+  spawn barrier 后进入 64 轮；
+- 每轮开始时所有 worker 必须都已经 BLOCKED，controller 一次唤醒全部；等待恰好
+  `N=8` 个 done（多一个或丢一个都会导致 wait 超时/泄漏检查失败），然后等所有
+  worker 再次阻塞后才进入下一轮；
+- 统计 worker 实际运行 CPU、动态迁移次数、每轮完成数、canary、anchor 的 pinned
+  状态；要求至少 4 颗 CPU 运行过 worker，迁移次数非零；
+- 标记：`TEST PASS: balance-stress-pinned`、`balance-stress-migrate`、
+  `balance-stress`；动态行
+  `balance-stress: cpus=N rounds=64 workers=8 migrations=...`；QEMU 退出码 1；
+  无 `PANIC:`。
+
+`make test-phase7c` 依次跑 `test-balance SMP=4`、`test-balance-stress SMP=4` 和
+`test-balance-stress SMP=8`；`make test-phase7` 跑阶段 7 的全部验收（fair、
+affinity=2/4/8、smp=2/4/8、balance、stress=4/8）。
+
 ## 目录
 
 ```text
@@ -441,8 +533,8 @@ include/                 公共契约头（cpu/sched/sched_class/task/list/trap/
 driver/                  串口驱动
 kernel/                  cpu、preempt、timer、sched、sched_fair、sched_idle、task、waitqueue、mutex、console、panic、main
 lib/                     最小 string/mem 函数
-tests/                   selftest 任务（task/sched/preempt/lock/wait/smp/fair/affinity）与 QEMU harness
-docs/adr/                设计决策（0001 启动；0002 SMP；0003 console 锁时机；0004 task switch；0005 协作调度；0006 timer/抢占；0007 抢占控制/spinlock；0008 睡眠/等待队列/mutex；0009 SMP 调度基础；0010 fair 调度与 affinity）
+tests/                   selftest 任务（task/sched/preempt/lock/wait/smp/fair/affinity/balance/stress）与 QEMU harness
+docs/adr/                设计决策（0001 启动；0002 SMP；0003 console 锁时机；0004 task switch；0005 协作调度；0006 timer/抢占；0007 抢占控制/spinlock；0008 睡眠/等待队列/mutex；0009 SMP 调度基础；0010 fair 调度与 affinity；0011 迁移/负载均衡）
 docs/stage-logs/         阶段日志（实现、失败、修复、观察）
 logs/                    里程碑原始测试日志快照
 ```
@@ -457,24 +549,35 @@ logs/                    里程碑原始测试日志快照
   `rq_lock`/sleepq、阶段 4 的 irq_depth/need_resched/timer_ticks/
   trap_sched_count/resched_ipi_count 都在其中；preempt_count 则相反，必须放在
   `struct task`，任务切换后跟随任务。
-- 每个任务属于一个 `sched_class`（当前 fair 或 idle），并有 `cpu_affinity`；
-  创建时选类/绑核，READY/BLOCKED 任务可以显式改绑。任务状态、`on_cpu`/
-  `wake_pending`、`on_rq`、类队列和 sleepq 归属由所属 CPU 的 `rq_lock` 保护。
+- 每个任务属于一个 `sched_class`（当前 fair 或 idle），并有 `cpu_affinity` 与
+  `pinned`。`task_create()`/`task_create_on()` 默认 pinned；
+  `task_create_unpinned()` 或 `task_set_affinity(task, CPU_AFFINITY_ANY)` 解除绑定；
+  `cpu_affinity` 始终是具体当前 CPU。任务状态、`on_cpu`/`wake_pending`/
+  `switching_out`、`on_rq`、类队列和 sleepq 归属由所属 CPU 的 `rq_lock` 保护。
   非 idle 的 READY 任务通过 `task.run_node` 挂在对应类的 per-CPU 队列上，
   RUNNING 任务不在队列上，idle task 永不入队；调度器只通过
-  `task_switch_raw()` 切换。
+  `task_switch_raw()` 切换。pinned 任务不自动迁移；unpinned 任务在创建/唤醒
+  放置或 idle pull 时按负载移动。
 - 调度器用静态优先级表选择类（当前 `fair -> idle`），`sched_schedule()` 不写死
   fair 策略。fair 类按 vruntime 最小选择；权重默认 1024（范围 1..1048576），
   每个 tick 的 vruntime 增量为 `1024*1024/weight`。入队时将 vruntime 至少钳到
   本 CPU 当前最小可运行 fair vruntime（runq 队首 + 当前 fair 任务），避免长
   睡眠/新任务获得无界低 vruntime；等 vruntime 保持稳定到达顺序。
+- 负载均衡只处理 unpinned fair 任务：负载指标是 (weight_sum, nr_running)，
+  统计每 CPU 的 fair current + fair runq；`sched_enqueue()`/`sched_unblock()` 选
+  最轻 CPU，`sched_balance_idle()` 在 idle loop halt 前主动从忙 CPU 拉一个
+  READY victim（源 CPU 至少两个 fair runnable）。pinned、on_cpu 和未签收的
+  `switching_out` 任务不作为迁移对象；timer 超时唤醒保留在本地 CPU。
 - `sched_schedule()` 只持有本 CPU 的 `rq_lock` 做决定，释放后才切换；`spin_unlock`
   对旧 current 的 preempt_count 生效，因此必须先释放 `rq_lock`，再发布新的
   `cpu->current`。远端 enqueue/unblock 锁目标 CPU 的 `rq_lock`，设置其
   `need_resched`，必要时发 reschedule IPI（`0xF1`）；不做远端栈/寄存器改写。
-  READY 任务的显式改绑（`task_set_affinity()`）按 CPU 编号升序取源/目标两把
-  `rq_lock` 后 dequeue/enqueue；BLOCKED 任务的改绑移动 sleepq，并把绝对
-  timeout 从源 CPU tick 域重基到目标 CPU tick 域。运行中的任务不做远程迁移。
+  READY 任务的显式改绑（`task_set_affinity()`）和自动放置/idle pull 都按 CPU
+  编号升序取两把 `rq_lock` 后 dequeue/enqueue；BLOCKED 任务的改绑移动 sleepq，
+  并把绝对 timeout 从源 CPU tick 域重基到目标 CPU tick 域。调度器在释放
+  `rq_lock` 前设置 `prev->switching_out`/`cpu->finish_task`，next 任务在
+  `sched_finish_switch()` 签收后才允许该 READY 任务被迁移；RUNNING 任务仍不做
+  远程迁移。
 - 中断入口只做计数/EOI、处理本 CPU sleepq 的超时、设置 `need_resched` 或 panic，
   不在 ISR 内切换；trap 返回钩子消费 `need_resched`，`sched_schedule()` 拒绝 IRQ
   context。timer ISR 的 `task_sleep_tick()` 不获取 wait queue/mutex 锁，也不调用
@@ -495,13 +598,13 @@ logs/                    里程碑原始测试日志快照
   回调在锁内执行，禁止睡眠、阻塞或再取锁。
 - AP 的 scheduler/idle/timer 由 `smp_set_ap_scheduler()` 在 BSP 启动 AP 前决定；
   BSP 的 LAPIC timer 标定必须发生在 AP 启动之前。阶段 1a/2–6 与阶段 7a 的单核
-  selftest 走 AP direct idle，normal、SMP bridge 和 affinity selftest 走 AP
-  scheduler。
+  selftest 走 AP direct idle，normal、SMP bridge、affinity 和 phase7c
+  balance/stress selftest 走 AP scheduler。
 - 每个小阶段先写清契约和验收，再实现；改 SMP 等编译配置必须用独立构建目录，
   不能复用不同配置的 `.o`。对象名保留 `.c`/`.S` 扩展，避免同名 C/汇编碰撞。
 - 协作更新（2026-12-15）：用户明确让 AI 继续写实现、由用户审查；
   原计划中 switch/调度器/锁由用户先写的默认分工对阶段 2/3/4/5/6、SMP 基础及
-  阶段 7a 放宽。
+  阶段 7a/7c 放宽。
   阶段日志中列出了审查问题和契约。console 锁已按 ADR 0003 在阶段 4 启用 timer
   前引入，并在阶段 5 迁移到正式 irqsave spinlock。selftest 源码当前位于 `tests/`；
   提交 `15d7288` 从 `kernel/` 移入，旧阶段日志中的 `kernel/*_selftest.c` 是

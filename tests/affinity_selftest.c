@@ -124,7 +124,8 @@ static void wait_task_blocked_offcpu(struct task *task, uint32_t cpu)
         bool blocked;
 
         spin_lock(&cpus[cpu].rq_lock);
-        blocked = task->state == TASK_STATE_BLOCKED && !task->on_cpu;
+        blocked = task->state == TASK_STATE_BLOCKED && !task->on_cpu &&
+                  !task->switching_out;
         spin_unlock(&cpus[cpu].rq_lock);
         arch_irq_restore(flags);
 

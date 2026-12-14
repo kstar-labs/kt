@@ -9,8 +9,9 @@ struct cpu;
 /*
  * Phase 3 cooperative scheduler, extended in phase 5 with per-task
  * preempt_count, phase 6 with BLOCKED/sleep state, the SMP bridge with
- * per-CPU run-queue locks/affinity/cross-CPU wakeups and phase 7a with
- * replaceable scheduler classes and the fair class (weight + vruntime).
+ * per-CPU run-queue locks/affinity/cross-CPU wakeups, phase 7a with
+ * replaceable scheduler classes and the fair class (weight + vruntime), and
+ * phase 7c with unpinned fair-task placement/idle-pull migration.
  *
  * Contract:
  *   - scheduler state is per-CPU: current, idle_task, the class run queues
@@ -41,9 +42,12 @@ struct cpu;
  *   - preempt_enable() may consume a pending need_resched after preempt_count
  *     reaches zero (with IF enabled); the trap-return hook does the same for
  *     normal timer ticks;
- *   - no task exit/join and no automatic migration/load balancing; a woken
- *     task is placed on its current affinity CPU's run queue.  Explicit
- *     READY/BLOCKED affinity changes go through task_set_affinity().
+ *   - no task exit/join.  Pinned fair tasks never move.  Unpinned fair
+ *     tasks may be placed on the least-loaded CPU at enqueue/wake, migrated
+ *     by task_set_affinity(), or pulled by an idle CPU.  Running tasks are
+ *     never migrated; only READY or BLOCKED-off-CPU tasks are movable.
+ *   - two-CPU run-queue operations (affinity migration, unpinned wake
+ *     placement, idle pull) acquire rq_locks in ascending CPU index order.
  *
  * The scheduler is initialized with the task that is already running on
  * this CPU.  On CPU0 that is the boot task (boot stack); on APs the SMP
@@ -62,19 +66,23 @@ void sched_init(struct task *idle_task);
 struct task *sched_current(void);
 
 /*
- * Append a READY, not-yet-queued, non-idle task to its affinity CPU's run
- * queue.  Takes that CPU's rq_lock, sets need_resched and sends a reschedule
- * IPI if the target is another online CPU.  The caller may hold IF either
- * way; the function saves/restores it.
+ * Enqueue a READY, not-yet-queued, non-idle task.  A pinned task goes to its
+ * current affinity CPU; an unpinned fair task chooses the least-loaded online
+ * CPU and updates task.cpu_affinity to it.  Takes the target rq_lock, sets
+ * need_resched and sends a reschedule IPI if the target is another online
+ * CPU.  The caller may hold IF either way; the function saves/restores it.
  */
 void sched_enqueue(struct task *task);
 
 /*
- * Low-level cross-CPU wakeup of a BLOCKED task: under the target CPU's
- * rq_lock remove its sleep-queue entry, mark READY+enqueue (or wake_pending
- * if still on_cpu), set target need_resched and send a reschedule IPI when
- * the target is remote.  The caller must already have removed wait_node and
- * updated the wait condition.  Never schedules.
+ * Low-level cross-CPU wakeup of a BLOCKED task.  Pinned tasks, tasks still
+ * on_cpu or switching out, and the local waker path wake on the current
+ * affinity CPU.  An unpinned off-CPU task chooses the least-loaded CPU,
+ * drops any active timeout (it is being woken now), updates cpu_affinity and
+ * enqueues there.  The target rq_lock protects sleep-queue removal, READY
+ * state, class enqueue and need_resched; a remote target gets a reschedule
+ * IPI.  The caller must already have removed wait_node and updated the wait
+ * condition.  Never schedules.
  */
 void sched_unblock(struct task *task);
 
@@ -87,6 +95,26 @@ bool sched_wake_locked(struct cpu *cpu, struct task *task);
  * switch.  If the current task is the only runnable task, no switch happens.
  */
 void sched_yield(void);
+
+/*
+ * Idle-pull entry called by cpu_idle_loop() before halting.  If a fair task
+ * is already queued locally it returns true so the idle loop schedules.
+ * Otherwise it scans online CPUs for a READY unpinned fair task on a CPU
+ * with at least two runnable fair tasks, moves one to this idle CPU while
+ * holding both rq_locks in ascending CPU order, sets local need_resched and
+ * returns true.  Running tasks and pinned tasks are never moved.  It never
+ * schedules itself and requires an initialized scheduler for this CPU.
+ */
+bool sched_balance_idle(void);
+
+/*
+ * Called by the first code that runs after a context switch (task_bootstrap
+ * for a new task, or the post-switch path in sched_schedule for an existing
+ * task).  It signs off the previous task's switching_out window under the
+ * local rq_lock, after which READY migration/idle pull may move that task.
+ * Must run with interrupts disabled.  A no-op when no switch is pending.
+ */
+void sched_finish_switch(void);
 
 /*
  * Timer-tick accounting entry for the current CPU.  Runs in timer IRQ

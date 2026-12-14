@@ -13,6 +13,10 @@
 #   make test-fair        run the fair-class weight/vruntime selftest (SMP=1)
 #   make test-affinity    run the READY/BLOCKED affinity migration test (SMP>=2)
 #   make test-phase7a     run test-fair and test-affinity
+#   make test-balance     run unpinned spread/wake/idle-pull test (SMP=4)
+#   make test-balance-stress run block/wake migration stress (SMP>=4)
+#   make test-phase7c     run balance and stress tests
+#   make test-phase7      run all phase 7 acceptance targets
 #   make test-matrix      run the phase 1a selftest for TEST_SMP_MATRIX
 #   make clean
 #
@@ -77,6 +81,8 @@ C_SRCS   := \
 	tests/smp_selftest.c \
 	tests/fair_selftest.c \
 	tests/affinity_selftest.c \
+	tests/balance_selftest.c \
+	tests/balance_stress_selftest.c \
 	kernel/console.c \
 	kernel/panic.c \
 	kernel/main.c
@@ -96,7 +102,7 @@ QEMU_BASE := -machine q35 -enable-kvm -cpu host -smp $(SMP) -m 256M \
              -display none -no-reboot
 QEMU_RUN  := $(QEMU_BASE) -serial mon:stdio -kernel $(KERNEL_BIN)
 
-.PHONY: all kernel run test test-phase2 test-phase3 test-phase4 test-phase5 test-phase6 test-smp test-smp-matrix test-fair test-affinity test-phase7a test-matrix clean
+.PHONY: all kernel run test test-phase2 test-phase3 test-phase4 test-phase5 test-phase6 test-smp test-smp-matrix test-fair test-affinity test-phase7a test-balance test-balance-stress test-phase7c test-phase7 test-matrix clean
 
 all: kernel
 
@@ -274,6 +280,61 @@ test-affinity: $(KERNEL_BIN)
 test-phase7a:
 	$(MAKE) --no-print-directory test-fair SMP=1
 	$(MAKE) --no-print-directory test-affinity SMP=2
+
+# Phase 7c: unpinned creation spread, pinned isolation, wake placement and idle pull.
+test-balance: $(KERNEL_BIN)
+	@test "$(SMP)" = "4" || { echo "test-balance requires SMP=4"; exit 1; }
+	python3 tests/qemu_harness.py \
+		--qemu "$(QEMU)" \
+		--kernel "$(KERNEL_BIN)" \
+		--smp $(SMP) \
+		--timeout $(TEST_TIMEOUT) \
+		--append "selftest=balance" \
+		--log "$(BUILD_DIR)/test-balance.log" \
+		--expect "boot: BSP reached C" \
+		--expect "smp: online=4/4" \
+		--expect "TEST PASS: balance-spread" \
+		--expect "TEST PASS: balance-pinned" \
+		--expect "TEST PASS: balance-wake-placement" \
+		--expect "TEST PASS: balance-idle-pull" \
+		--expect "TEST PASS: balance" \
+		--expect-regex '^balance: spread=[0-9]+ wake_cpu=[0-9]+ pull_cpu=[0-9]+' \
+		--expect-cpu-lines
+
+# Phase 7c: repeated block/wake migration with pinned anchors.
+test-balance-stress: $(KERNEL_BIN)
+	@test "$(SMP)" -ge 4 || { echo "test-balance-stress requires SMP>=4"; exit 1; }
+	python3 tests/qemu_harness.py \
+		--qemu "$(QEMU)" \
+		--kernel "$(KERNEL_BIN)" \
+		--smp $(SMP) \
+		--timeout $(TEST_TIMEOUT) \
+		--append "selftest=balance-stress" \
+		--log "$(BUILD_DIR)/test-balance-stress.log" \
+		--expect "boot: BSP reached C" \
+		--expect "smp: online=$(SMP)/$(SMP)" \
+		--expect "TEST PASS: balance-stress-pinned" \
+		--expect "TEST PASS: balance-stress-migrate" \
+		--expect "TEST PASS: balance-stress" \
+		--expect-regex '^balance-stress: cpus=[0-9]+ rounds=[0-9]+ workers=[0-9]+ migrations=[0-9]+' \
+		--expect-cpu-lines
+
+test-phase7c:
+	$(MAKE) --no-print-directory test-balance SMP=4
+	$(MAKE) --no-print-directory test-balance-stress SMP=4
+	$(MAKE) --no-print-directory test-balance-stress SMP=8
+
+test-phase7:
+	$(MAKE) --no-print-directory test-fair SMP=1
+	$(MAKE) --no-print-directory test-affinity SMP=2
+	$(MAKE) --no-print-directory test-affinity SMP=4
+	$(MAKE) --no-print-directory test-affinity SMP=8
+	$(MAKE) --no-print-directory test-smp SMP=2
+	$(MAKE) --no-print-directory test-smp SMP=4
+	$(MAKE) --no-print-directory test-smp SMP=8
+	$(MAKE) --no-print-directory test-balance SMP=4
+	$(MAKE) --no-print-directory test-balance-stress SMP=4
+	$(MAKE) --no-print-directory test-balance-stress SMP=8
 
 # Phase 2 context-switch selftest.  Its task pool/boot task are single-CPU;
 # use the default SMP=1 build.
