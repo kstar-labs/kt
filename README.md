@@ -38,6 +38,14 @@ Avatar OS task 专项学习项目：用 **x86_64 + QEMU/KVM** 做一个 kernel-o
 - `phase8-complete`：RT 调度类（优先级 1..99、FIFO/RR）、RT 唤醒抢占、
   `rt_mutex` 优先级继承/PI 链、RT 功能与性能验收。
 
+### Commit 审查与双倍测试
+
+`420b141..ad05b0b` 的 19 个提交已完成逐批审查并补充 `tests/review_*`
+对抗测试：静态 `TEST PASS` 标记从 74 增至 148（2 倍），完整 clean 回归为
+42/42 次 QEMU 启动通过。审查确认并修复了 F1–F8 八项调度/同步缺陷；F7 的
+丢唤醒已在 SMP=8 下用最终 race 测试对旧调度器复现。逐条证据、修复和验证
+见 [`docs/review/commit-audit.md`](docs/review/commit-audit.md)。
+
 ### 阶段 1a 已实现
 
 - Multiboot1 32 位保护模式 → 64 位长模式；
@@ -376,7 +384,8 @@ Avatar OS task 专项学习项目：用 **x86_64 + QEMU/KVM** 做一个 kernel-o
   joiner claim 的目标返回 false。正常 task context 才能调用，阻塞无超时。
   成功时返回退出码，并把槽位恢复为 `TASK_STATE_NEW`、清空 identity。
 - **槽位与生命周期锁**：`task_pool_lock` 串行化槽位分配、joiner claim 和回收；
-  当前验收是 CPU0 controller 创建、CPU1 worker 退出/被 join。未 join 的 DEAD
+  验收覆盖 CPU0 controller 创建、CPU1 worker 退出/被 join，以及 SMP=4/8 下
+  多 CPU 并发创建/join、两个 joiner 竞争同一 DEAD 目标。未 join 的 DEAD
   任务会一直占着槽位；没有父任务、自动回收或引用计数，join 成功后旧指针失效。
 - **退出约束**：`task_exit()` 要求普通 RUNNING 非 idle 上下文、IF=1、
   `preempt_count=0`；持有 `rt_mutex` 会 panic；普通 mutex/wait 对象必须由
@@ -439,8 +448,8 @@ CPU hotplug 和运行中任务迁移等后续内容尚未开始。任务退出/j
   显式 `task_exit(status)`。DEAD 只是僵尸，必须通过 `task_join()` 显式回收。
 - 任务池和栈都是静态的（`MAX_TASKS=16`）；CPU0 的 idle task 就是 boot task
   （使用 boot stack），AP 使用各自的静态 idle task 和 AP 栈。任务槽分配、
-  joiner claim 和回收由全局 `task_pool_lock` 串行化；当前生命周期验收是
-  CPU0 controller 创建、CPU1 worker 退出/被 join，跨 CPU 并发创建尚未专门压测。
+  joiner claim 和回收由全局 `task_pool_lock` 串行化；生命周期验收包含
+  SMP=4/8 下多 CPU 并发创建/join、两个 joiner 竞争同一 DEAD 目标、池耗尽与恢复。
 - 任务生命周期限制：未 join 的 DEAD 槽不参与分配；没有父任务关系、自动
   reaper、join 超时/取消、引用计数或 generation，join 后旧指针失效。同一
   目标只有一个 joiner。退出时不自动释放普通 mutex/wait 对象，持有 rt_mutex
@@ -510,6 +519,17 @@ make test-rt-mutex-smp     # SMP=4 跨核 rt_mutex PI
 make test-rt-perf          # RT FIFO 1 ms deadline 性能（SMP=1/4，CPU0）
 make test-task-exit        # 任务 DEAD/exit/join/槽回收（任意 SMP；建议 1/4）
 make test-task-exit-matrix # SMP=1 和 SMP=4 各跑一次生命周期测试
+make test-review           # 全部 review 套件（SMP=1/2/4/8，14 次 QEMU 启动）
+make test-review-units     # review: 纯 helper 单元检查（SMP=1）
+make test-review-core      # review: string/atomic/preempt/trap/printf（SMP=1）
+make test-review-timebase  # review: TSC/hrtimer 边界（SMP=1）
+make test-review-wait      # review: waitqueue/mutex 边界（SMP=1）
+make test-review-fair      # review: weight/vruntime 边界（SMP=1）
+make test-review-rt        # review: PI/requeue/RR 边界（SMP=1）
+make test-review-affinity  # review: affinity/PI 守卫（SMP=2/4）
+make test-review-timeout   # review: 定时等待迁移（SMP=2/4）
+make test-review-lifecycle # review: 并发池/join（SMP=4/8）
+make test-review-races     # review: enqueue/wake 与迁移竞争（SMP=4/8）
 make test-matrix           # SMP=1,2,4 依次跑阶段 1a 的 selftest
 make clean
 ```
@@ -739,6 +759,48 @@ samples。要求：
 - 生命周期测试额外连续跑 10 次 SMP=4 均通过；最终 clean 回归包含既有 26 次
   启动与新的 2 次 lifecycle 启动，共 28/28 PASS。
 
+## Commit 审查（review）
+
+审查范围是 `420b141..ad05b0b` 的 19 个提交。最终状态：
+
+- 新增 10 个 `tests/review_*` 目标和 74 个静态 `TEST PASS` 标记；源码静态
+  标记总数从 74 增至 148（2 倍）。`make test-review` 跑 14 次 QEMU 启动；
+  完整 clean 回归为 28 次基线 + 14 次 review = 42/42 PASS，串口日志去重后
+  有 152 个实例化标记（基线 `%s` 格式标记展开成多个具体 perf/rt-perf 标记）。
+- F1：BLOCKED 定时等待者在迁移后仍用旧 CPU 的绝对 tick 截止时间（确定性复现）。
+- F2–F5：affinity 守卫、PI boost、权重更新和 `sched_unblock` 目标选择在
+  取 rq 锁前读取的状态可能被并发迁移/PI 改变。
+- F6：`sched_enqueue()` 对 READY-not-queued 任务的解锁目标选择没有在双 rq
+  锁下重新验证。
+- F7：`sched_unblock()` 在等待者亲和性并发改变时丢弃唤醒；已在 SMP=8 下
+  用 `test-review-races` 对旧调度器复现。
+- F8：PI boost 在 switch-out 的 `current` 发布窗口里可能看不到真正的 next，
+  漏掉必要的 RT 抢占。
+- 完整证据、修复提交、残余假设和逐套件标记统计见
+  [`docs/review/commit-audit.md`](docs/review/commit-audit.md)。
+
+最终 `make clean` 后的回归命令序列：
+
+```bash
+make test-phase7
+make test-matrix
+make test-phase2
+make test-phase3
+make test-phase4
+make test-phase5
+make test-phase6
+make test-perf SMP=1
+make test-perf SMP=4
+make test-rt
+make test-task-exit-matrix
+make test-review
+```
+
+其中 `test-review` 依次运行 units/core/timebase/wait/fair/rt（SMP=1）、
+affinity/timeout（SMP=2/4）、lifecycle/races（SMP=4/8）。每个 review 目标
+都验证静态标记、CPU online 行和 `RESULT: PASS`，任何 `PANIC:`/`TEST FAIL`
+均视为失败。
+
 ## 目录
 
 ```text
@@ -748,8 +810,9 @@ include/                 公共契约头（cpu/sched/sched_class/sched_prio/rt_m
 driver/                  串口驱动
 kernel/                  cpu、preempt、timer、time、hrtimer、latency、sched、sched_rt、sched_fair、sched_idle、task、waitqueue、mutex、rt_mutex、console、panic、main
 lib/                     最小 string/mem 函数
-tests/                   selftest 任务（task/sched/preempt/lock/wait/smp/fair/affinity/balance/stress/perf/rt_order/rt_wake/rt_mutex/rt_mutex_smp/task_exit）与 QEMU harness
+tests/                   selftest 任务（task/sched/preempt/lock/wait/smp/fair/affinity/balance/stress/perf/rt_order/rt_wake/rt_mutex/rt_mutex_smp/task_exit/review_*）与 QEMU harness
 docs/adr/                设计决策（0001 启动；0002 SMP；0003 console 锁时机；0004 task switch；0005 协作调度；0006 timer/抢占；0007 抢占控制/spinlock；0008 睡眠/等待队列/mutex；0009 SMP 调度基础；0010 fair 调度与 affinity；0011 迁移/负载均衡；0012 时间基准/hrtimer/观测；0013 RT 类/rt_mutex PI；0014 task 状态分组；0015 任务退出/join/槽回收）
+docs/review/             commit 审查账本（commit-audit.md）
 docs/stage-logs/         阶段日志（实现、失败、修复、观察）
 logs/                    里程碑原始测试日志快照
 ```
