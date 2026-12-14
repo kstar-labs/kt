@@ -66,6 +66,32 @@ bool wait_queue_wait(wait_queue_t *wq, wait_condition_fn cond, void *arg,
         spin_unlock_irqrestore(&wq->lock, flags);
 
         task_block();
+
+        /*
+         * A blocked timed waiter may be moved to another CPU (explicit
+         * task_set_affinity() or wake placement).  task_set_affinity()
+         * rebases the sleepq deadline into the target CPU's tick domain, but
+         * this loop also owns a local absolute deadline.  Convert that local
+         * value before rechecking the condition or going back to sleep;
+         * otherwise a false wake leaves the new CPU's sleepq holding an
+         * absolute deadline from the old CPU's tick domain.
+         */
+        if (timed) {
+            struct cpu *new_cpu = this_cpu();
+
+            if (new_cpu != cpu) {
+                uint32_t old_now =
+                    atomic_load_acquire_u32(&cpu->timer_ticks);
+                uint32_t remaining = timer_tick_reached(old_now, deadline)
+                                         ? 0U : deadline - old_now;
+
+                cpu = new_cpu;
+                deadline = atomic_load_acquire_u32(&cpu->timer_ticks) +
+                           remaining;
+            }
+        } else {
+            cpu = this_cpu();
+        }
     }
 }
 

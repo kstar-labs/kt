@@ -21,6 +21,7 @@
 #   make test-rt          run phase 8 RT order/wakeup/mutex/PI/RT-perf tests
 #   make test-task-exit   run task DEAD/exit/join/slot-reuse test
 #   make test-task-exit-matrix run the lifecycle test at SMP=1 and SMP=4
+#   make test-review-timeout  run review: timed-wait migration regression
 #   make test-matrix      run the phase 1a selftest for TEST_SMP_MATRIX
 #   make clean
 #
@@ -99,6 +100,7 @@ C_SRCS   := \
 	tests/rt_mutex_selftest.c \
 	tests/rt_mutex_smp_selftest.c \
 	tests/task_exit_selftest.c \
+	tests/review_timeout_selftest.c \
 	kernel/console.c \
 	kernel/panic.c \
 	kernel/main.c
@@ -118,7 +120,7 @@ QEMU_BASE := -machine q35 -enable-kvm -cpu host -smp $(SMP) -m 256M \
              -display none -no-reboot
 QEMU_RUN  := $(QEMU_BASE) -serial mon:stdio -kernel $(KERNEL_BIN)
 
-.PHONY: all kernel run test test-phase2 test-phase3 test-phase4 test-phase5 test-phase6 test-smp test-smp-matrix test-fair test-affinity test-phase7a test-balance test-balance-stress test-phase7c test-phase7 test-perf test-rt-order test-rt-wake test-rt-mutex test-rt-mutex-smp test-rt-perf test-rt test-task-exit test-task-exit-matrix test-matrix clean
+.PHONY: all kernel run test test-phase2 test-phase3 test-phase4 test-phase5 test-phase6 test-smp test-smp-matrix test-fair test-affinity test-phase7a test-balance test-balance-stress test-phase7c test-phase7 test-perf test-rt-order test-rt-wake test-rt-mutex test-rt-mutex-smp test-rt-perf test-rt test-task-exit test-task-exit-matrix test-review-timeout test-matrix clean
 
 all: kernel
 
@@ -393,6 +395,22 @@ test-task-exit: $(KERNEL_BIN)
 test-task-exit-matrix:
 	$(MAKE) --no-print-directory test-task-exit SMP=1
 	$(MAKE) --no-print-directory test-task-exit SMP=4
+
+# Review regression: timed-wait timeout must survive BLOCKED CPU migration.
+test-review-timeout: $(KERNEL_BIN)
+	@test "$(SMP)" -ge 2 || { echo "test-review-timeout requires SMP>=2"; exit 1; }
+	python3 tests/qemu_harness.py \
+		--qemu "$(QEMU)" \
+		--kernel "$(KERNEL_BIN)" \
+		--smp $(SMP) \
+		--timeout $(TEST_TIMEOUT) \
+		--append "selftest=review-timeout" \
+		--log "$(BUILD_DIR)/test-review-timeout.log" \
+		--expect "boot: BSP reached C" \
+		--expect "smp: online=$(SMP)/$(SMP)" \
+		--expect "TEST PASS: review-timeout-migration" \
+		--expect-regex '^review-timeout: tick_offset=[0-9]+ timeout=200 remaining=[0-9]+ cond_calls=[0-9]+' \
+		--expect-cpu-lines
 
 test-phase7:
 	$(MAKE) --no-print-directory test-fair SMP=1

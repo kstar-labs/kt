@@ -574,6 +574,12 @@ void task_sleep_ticks(uint32_t ticks)
 
     task_block();
 
+    /*
+     * A blocked task can be migrated by task_set_affinity() or placed on a
+     * different CPU when it wakes.  Clean up in the CPU that actually woke
+     * this task.
+     */
+    cpu = this_cpu();
     flags = arch_irq_save();
     spin_lock(&cpu->rq_lock);
     if (list_contains(&cpu->sleepq, &cur->links.sleep))
@@ -641,6 +647,8 @@ void task_sleep_until_ns(uint64_t deadline_ns)
 
     task_block();
 
+    /* As in task_sleep_ticks(), clean up on the CPU that woke us. */
+    cpu = this_cpu();
     flags = arch_irq_save();
     spin_lock(&cpu->rq_lock);
     if (list_contains(&cpu->hrtimerq, &cur->links.hrtimer)) {
