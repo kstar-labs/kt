@@ -30,6 +30,7 @@
 #   make test-review-rt run review: rt_mutex handoff and RR+PI behavior (SMP=1)
 #   make test-review-races run review: enqueue/wake vs concurrent migration (SMP>=4)
 #   make test-review-core run review: strings/atomic/preempt/trap/console printf (SMP=1)
+#   make test-review-units run review: pure helper unit checks (SMP=1)
 #   make test-matrix      run the phase 1a selftest for TEST_SMP_MATRIX
 #   make clean
 #
@@ -117,6 +118,7 @@ C_SRCS   := \
 	tests/review_rt_selftest.c \
 	tests/review_races_selftest.c \
 	tests/review_core_selftest.c \
+	tests/review_units_selftest.c \
 	kernel/console.c \
 	kernel/panic.c \
 	kernel/main.c
@@ -136,7 +138,7 @@ QEMU_BASE := -machine q35 -enable-kvm -cpu host -smp $(SMP) -m 256M \
              -display none -no-reboot
 QEMU_RUN  := $(QEMU_BASE) -serial mon:stdio -kernel $(KERNEL_BIN)
 
-.PHONY: all kernel run test test-phase2 test-phase3 test-phase4 test-phase5 test-phase6 test-smp test-smp-matrix test-fair test-affinity test-phase7a test-balance test-balance-stress test-phase7c test-phase7 test-perf test-rt-order test-rt-wake test-rt-mutex test-rt-mutex-smp test-rt-perf test-rt test-task-exit test-task-exit-matrix test-review-timeout test-review-affinity test-review-wait test-review-timebase test-review-lifecycle test-review-fair test-review-rt test-review-races test-review-core test-matrix clean
+.PHONY: all kernel run test test-phase2 test-phase3 test-phase4 test-phase5 test-phase6 test-smp test-smp-matrix test-fair test-affinity test-phase7a test-balance test-balance-stress test-phase7c test-phase7 test-perf test-rt-order test-rt-wake test-rt-mutex test-rt-mutex-smp test-rt-perf test-rt test-task-exit test-task-exit-matrix test-review-timeout test-review-affinity test-review-wait test-review-timebase test-review-lifecycle test-review-fair test-review-rt test-review-races test-review-core test-review-units test-matrix clean
 
 all: kernel
 
@@ -576,6 +578,29 @@ test-review-core: $(KERNEL_BIN)
 		--expect "TEST PASS: review-trap-breakpoint" \
 		--expect "TEST PASS: review-console-format" \
 		--expect "rvfmt: d=-123 u=4000000000 x=cafe ll=-9000000000 ld=-123456789 zu=42 s=hello c=Z pct=%" \
+		--expect-cpu-lines
+
+# Review coverage: pure helper unit tests.
+test-review-units: $(KERNEL_BIN)
+	@test "$(SMP)" -eq 1 || { echo "test-review-units requires SMP=1"; exit 1; }
+	python3 tests/qemu_harness.py \
+		--qemu "$(QEMU)" \
+		--kernel "$(KERNEL_BIN)" \
+		--smp $(SMP) \
+		--timeout $(TEST_TIMEOUT) \
+		--append "selftest=review-units" \
+		--log "$(BUILD_DIR)/test-review-units.log" \
+		--expect "boot: BSP reached C" \
+		--expect "TEST PASS: review-list-basic" \
+		--expect "TEST PASS: review-list-parent" \
+		--expect "TEST PASS: review-timer-tick-wrap" \
+		--expect "TEST PASS: review-atomic-wrap" \
+		--expect "TEST PASS: review-string-signed-edge" \
+		--expect "TEST PASS: review-memory-guards" \
+		--expect "TEST PASS: review-sched-classify" \
+		--expect "TEST PASS: review-sched-priority" \
+		--expect "TEST PASS: review-sched-rr-effective" \
+		--expect "TEST PASS: review-time-edge" \
 		--expect-cpu-lines
 
 test-phase7:

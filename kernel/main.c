@@ -84,6 +84,8 @@ NORETURN void kernel_main(uint32_t magic, uint32_t info_phys)
         str_contains(cmdline, "selftest=review-races");
     bool review_core_selftest =
         str_contains(cmdline, "selftest=review-core");
+    bool review_units_selftest =
+        str_contains(cmdline, "selftest=review-units");
     bool balance_stress_selftest =
         str_contains(cmdline, "selftest=balance-stress");
     bool balance_selftest =
@@ -130,6 +132,8 @@ NORETURN void kernel_main(uint32_t magic, uint32_t info_phys)
         panic("review-races selftest requires SMP>=4");
     if (review_core_selftest && CONFIG_SMP_CPUS != 1U)
         panic("review-core selftest requires SMP=1");
+    if (review_units_selftest && CONFIG_SMP_CPUS != 1U)
+        panic("review-units selftest requires SMP=1");
     if (balance_selftest && CONFIG_SMP_CPUS != 4U)
         panic("balance selftest requires SMP=4");
     if (balance_stress_selftest && CONFIG_SMP_CPUS < 4U)
@@ -211,6 +215,9 @@ NORETURN void kernel_main(uint32_t magic, uint32_t info_phys)
 
     if (review_core_selftest)
         selftest_review_core();
+
+    if (review_units_selftest)
+        selftest_review_units();
 
     if (fair_selftest)
         selftest_fair();
