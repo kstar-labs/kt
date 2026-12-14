@@ -70,6 +70,11 @@ uint32_t lapic_id(void)
     return lapic_read(LAPIC_ID) >> 24;
 }
 
+bool lapic_timer_masked(void)
+{
+    return (lapic_read(LAPIC_LVT_TIMER) & LAPIC_LVT_MASKED) != 0U;
+}
+
 void lapic_eoi(void)
 {
     lapic_write(LAPIC_EOI_REG, 0);

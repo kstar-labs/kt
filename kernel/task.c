@@ -34,6 +34,8 @@ void task_init_boot(void)
     task_boot.stack_low = (uintptr_t)boot_stack_bottom;
     task_boot.stack_high = (uintptr_t)boot_stack_top;
     task_boot.state = TASK_STATE_RUNNING;
+    task_boot.on_rq = false;
+    task_boot.rq_next = NULL;
     task_boot.entry = NULL;
     task_boot.arg = NULL;
     task_boot.id = 0U;
@@ -64,6 +66,8 @@ struct task *task_create(void (*entry)(void *), void *arg, const char *name)
     task->id = next_task_id++;
     task->name = name != NULL ? name : "task";
     task->state = TASK_STATE_NEW;
+    task->on_rq = false;
+    task->rq_next = NULL;
 
     task_write_canary(task);
     arch_task_init_context(task);
@@ -73,7 +77,8 @@ struct task *task_create(void (*entry)(void *), void *arg, const char *name)
 
 /*
  * Called by the arch trampoline on a new task's first run.  The task is
- * already TASK_STATE_RUNNING (task_switch set it before switching here).
+ * already TASK_STATE_RUNNING (the switching path set it before switching
+ * here).
  */
 NORETURN void task_bootstrap(struct task *task)
 {
@@ -85,6 +90,18 @@ NORETURN void task_bootstrap(struct task *task)
 
     task->entry(task->arg);
     panic("task %u entry returned", task->id);
+}
+
+void task_switch_raw(struct task *prev, struct task *next)
+{
+    if (prev == NULL || next == NULL)
+        panic("task_switch_raw: null task");
+    if (prev == next)
+        panic("task_switch_raw: prev == next");
+    if (arch_irq_enabled())
+        panic("task_switch_raw: interrupts must be disabled");
+
+    arch_context_switch(prev, next);
 }
 
 void task_switch(struct task *prev, struct task *next)
@@ -104,7 +121,7 @@ void task_switch(struct task *prev, struct task *next)
 
     prev->state = TASK_STATE_READY;
     next->state = TASK_STATE_RUNNING;
-    arch_context_switch(prev, next);
+    task_switch_raw(prev, next);
 }
 
 bool task_check_canary(const struct task *task)

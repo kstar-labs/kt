@@ -4,6 +4,7 @@
 #   make run [SMP=N]      launch QEMU with the serial console on stdio
 #   make test [SMP=N]     run the phase 1a selftest under QEMU
 #   make test-phase2      run the manual task-switch selftest (SMP=1)
+#   make test-phase3      run the cooperative scheduler selftest (SMP=1)
 #   make test-matrix      run the phase 1a selftest for TEST_SMP_MATRIX
 #   make clean
 #
@@ -51,9 +52,11 @@ C_SRCS   := \
 	arch/x86_64/task_switch.c \
 	arch/x86_64/trap.c \
 	kernel/cpu.c \
+	kernel/sched.c \
 	kernel/selftest.c \
 	kernel/task.c \
 	kernel/task_selftest.c \
+	kernel/sched_selftest.c \
 	kernel/console.c \
 	kernel/panic.c \
 	kernel/main.c
@@ -73,7 +76,7 @@ QEMU_BASE := -machine q35 -enable-kvm -cpu host -smp $(SMP) -m 256M \
              -display none -no-reboot
 QEMU_RUN  := $(QEMU_BASE) -serial mon:stdio -kernel $(KERNEL_BIN)
 
-.PHONY: all kernel run test test-phase2 test-matrix clean
+.PHONY: all kernel run test test-phase2 test-phase3 test-matrix clean
 
 all: kernel
 
@@ -134,6 +137,26 @@ test-phase2: $(KERNEL_BIN)
 		--expect "TEST PASS: callee-saved" \
 		--expect "TEST PASS: stack-canary" \
 		--expect "TEST PASS: task-switch" \
+		--expect-cpu-lines
+
+# Phase 3 cooperative scheduler selftest.  The per-CPU current/runqueue/idle
+# fields are still a single-CPU test this stage; use the default SMP=1 build.
+test-phase3: $(KERNEL_BIN)
+	@test "$(SMP)" = "1" || { echo "test-phase3 requires SMP=1"; exit 1; }
+	python3 tests/qemu_harness.py \
+		--qemu "$(QEMU)" \
+		--kernel "$(KERNEL_BIN)" \
+		--smp $(SMP) \
+		--timeout $(TEST_TIMEOUT) \
+		--append "selftest=sched" \
+		--log "$(BUILD_DIR)/test-phase3.log" \
+		--expect "boot: BSP reached C" \
+		--expect "smp: online=1/1" \
+		--expect "TEST PASS: sched-idle" \
+		--expect "sched: tasks=4 rounds=5" \
+		--expect "TEST PASS: sched-no-timer" \
+		--expect "TEST PASS: sched-round-robin" \
+		--expect "TEST PASS: sched" \
 		--expect-cpu-lines
 
 test-matrix: $(KERNEL_BIN)

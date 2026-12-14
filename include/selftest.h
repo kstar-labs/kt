@@ -1,11 +1,14 @@
 #ifndef TASK_LAB_SELFTEST_H
 #define TASK_LAB_SELFTEST_H
 
+#include "types.h"
+
 /*
- * Phase 1a acceptance checks.  Runs on the BSP after all APs are online;
- * prints explicit TEST PASS lines and panics on any failed check.
+ * Stage acceptance checks.  They print explicit TEST PASS lines and panic on
+ * any failed check.  Phase 3's test ends in worker task context.
  */
 void selftest_phase1a(void);
 void selftest_phase2(void);
+NORETURN void selftest_phase3(void);
 
 #endif /* TASK_LAB_SELFTEST_H */

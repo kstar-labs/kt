@@ -28,10 +28,23 @@
 #error "CONFIG_SMP_CPUS must be between 1 and MAX_CPUS"
 #endif
 
+struct task;
+
 struct cpu {
     struct cpu *self;
     uint32_t cpu_index;
     uint32_t apic_id;
+
+    /*
+     * Phase 3 scheduler state.  current/idle are per-CPU task pointers;
+     * the FIFO run queue holds READY non-idle tasks.  The idle task is
+     * never enqueued.  All of this is initialized by sched_init().
+     */
+    struct task *current;
+    struct task *idle_task;
+    struct task *runq_head;
+    struct task *runq_tail;
+    uint32_t runq_len;
 
     uint32_t online;
     uint32_t self_ok;

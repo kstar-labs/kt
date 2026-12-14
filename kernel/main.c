@@ -3,8 +3,10 @@
 #include "multiboot.h"
 #include "panic.h"
 #include "platform.h"
+#include "sched.h"
 #include "selftest.h"
 #include "string.h"
+#include "task.h"
 #include "trap.h"
 #include "types.h"
 
@@ -44,13 +46,19 @@ NORETURN void kernel_main(uint32_t magic, uint32_t info_phys)
 
     bool phase1a_selftest = str_contains(cmdline, "selftest=boot-serial");
     bool phase2_selftest = str_contains(cmdline, "selftest=task-switch");
+    bool phase3_selftest = str_contains(cmdline, "selftest=sched");
 
-    /* Phase 2's task-switch test is deliberately single-CPU. */
+    /* Phase 2/3 selftests are deliberately single-CPU. */
     if (phase2_selftest && CONFIG_SMP_CPUS != 1U)
         panic("task-switch selftest requires SMP=1");
+    if (phase3_selftest && CONFIG_SMP_CPUS != 1U)
+        panic("sched selftest requires SMP=1");
 
     cpu_init_bsp();
     smp_start_secondaries();
+
+    if (phase3_selftest)
+        selftest_phase3();
 
     if (phase2_selftest) {
         selftest_phase2();
@@ -69,6 +77,14 @@ NORETURN void kernel_main(uint32_t magic, uint32_t info_phys)
         platform_exit(PLATFORM_EXIT_PASS);
     }
 
+    /*
+     * Normal BSP idle path: CPU0's boot task becomes the scheduler's
+     * per-CPU idle task, and the idle loop owns the CPU while no runnable
+     * task exists.  APs still use their phase 1a idle loops (phase 3 is
+     * SMP=1); the scheduler is not started on APs yet.
+     */
+    task_init_boot();
+    sched_init(&task_boot);
     console_write("idle: no selftest requested; entering idle loop\n");
     cpu_idle_loop();
 }
