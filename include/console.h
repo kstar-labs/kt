@@ -11,6 +11,11 @@
  *   %%  %c  %s  %d  %u  %x  %p
  * Integer conversions accept the length modifiers l, ll and z.
  * Width, precision and flags are not implemented; using them is a bug.
+ *
+ * Output is synchronous (busy-wait on the UART).  This interface is not
+ * serialized: callers must ensure only one execution context prints at a
+ * time.  The boot handshake already serializes AP bring-up output; phase 2
+ * tests print only from the BSP.
  */
 void console_init(void);
 void console_putc(char c);

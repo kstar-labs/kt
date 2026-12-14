@@ -11,3 +11,5 @@
 - `phase1a-4-idle-smp4-serial.log`：不带 selftest 的正常启动串口输出。
 - `phase1a-4-idle-smp4-qmp.txt`：正常启动后通过 QEMU QMP 读取的每核
   `RIP/RFL/HLT/CS/CR0/CR3` 摘要，用于确认四核都在 idle 循环中。
+- `phase2-task-switch-smp1.log`：阶段 2 的手工 A/B task 切换、callee-saved
+  与 stack canary 验收。

@@ -6,5 +6,6 @@
  * prints explicit TEST PASS lines and panics on any failed check.
  */
 void selftest_phase1a(void);
+void selftest_phase2(void);
 
 #endif /* TASK_LAB_SELFTEST_H */

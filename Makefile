@@ -2,8 +2,9 @@
 #
 #   make                  build build/smp<N>/kernel.bin
 #   make run [SMP=N]      launch QEMU with the serial console on stdio
-#   make test [SMP=N]     run the boot selftest under QEMU
-#   make test-matrix      run the selftest for TEST_SMP_MATRIX
+#   make test [SMP=N]     run the phase 1a selftest under QEMU
+#   make test-phase2      run the manual task-switch selftest (SMP=1)
+#   make test-matrix      run the phase 1a selftest for TEST_SMP_MATRIX
 #   make clean
 #
 # Requires /dev/kvm and qemu-system-x86_64.  KVM is intentional: the
@@ -47,25 +48,32 @@ C_SRCS   := \
 	arch/x86_64/lapic.c \
 	arch/x86_64/ap_boot.c \
 	arch/x86_64/delay.c \
+	arch/x86_64/task_switch.c \
 	arch/x86_64/trap.c \
 	kernel/cpu.c \
 	kernel/selftest.c \
+	kernel/task.c \
+	kernel/task_selftest.c \
 	kernel/console.c \
 	kernel/panic.c \
 	kernel/main.c
 
 ASM_SRCS := arch/x86_64/boot.S arch/x86_64/exception.S \
-            arch/x86_64/ap_trampoline.S
+            arch/x86_64/ap_trampoline.S arch/x86_64/switch.S \
+            arch/x86_64/switch_test.S
 
-OBJS := $(patsubst %.c,$(OBJ_DIR)/%.o,$(C_SRCS)) \
-        $(patsubst %.S,$(OBJ_DIR)/%.o,$(ASM_SRCS))
-DEPS := $(OBJS:.o=.d)
+# Keep the source extension in object names: foo.c and foo.S must never
+# collide on the same foo.o (this actually happened with switch.c/switch.S).
+C_OBJS   := $(patsubst %.c,$(OBJ_DIR)/%.c.o,$(C_SRCS))
+ASM_OBJS := $(patsubst %.S,$(OBJ_DIR)/%.S.o,$(ASM_SRCS))
+OBJS     := $(C_OBJS) $(ASM_OBJS)
+DEPS     := $(OBJS:.o=.d)
 
 QEMU_BASE := -machine q35 -enable-kvm -cpu host -smp $(SMP) -m 256M \
              -display none -no-reboot
 QEMU_RUN  := $(QEMU_BASE) -serial mon:stdio -kernel $(KERNEL_BIN)
 
-.PHONY: all kernel run test test-matrix clean
+.PHONY: all kernel run test test-phase2 test-matrix clean
 
 all: kernel
 
@@ -77,11 +85,11 @@ $(KERNEL_BIN): $(KERNEL_ELF)
 $(KERNEL_ELF): $(OBJS) arch/x86_64/link.ld Makefile
 	$(CC) $(LDFLAGS) -o $@ -Wl,--start-group $(OBJS) -Wl,--end-group
 
-$(OBJ_DIR)/%.o: %.c Makefile
+$(OBJ_DIR)/%.c.o: %.c Makefile
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -c $< -o $@
 
-$(OBJ_DIR)/%.o: %.S Makefile
+$(OBJ_DIR)/%.S.o: %.S Makefile
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -c $< -o $@
 
@@ -107,6 +115,25 @@ test: $(KERNEL_BIN)
 		--expect "TEST PASS: ipi" \
 		--expect "TEST PASS: idle" \
 		--expect "TEST PASS: boot-serial" \
+		--expect-cpu-lines
+
+# Phase 2 context-switch selftest.  Its task pool/boot task are single-CPU;
+# use the default SMP=1 build.
+test-phase2: $(KERNEL_BIN)
+	@test "$(SMP)" = "1" || { echo "test-phase2 requires SMP=1"; exit 1; }
+	python3 tests/qemu_harness.py \
+		--qemu "$(QEMU)" \
+		--kernel "$(KERNEL_BIN)" \
+		--smp $(SMP) \
+		--timeout $(TEST_TIMEOUT) \
+		--append "selftest=task-switch" \
+		--log "$(BUILD_DIR)/test-phase2.log" \
+		--expect "boot: BSP reached C" \
+		--expect "smp: online=1/1" \
+		--expect "task: switches=20 callee_checks=20" \
+		--expect "TEST PASS: callee-saved" \
+		--expect "TEST PASS: stack-canary" \
+		--expect "TEST PASS: task-switch" \
 		--expect-cpu-lines
 
 test-matrix: $(KERNEL_BIN)

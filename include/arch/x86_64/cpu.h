@@ -29,6 +29,14 @@ static inline void arch_irq_disable(void)
     __asm__ volatile("cli" ::: "memory");
 }
 
+static inline bool arch_irq_enabled(void)
+{
+    uint64_t flags;
+
+    __asm__ volatile("pushfq; popq %0" : "=r"(flags)::"memory");
+    return (flags & (1ULL << 9)) != 0;
+}
+
 static inline void arch_cpu_relax(void)
 {
     __asm__ volatile("pause" ::: "memory");

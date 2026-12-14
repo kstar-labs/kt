@@ -194,6 +194,8 @@ boot_pd3:
 
 .section .bss, "aw", @nobits
 .balign 16
+.globl boot_stack_bottom
+.globl boot_stack_top
 boot_stack_bottom:
     .space 16384
 boot_stack_top:

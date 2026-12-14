@@ -8,11 +8,6 @@
 #include "trap.h"
 #include "types.h"
 
-static bool has_selftest(const char *cmdline)
-{
-    return str_contains(cmdline, "selftest=boot-serial");
-}
-
 NORETURN void kernel_main(uint32_t magic, uint32_t info_phys)
 {
     const struct multiboot_info *mbi;
@@ -47,21 +42,33 @@ NORETURN void kernel_main(uint32_t magic, uint32_t info_phys)
                    mbi->mem_lower, mbi->mem_upper);
     console_printf("boot: cmdline \"%s\"\n", cmdline);
 
+    bool phase1a_selftest = str_contains(cmdline, "selftest=boot-serial");
+    bool phase2_selftest = str_contains(cmdline, "selftest=task-switch");
+
+    /* Phase 2's task-switch test is deliberately single-CPU. */
+    if (phase2_selftest && CONFIG_SMP_CPUS != 1U)
+        panic("task-switch selftest requires SMP=1");
+
     cpu_init_bsp();
     smp_start_secondaries();
 
-    if (!has_selftest(cmdline)) {
-        console_write("idle: no selftest requested; entering idle loop\n");
-        cpu_idle_loop();
+    if (phase2_selftest) {
+        selftest_phase2();
+        platform_exit(PLATFORM_EXIT_PASS);
     }
 
-    /* BSP runs the phase 1a acceptance checks once all APs are online. */
-    selftest_phase1a();
+    if (phase1a_selftest) {
+        /* BSP runs the phase 1a acceptance checks once all APs are online. */
+        selftest_phase1a();
 
-    /*
-     * The PASS line is printed only after the loader contract checks above
-     * succeeded and the serial console produced the boot transcript.
-     */
-    console_write("TEST PASS: boot-serial\n");
-    platform_exit(PLATFORM_EXIT_PASS);
+        /*
+         * The PASS line is printed only after the loader contract checks
+         * above succeeded and the serial console produced the boot transcript.
+         */
+        console_write("TEST PASS: boot-serial\n");
+        platform_exit(PLATFORM_EXIT_PASS);
+    }
+
+    console_write("idle: no selftest requested; entering idle loop\n");
+    cpu_idle_loop();
 }

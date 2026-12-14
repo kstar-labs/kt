@@ -1,0 +1,11 @@
+
+[task-lab] x86_64 BSP: entered C
+boot: BSP reached C (magic=0x2badb002 info=0x9500 flags=0x24f)
+boot: mem lower=639 KiB upper=260988 KiB
+boot: cmdline "/home/ajax/Desktop/Project/Kernel/task-lab/build/smp1/kernel.bin selftest=task-switch"
+cpu 0: online apic_id=0
+smp: online=1/1
+task: switches=20 callee_checks=20
+TEST PASS: callee-saved
+TEST PASS: stack-canary
+TEST PASS: task-switch
