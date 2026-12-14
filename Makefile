@@ -28,6 +28,7 @@
 #   make test-review-lifecycle run review: concurrent pool/join lifecycle (SMP>=4)
 #   make test-review-fair run review: dynamic weight and vruntime floor (SMP=1)
 #   make test-review-rt run review: rt_mutex handoff and RR+PI behavior (SMP=1)
+#   make test-review-races run review: enqueue/wake vs concurrent migration (SMP>=4)
 #   make test-matrix      run the phase 1a selftest for TEST_SMP_MATRIX
 #   make clean
 #
@@ -113,6 +114,7 @@ C_SRCS   := \
 	tests/review_lifecycle_selftest.c \
 	tests/review_fair_selftest.c \
 	tests/review_rt_selftest.c \
+	tests/review_races_selftest.c \
 	kernel/console.c \
 	kernel/panic.c \
 	kernel/main.c
@@ -132,7 +134,7 @@ QEMU_BASE := -machine q35 -enable-kvm -cpu host -smp $(SMP) -m 256M \
              -display none -no-reboot
 QEMU_RUN  := $(QEMU_BASE) -serial mon:stdio -kernel $(KERNEL_BIN)
 
-.PHONY: all kernel run test test-phase2 test-phase3 test-phase4 test-phase5 test-phase6 test-smp test-smp-matrix test-fair test-affinity test-phase7a test-balance test-balance-stress test-phase7c test-phase7 test-perf test-rt-order test-rt-wake test-rt-mutex test-rt-mutex-smp test-rt-perf test-rt test-task-exit test-task-exit-matrix test-review-timeout test-review-affinity test-review-wait test-review-timebase test-review-lifecycle test-review-fair test-review-rt test-matrix clean
+.PHONY: all kernel run test test-phase2 test-phase3 test-phase4 test-phase5 test-phase6 test-smp test-smp-matrix test-fair test-affinity test-phase7a test-balance test-balance-stress test-phase7c test-phase7 test-perf test-rt-order test-rt-wake test-rt-mutex test-rt-mutex-smp test-rt-perf test-rt test-task-exit test-task-exit-matrix test-review-timeout test-review-affinity test-review-wait test-review-timebase test-review-lifecycle test-review-fair test-review-rt test-review-races test-matrix clean
 
 all: kernel
 
@@ -536,6 +538,21 @@ test-review-rt: $(KERNEL_BIN)
 		--expect "TEST PASS: review-rt-rr-pi-fifo" \
 		--expect "TEST PASS: review-rt-rr-pi-slice" \
 		--expect "TEST PASS: review-rt-rr-pi-restore" \
+		--expect-cpu-lines
+
+# Review stress: affinity changes racing enqueue/wake.
+test-review-races: $(KERNEL_BIN)
+	@test "$(SMP)" -ge 4 || { echo "test-review-races requires SMP>=4"; exit 1; }
+	python3 tests/qemu_harness.py \
+		--qemu "$(QEMU)" \
+		--kernel "$(KERNEL_BIN)" \
+		--smp $(SMP) \
+		--timeout $(TEST_TIMEOUT) \
+		--append "selftest=review-races" \
+		--log "$(BUILD_DIR)/test-review-races.log" \
+		--expect "boot: BSP reached C" \
+		--expect "TEST PASS: review-enqueue-affinity-race" \
+		--expect "TEST PASS: review-wake-affinity-race" \
 		--expect-cpu-lines
 
 test-phase7:

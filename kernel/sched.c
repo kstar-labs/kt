@@ -281,6 +281,17 @@ static bool sched_ready_preempts_current_locked(struct cpu *cpu,
         return true;
     if (!task_sched_is_rt(task))
         return false;
+
+    /*
+     * sched_schedule() clears on_cpu/switching_out under rq_lock before it
+     * publishes cpu->current = next after releasing the lock.  A concurrent
+     * PI boost can observe the outgoing task as current in that window.
+     * Treat that stale current conservatively as preemptible by an RT task;
+     * missing the kick here could starve a newly boosted owner behind a
+     * lower-priority next task.
+     */
+    if (!cur->cpu.on_cpu || cur->cpu.switching_out)
+        return true;
     if (!task_sched_is_rt(cur))
         return true;
     return task_effective_rt_prio(task) > task_effective_rt_prio(cur);
@@ -412,61 +423,94 @@ void sched_finish_switch(void)
 
 void sched_enqueue(struct task *task)
 {
+    struct cpu *source;
     struct cpu *target;
+    struct sched_cpu_pair_lock pair;
+    uint32_t source_cpu;
     uint32_t target_cpu;
-    uint64_t flags;
     bool kick = false;
     bool local_preempt = false;
 
     if (task == NULL)
         panic("sched_enqueue: null task");
-    if (task->cpu.on_cpu)
-        panic("sched_enqueue: task %u is still on_cpu", task->id);
-    if (task->state != TASK_STATE_READY)
-        panic("sched_enqueue: task %u is not READY", task->id);
-    if (task->sched.on_rq)
-        panic("sched_enqueue: task %u is already queued", task->id);
     if (task->cpu.affinity >= CONFIG_SMP_CPUS)
         panic("sched_enqueue: task %u invalid affinity %u", task->id,
               task->cpu.affinity);
-
-    target_cpu = task->cpu.pinned ? task->cpu.affinity
-                              : sched_choose_cpu_unpinned();
-    if (task_sched_is_rt(task))
-        target_cpu = task->cpu.affinity; /* no RT load balancing */
-    target = &cpus[target_cpu];
-    if (target->idle_task == NULL)
-        panic("sched_enqueue: cpu %u scheduler not initialized",
-              target->cpu_index);
-    if (!target->online)
-        panic("sched_enqueue: cpu %u is offline", target->cpu_index);
-
-    flags = arch_irq_save();
-    spin_lock(&target->rq_lock);
-    if (task == target->current)
-        panic("sched_enqueue: cannot queue current task %u", task->id);
     if (task->cpu.on_cpu)
         panic("sched_enqueue: task %u is still on_cpu", task->id);
     if (task->state != TASK_STATE_READY)
         panic("sched_enqueue: task %u is not READY", task->id);
     if (task->sched.on_rq)
         panic("sched_enqueue: task %u is already queued", task->id);
-    if (task->cpu.pinned && task->cpu.affinity != target_cpu)
-        panic("sched_enqueue: pinned task %u moved unexpectedly", task->id);
 
-    task->cpu.affinity = target_cpu;
-    sched_class_enqueue_locked(target, task);
-    atomic_store_release_u32(&target->need_resched, 1U);
-    kick = target != this_cpu();
-    local_preempt = !kick &&
-        sched_ready_preempts_current_locked(target, task);
-    spin_unlock(&target->rq_lock);
-    arch_irq_restore(flags);
+    /*
+     * A READY-not-queued task can be reconfigured concurrently by
+     * task_set_affinity()/sched_set_pi_boost() (for example when a task was
+     * just created and its pointer is shared).  Hold both the task's
+     * recorded source rq and the selected target rq across the final
+     * validation, then retry if the source/affinity or pin/RT policy moved.
+     */
+    for (;;) {
+        source_cpu = task->cpu.affinity;
+        if (source_cpu >= CONFIG_SMP_CPUS)
+            panic("sched_enqueue: task %u invalid affinity %u", task->id,
+                  source_cpu);
+        source = &cpus[source_cpu];
+        if (source->idle_task == NULL)
+            panic("sched_enqueue: source cpu %u scheduler not initialized",
+                  source_cpu);
+        if (!source->online)
+            panic("sched_enqueue: source cpu %u is offline", source_cpu);
 
-    if (kick)
-        sched_kick_cpu(target);
-    else if (local_preempt)
-        sched_kick_self();
+        target_cpu = task->cpu.pinned
+                         ? source_cpu
+                         : sched_choose_cpu_unpinned();
+        if (task_sched_is_rt(task))
+            target_cpu = task->cpu.affinity;
+        if (target_cpu >= CONFIG_SMP_CPUS)
+            panic("sched_enqueue: invalid target cpu %u", target_cpu);
+        target = &cpus[target_cpu];
+        if (target->idle_task == NULL)
+            panic("sched_enqueue: cpu %u scheduler not initialized",
+                  target->cpu_index);
+        if (!target->online)
+            panic("sched_enqueue: cpu %u is offline", target->cpu_index);
+
+        sched_lock_cpu_pair(source, target, &pair);
+
+        if (task->cpu.affinity != source_cpu) {
+            sched_unlock_cpu_pair(&pair);
+            continue;
+        }
+        if (task->cpu.on_cpu)
+            panic("sched_enqueue: task %u is still on_cpu", task->id);
+        if (task->state != TASK_STATE_READY)
+            panic("sched_enqueue: task %u is not READY", task->id);
+        if (task->sched.on_rq)
+            panic("sched_enqueue: task %u is already queued", task->id);
+
+        if ((task->cpu.pinned || task_sched_is_rt(task)) &&
+            task->cpu.affinity != target_cpu) {
+            sched_unlock_cpu_pair(&pair);
+            continue;
+        }
+        if (task == target->current)
+            panic("sched_enqueue: cannot queue current task %u", task->id);
+
+        task->cpu.affinity = target_cpu;
+        sched_class_enqueue_locked(target, task);
+        atomic_store_release_u32(&target->need_resched, 1U);
+        kick = target != this_cpu();
+        local_preempt = !kick &&
+            sched_ready_preempts_current_locked(target, task);
+        sched_unlock_cpu_pair(&pair);
+
+        if (kick)
+            sched_kick_cpu(target);
+        else if (local_preempt)
+            sched_kick_self();
+        return;
+    }
 }
 
 bool sched_wake_locked(struct cpu *cpu, struct task *task)
@@ -500,6 +544,7 @@ void sched_unblock(struct task *task)
     struct cpu *source;
     struct cpu *target;
     struct sched_cpu_pair_lock pair;
+    uint32_t source_cpu;
     uint32_t target_cpu;
     bool woke = false;
     bool kick = false;
@@ -511,26 +556,54 @@ void sched_unblock(struct task *task)
         panic("sched_unblock: task %u invalid affinity %u", task->id,
               task->cpu.affinity);
 
-    source = &cpus[task->cpu.affinity];
-    if (source->idle_task == NULL)
-        panic("sched_unblock: cpu %u scheduler not initialized",
-              source->cpu_index);
-    if (!source->online)
-        panic("sched_unblock: cpu %u is offline", source->cpu_index);
+    /*
+     * The waiter has already been removed from its wait structure by the
+     * caller.  If a concurrent task_set_affinity() changes its CPU while we
+     * are selecting a wake target, we must retry rather than return: the
+     * pending wake cannot be reconstructed by the wait queue afterwards.
+     */
+    for (;;) {
+        source_cpu = task->cpu.affinity;
+        if (source_cpu >= CONFIG_SMP_CPUS)
+            panic("sched_unblock: task %u invalid affinity %u", task->id,
+                  source_cpu);
+        source = &cpus[source_cpu];
+        if (source->idle_task == NULL)
+            panic("sched_unblock: cpu %u scheduler not initialized",
+                  source->cpu_index);
+        if (!source->online)
+            panic("sched_unblock: cpu %u is offline", source->cpu_index);
 
-    target_cpu = source->cpu_index;
-    if (!task->cpu.pinned && !task_sched_is_rt(task) &&
-        task->state == TASK_STATE_BLOCKED &&
-        !task->cpu.on_cpu && !task->cpu.switching_out &&
-        task->timing.hrtimer_deadline_ns == 0U)
-        target_cpu = sched_choose_cpu_unpinned();
-    target = &cpus[target_cpu];
+        target_cpu = source_cpu;
+        if (!task->cpu.pinned && !task_sched_is_rt(task) &&
+            task->state == TASK_STATE_BLOCKED &&
+            !task->cpu.on_cpu && !task->cpu.switching_out &&
+            task->timing.hrtimer_deadline_ns == 0U)
+            target_cpu = sched_choose_cpu_unpinned();
+        if (target_cpu >= CONFIG_SMP_CPUS)
+            panic("sched_unblock: invalid target cpu %u", target_cpu);
+        target = &cpus[target_cpu];
+        if (target->idle_task == NULL)
+            panic("sched_unblock: cpu %u scheduler not initialized",
+                  target->cpu_index);
+        if (!target->online)
+            panic("sched_unblock: cpu %u is offline", target->cpu_index);
 
-    sched_lock_cpu_pair(source, target, &pair);
+        sched_lock_cpu_pair(source, target, &pair);
+        if (task->cpu.affinity != source_cpu) {
+            bool still_blocked = task->state == TASK_STATE_BLOCKED;
 
-    if (task->cpu.affinity != source->cpu_index ||
-        task->state != TASK_STATE_BLOCKED)
-        goto out;
+            sched_unlock_cpu_pair(&pair);
+            if (still_blocked)
+                continue;
+            return;
+        }
+        if (task->state != TASK_STATE_BLOCKED) {
+            sched_unlock_cpu_pair(&pair);
+            return;
+        }
+        break;
+    }
 
     if (task->cpu.on_cpu || task->cpu.pinned || task_sched_is_rt(task) ||
         task->cpu.switching_out || task->timing.hrtimer_deadline_ns != 0U ||
@@ -559,7 +632,6 @@ void sched_unblock(struct task *task)
         }
     }
 
-out:
     sched_unlock_cpu_pair(&pair);
     if (kick)
         sched_kick_cpu(&cpus[target_cpu]);
@@ -1049,7 +1121,9 @@ void sched_schedule(void)
      * spin_unlock() calls preempt_enable() for the old current task, so the
      * current pointer must still be `prev` until the lock is released.
      * Newly selected tasks are already RUNNING/on_cpu, so remote wakers will
-     * not try to modify them during this tiny window.
+     * not try to modify them during this tiny window.  A PI boost of another
+     * READY task can still observe the stale pointer; the preemption helper
+     * handles the switching-out current conservatively.
      */
     cpu->current = next;
     task_switch_raw(prev, next);
