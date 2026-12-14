@@ -409,7 +409,8 @@ test-review-timeout: $(KERNEL_BIN)
 		--expect "boot: BSP reached C" \
 		--expect "smp: online=$(SMP)/$(SMP)" \
 		--expect "TEST PASS: review-timeout-migration" \
-		--expect-regex '^review-timeout: tick_offset=[0-9]+ timeout=200 remaining=[0-9]+ cond_calls=[0-9]+' \
+		--expect "TEST PASS: review-timeout-wake-placement" \
+		--expect-regex '^review-timeout: tick_offset=[0-9]+ timeout=200 remaining=[0-9]+' \
 		--expect-cpu-lines
 
 test-phase7:

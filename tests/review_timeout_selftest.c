@@ -17,8 +17,10 @@
 /*
  * Review regression: a timed wait_queue waiter that is migrated while blocked
  * and then woken with a false condition must preserve the remaining timeout
- * in the new CPU's tick domain.  The BSP deliberately starts its timer later
- * than the AP so the two tick counters have a large, deterministic offset.
+ * in the new CPU's tick domain.  Both an explicit task_set_affinity() move
+ * and a wake-placement move after unpinning are covered.  The BSP
+ * deliberately starts its timer later than the AP so the two tick counters
+ * have a large, deterministic offset.
  */
 #define RTO_WORKER_CPU            1U
 #define RTO_BSP_TIMER_DELAY_MS    500U
@@ -89,68 +91,57 @@ static void rto_worker_entry(void *arg)
     task_exit(0);
 }
 
-static void rto_controller_entry(void *arg)
+static void rto_reset_child_state(struct rto_ctx *ctx)
 {
-    struct rto_ctx *ctx = arg;
-    struct task *worker;
-    uint32_t start;
+    ctx->condition_calls = 0U;
+    ctx->release = 0U;
+    ctx->worker_done = 0U;
+    ctx->worker_released = 0U;
+    ctx->worker_cpu_after_wake = 0xFFFFFFFFU;
+    ctx->worker = NULL;
+}
+
+static struct task *rto_spawn_worker(struct rto_ctx *ctx)
+{
+    struct task *worker = task_create_on(RTO_WORKER_CPU, rto_worker_entry, ctx,
+                                         "review-timeout-worker");
+
+    if (worker == NULL)
+        panic("review-timeout: task pool exhausted");
+    ctx->worker = worker;
+    sched_enqueue(worker);
+    if (!rto_wait_blocked(worker, RTO_WORKER_CPU, RTO_STATE_TIMEOUT_TICKS))
+        panic("review-timeout: worker did not block");
+    if (!worker->wait.timed)
+        panic("review-timeout: worker has no active timeout");
+    return worker;
+}
+
+static void rto_let_worker_reblock(struct rto_ctx *ctx, struct task *worker)
+{
+    uint32_t start = atomic_load_acquire_u32(&cpus[0].timer_ticks);
+    uint32_t now;
+
+    for (;;) {
+        if (ctx->worker_done)
+            panic("review-timeout: worker exited early");
+        if (rto_blocked_offcpu(worker, 0U) && ctx->condition_calls >= 2U)
+            return;
+        now = atomic_load_acquire_u32(&cpus[0].timer_ticks);
+        if (timer_tick_reached(now, start + RTO_STATE_TIMEOUT_TICKS))
+            panic("review-timeout: worker did not re-enter wait");
+        task_sleep_ticks(1U);
+    }
+}
+
+static void rto_check_deadline(struct task *worker)
+{
     uint32_t deadline;
     uint32_t remaining;
     uint32_t tick_offset;
     uint32_t now0;
     uint32_t now1;
     uint64_t flags;
-    int status;
-
-    if (this_cpu()->cpu_index != 0U)
-        panic("review-timeout: controller ran on cpu %u",
-              this_cpu()->cpu_index);
-    if (sched_current() != ctx->controller)
-        panic("review-timeout: controller pointer mismatch");
-
-    wait_queue_init(&ctx->waitq);
-    worker = task_create_on(RTO_WORKER_CPU, rto_worker_entry, ctx,
-                            "review-timeout-worker");
-    if (worker == NULL)
-        panic("review-timeout: task pool exhausted");
-    ctx->worker = worker;
-    sched_enqueue(worker);
-
-    if (!rto_wait_blocked(worker, RTO_WORKER_CPU, RTO_STATE_TIMEOUT_TICKS))
-        panic("review-timeout: worker did not block");
-    if (!worker->wait.timed)
-        panic("review-timeout: worker has no active timeout");
-
-    /*
-     * Move the blocked timed waiter from CPU1 to CPU0.  task_set_affinity()
-     * moves the sleepq node and rebases wait.deadline_ticks into CPU0's tick
-     * domain.  A pure wake with the condition still false makes the waiter
-     * run and go back to sleep.
-     */
-    if (!task_set_affinity(worker, 0U))
-        panic("review-timeout: blocked worker migration failed");
-    if (worker->cpu.affinity != 0U)
-        panic("review-timeout: worker affinity did not change");
-
-    wait_queue_signal_one(&ctx->waitq, NULL, NULL);
-
-    /*
-     * The controller is RT FIFO and must block periodically so the fair
-     * worker can run, observe the false condition, and re-enter the wait.
-     */
-    start = atomic_load_acquire_u32(&cpus[0].timer_ticks);
-    for (;;) {
-        uint32_t now;
-
-        if (ctx->worker_done)
-            panic("review-timeout: worker exited early");
-        if (rto_blocked_offcpu(worker, 0U) && ctx->condition_calls >= 2U)
-            break;
-        now = atomic_load_acquire_u32(&cpus[0].timer_ticks);
-        if (timer_tick_reached(now, start + RTO_STATE_TIMEOUT_TICKS))
-            panic("review-timeout: worker did not re-enter wait");
-        task_sleep_ticks(1U);
-    }
 
     flags = arch_irq_save();
     spin_lock(&cpus[0].rq_lock);
@@ -163,9 +154,8 @@ static void rto_controller_entry(void *arg)
     tick_offset = now1 - now0;
     remaining = deadline - now0;
 
-    console_printf("review-timeout: tick_offset=%u timeout=%u remaining=%u "
-                   "cond_calls=%u\n", tick_offset, RTO_TIMEOUT_TICKS,
-                   remaining, ctx->condition_calls);
+    console_printf("review-timeout: tick_offset=%u timeout=%u remaining=%u\n",
+                   tick_offset, RTO_TIMEOUT_TICKS, remaining);
 
     /*
      * Constructing the bug requires CPU1's tick domain to be well ahead of
@@ -183,6 +173,11 @@ static void rto_controller_entry(void *arg)
         panic("review-timeout: migrated waiter kept stale timeout "
               "(remaining=%u timeout=%u offset=%u)",
               remaining, RTO_TIMEOUT_TICKS, tick_offset);
+}
+
+static void rto_release_and_join(struct rto_ctx *ctx, struct task *worker)
+{
+    int status;
 
     ctx->release = 1U;
     wait_queue_signal_all(&ctx->waitq, NULL, NULL);
@@ -193,8 +188,56 @@ static void rto_controller_entry(void *arg)
         panic("review-timeout: worker final state cpu=%u released=%u calls=%u",
               ctx->worker_cpu_after_wake, ctx->worker_released,
               ctx->condition_calls);
+}
 
+static void rto_controller_entry(void *arg)
+{
+    struct rto_ctx *ctx = arg;
+    struct task *worker;
+
+    if (this_cpu()->cpu_index != 0U)
+        panic("review-timeout: controller ran on cpu %u",
+              this_cpu()->cpu_index);
+    if (sched_current() != ctx->controller)
+        panic("review-timeout: controller pointer mismatch");
+    wait_queue_init(&ctx->waitq);
+
+    /*
+     * Scenario 1: explicitly migrate the blocked timed waiter with
+     * task_set_affinity(), then wake it with a still-false condition.
+     */
+    rto_reset_child_state(ctx);
+    worker = rto_spawn_worker(ctx);
+    if (!task_set_affinity(worker, 0U))
+        panic("review-timeout: blocked worker migration failed");
+    if (worker->cpu.affinity != 0U)
+        panic("review-timeout: worker affinity did not change");
+    wait_queue_signal_one(&ctx->waitq, NULL, NULL);
+    rto_let_worker_reblock(ctx, worker);
+    rto_check_deadline(worker);
+    rto_release_and_join(ctx, worker);
     console_write("TEST PASS: review-timeout-migration\n");
+
+    /*
+     * Scenario 2: leave the blocked waiter on CPU1 but unpin it.  The early
+     * wake then goes through sched_unblock()'s wake-placement path, which
+     * moves it to CPU0 and must also rebase the local timeout.
+     */
+    rto_reset_child_state(ctx);
+    worker = rto_spawn_worker(ctx);
+    if (!task_set_affinity(worker, CPU_AFFINITY_ANY))
+        panic("review-timeout: blocked worker unpin failed");
+    if (worker->cpu.pinned || worker->cpu.affinity != RTO_WORKER_CPU)
+        panic("review-timeout: worker unpin changed its cpu");
+    wait_queue_signal_one(&ctx->waitq, NULL, NULL);
+    rto_let_worker_reblock(ctx, worker);
+    if (worker->cpu.affinity != 0U)
+        panic("review-timeout: wake placement stayed on cpu %u",
+              worker->cpu.affinity);
+    rto_check_deadline(worker);
+    rto_release_and_join(ctx, worker);
+    console_write("TEST PASS: review-timeout-wake-placement\n");
+
     platform_exit(PLATFORM_EXIT_PASS);
 }
 
