@@ -30,5 +30,6 @@ NORETURN void selftest_review_affinity(void);
 NORETURN void selftest_review_wait(void);
 NORETURN void selftest_review_timebase(void);
 NORETURN void selftest_review_lifecycle(void);
+NORETURN void selftest_review_fair(void);
 
 #endif /* TASK_LAB_SELFTEST_H */

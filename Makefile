@@ -26,6 +26,7 @@
 #   make test-review-wait run review: wait-queue/mutex edge semantics (SMP=1)
 #   make test-review-timebase run review: TSC/hrtimer edge semantics (SMP=1)
 #   make test-review-lifecycle run review: concurrent pool/join lifecycle (SMP>=4)
+#   make test-review-fair run review: dynamic weight and vruntime floor (SMP=1)
 #   make test-matrix      run the phase 1a selftest for TEST_SMP_MATRIX
 #   make clean
 #
@@ -109,6 +110,7 @@ C_SRCS   := \
 	tests/review_wait_selftest.c \
 	tests/review_timebase_selftest.c \
 	tests/review_lifecycle_selftest.c \
+	tests/review_fair_selftest.c \
 	kernel/console.c \
 	kernel/panic.c \
 	kernel/main.c
@@ -128,7 +130,7 @@ QEMU_BASE := -machine q35 -enable-kvm -cpu host -smp $(SMP) -m 256M \
              -display none -no-reboot
 QEMU_RUN  := $(QEMU_BASE) -serial mon:stdio -kernel $(KERNEL_BIN)
 
-.PHONY: all kernel run test test-phase2 test-phase3 test-phase4 test-phase5 test-phase6 test-smp test-smp-matrix test-fair test-affinity test-phase7a test-balance test-balance-stress test-phase7c test-phase7 test-perf test-rt-order test-rt-wake test-rt-mutex test-rt-mutex-smp test-rt-perf test-rt test-task-exit test-task-exit-matrix test-review-timeout test-review-affinity test-review-wait test-review-timebase test-review-lifecycle test-matrix clean
+.PHONY: all kernel run test test-phase2 test-phase3 test-phase4 test-phase5 test-phase6 test-smp test-smp-matrix test-fair test-affinity test-phase7a test-balance test-balance-stress test-phase7c test-phase7 test-perf test-rt-order test-rt-wake test-rt-mutex test-rt-mutex-smp test-rt-perf test-rt test-task-exit test-task-exit-matrix test-review-timeout test-review-affinity test-review-wait test-review-timebase test-review-lifecycle test-review-fair test-matrix clean
 
 all: kernel
 
@@ -498,6 +500,21 @@ test-review-lifecycle: $(KERNEL_BIN)
 		--expect "TEST PASS: review-lifecycle-negative-status" \
 		--expect "TEST PASS: review-lifecycle-pool-full" \
 		--expect "TEST PASS: review-lifecycle-pool-recover" \
+		--expect-cpu-lines
+
+# Review coverage: dynamic fair weight and vruntime floor clamping.
+test-review-fair: $(KERNEL_BIN)
+	@test "$(SMP)" -eq 1 || { echo "test-review-fair requires SMP=1"; exit 1; }
+	python3 tests/qemu_harness.py \
+		--qemu "$(QEMU)" \
+		--kernel "$(KERNEL_BIN)" \
+		--smp $(SMP) \
+		--timeout $(TEST_TIMEOUT) \
+		--append "selftest=review-fair" \
+		--log "$(BUILD_DIR)/test-review-fair.log" \
+		--expect "boot: BSP reached C" \
+		--expect "TEST PASS: review-weight-dynamic" \
+		--expect "TEST PASS: review-vruntime-floor" \
 		--expect-cpu-lines
 
 test-phase7:
