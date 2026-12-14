@@ -17,9 +17,11 @@ console 的调用约定。
 ## 决策
 
 1. **per-CPU 调度状态放在 `struct cpu`：**
-   `current`、`idle_task`、`runq_head`、`runq_tail`、`runq_len` 全部从
-   `this_cpu()` 读取，不建立全局 current/队列镜像。
-   `struct task` 增加 `on_rq` 与 `rq_next`；`sp` 仍在偏移 0。
+   `current`、`idle_task`、`list_t runq` 全部从 `this_cpu()` 读取，不建立
+   全局 current/队列镜像。`struct task` 增加 `list_node_t run_node`；
+   `sp` 仍在偏移 0。run queue 使用从 Avatar 移植的
+   `include/list.h`（`list_t/list_node_t`）；最初版本使用自写单链
+   `on_rq/rq_next`，list-port 后移除，链表成员关系是唯一队列归属依据。
 2. **CPU0 的 idle task 就是 boot task。**
    `sched_init(&task_boot)` 把当前正在运行的 boot task 同时设为 current 和
    idle_task。它使用 boot stack，不额外创建 idle task 或 idle 栈。
@@ -28,11 +30,12 @@ console 的调用约定。
    direct idle loop，验收要求 SMP=1。后续若改变 boot stack 的归属或扩展
    SMP 调度，需要重新设计每核 idle task/栈。
 3. **run queue 与状态的唯一归属：**
-   - 非 idle 的 READY 任务在 FIFO run queue 上（`on_rq=true`）；
+   - 非 idle 的 READY 任务通过 `run_node` 挂在 FIFO run queue 上；
    - 当前 RUNNING 任务不在 run queue 上；
    - idle task 在该核上永不入队；它不运行时为 READY、运行时为 RUNNING；
    - `sched_enqueue()` 要求任务 READY、未入队、非 idle、非 current；
-   - `sched_rq_push()`/`sched_rq_pop()` 检查这些不变量，出错即 panic。
+   - `sched_rq_push()`/`sched_rq_pop()` 用 `list_contains`/`list_*` 检查
+     这些不变量，出错即 panic。
 4. **调度语义：**
    `sched_schedule()` 要求 IF=0、current RUNNING 且不在队列上。
    若 current 不是 idle，则置 READY 并追加到队尾；然后从队头取下一个，
@@ -53,10 +56,10 @@ console 的调用约定。
 7. **验收实现：**
    `selftest=sched` 创建 4 个 worker，每个通过 `sched_yield()` 跑 5 轮；
    最后一个 worker 校验每个任务恰好 5 次、队列长度为 3、当前 worker
-   RUNNING、其他 worker READY/on_rq、boot/idle task READY 且不在队列、
-   栈 canary、LAPIC timer 仍 masked、IF=0。另加负向注入验证：临时让某个
-   worker 的 requeue 丢失，测试必须以 `runq_len` 错误失败。`make test-phase3`
-   显式拒绝 SMP!=1。
+   RUNNING、其他 worker READY 且在队列上、boot/idle task READY 且不在队列、
+   栈 canary、LAPIC timer 仍 masked、IF=0；另外执行一轮 list API 自检
+   （`TEST PASS: list`）。负向注入验证：临时让某个 worker 的 requeue
+   丢失，测试必须以队列长度错误失败。`make test-phase3` 显式拒绝 SMP!=1。
 
 ## 后果
 

@@ -6,6 +6,11 @@
 
 > 协作说明：用户于 2026-12-15 明确选择“AI 写实现、用户审查”；阶段 2/3
 > 按此执行，原计划中 switch/调度器/锁由用户先写的默认分工已被放宽。
+>
+> 后续更新（`list-port`）：按用户要求移植 Avatar 的 `list_t/list_node_t`，
+> run queue 从自写单链 `on_rq/rq_next` 改为 `list_t runq` + `task.run_node`，
+> 并新增 `TEST PASS: list` 自检。下面关于 `on_rq/rq_next` 和 `runq_len`
+> 的记录是 list-port 之前的阶段实现历史；当前代码以 list.h 为准。
 
 ## 实现
 

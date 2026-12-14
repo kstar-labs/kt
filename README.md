@@ -14,7 +14,9 @@ Avatar OS task 专项学习项目：用 **x86_64 + QEMU/KVM** 做一个 kernel-o
 - `phase1a-3-lapic`：per-CPU GS、LAPIC、自 IPI、idle 原语；
 - `phase1a-complete`：AP 启动、每核栈、等待上线、跨核 IPI 与 idle 验收；
 - `phase2-complete`：task 抽象、静态任务栈、手工上下文切换与 canary/callee-saved 验收；
-- `phase3-complete`：per-CPU current/runqueue/idle、FIFO 协作式调度与 4 任务轮转验收。
+- `phase3-complete`：per-CPU current/runqueue/idle、FIFO 协作式调度与 4 任务轮转验收；
+- `list-port`：移植 Avatar 双向链表 `list_t/list_node_t`，run queue 改用链表节点，
+  增加 `TEST PASS: list` 覆盖率检查。
 
 ### 阶段 1a 已实现
 
@@ -42,9 +44,11 @@ Avatar OS task 专项学习项目：用 **x86_64 + QEMU/KVM** 做一个 kernel-o
 
 ### 阶段 3 已实现
 
-- `struct cpu` 增加 per-CPU 的 `current`、`idle_task`、FIFO run queue；
-- `struct task` 增加 `on_rq` 和 `rq_next`；READY 非 idle 任务在队列上，
-  RUNNING 任务不在队列上，idle 任务永不入队；
+- `struct cpu` 增加 per-CPU 的 `current`、`idle_task`、FIFO run queue (`list_t`)；
+- `struct task` 用 `list_node_t run_node` 链接 run queue；READY 非 idle 任务
+  在队列上，RUNNING 任务不在队列上，idle 任务永不入队；
+- `include/list.h` 移植自 Avatar 的双向链表；阶段 3 的 run queue 已使用它，
+  `selftest` 额外做了一遍 list 构造/插入/删除/遍历/`list_node_parent` 检查；
 - CPU0 的 boot task 在 `sched_init()` 中同时成为 `current` 和 `idle_task`；
   AP 仍走阶段 1a 的 idle 循环（阶段 3 只验证 SMP=1）；
 - `sched_enqueue()` 入队、`sched_yield()` 主动让出、`sched_schedule()`
@@ -129,11 +133,12 @@ make clean
 `make test-phase3` 通过 cmdline 中的 `selftest=sched` 触发阶段 3 验收，
 要求：
 
+- `TEST PASS: list`：list 的构造、插入、删除、遍历和 `list_node_parent`；
 - 空 runqueue 时 `current` 保持 idle task，输出 `TEST PASS: sched-idle`；
 - 4 个 worker 任务各运行 5 次，输出 `sched: tasks=4 rounds=5`；
 - `TEST PASS: sched-no-timer`：LAPIC timer 仍 masked，且测试结束时 IF=0；
 - `TEST PASS: sched-round-robin`、`TEST PASS: sched`；
-- worker 结束前校验队列长度、非当前 worker 的 READY/on_rq、boot/idle task
+- worker 结束前校验队列长度、非当前 worker 的 READY/队列成员关系、boot/idle task
   的 READY/不在队列、各任务栈 canary；
 - 每个 CPU（`SMP=1`）的 online 行；QEMU 退出码为 1；不能有 `PANIC:`。
 
@@ -144,7 +149,7 @@ make clean
 ```text
 TASK_LEARNING_PLAN.md    学习计划
 arch/x86_64/             启动、异常入口、AP trampoline、LAPIC、延迟、task switch、链接脚本
-include/                 公共契约头（cpu/sched/task/trap/lapic/...）与 arch/x86_64/ 架构原语
+include/                 公共契约头（cpu/sched/task/list/trap/lapic/...）与 arch/x86_64/ 架构原语
 driver/                  串口驱动
 kernel/                  cpu、sched、task、selftest、task_selftest、sched_selftest、console、panic、main
 lib/                     最小 string/mem 函数
@@ -161,9 +166,9 @@ logs/                    里程碑原始测试日志快照
 - 手写汇编只在 `arch/x86_64/`；通用 C 代码不写 inline asm。
 - 所有 per-CPU 状态都在 `struct cpu`，通过 `this_cpu()`（GS 基址）访问；
   不允许为了方便改成全局变量。阶段 3 的 current/idle/run queue 也在其中。
-- 任务状态和 run queue 归属唯一：非 idle 的 READY 任务在队列上，RUNNING
-  任务不在队列上，idle task 永不入队；调度器只通过 `task_switch_raw()`
-  切换，任务状态由调度器维护。
+- 任务状态和 run queue 归属唯一：非 idle 的 READY 任务通过 `task.run_node`
+  挂在 per-CPU `list_t` 上，RUNNING 任务不在队列上，idle task 永不入队；
+  调度器只通过 `task_switch_raw()` 切换，任务状态由调度器维护。
 - 中断入口只做计数/EOI 或 panic，不调度、不睡眠；`#BP` 是当前唯一会返回的异常。
 - 每个小阶段先写清契约和验收，再实现；改 SMP 等编译配置必须用独立构建目录，
   不能复用不同配置的 `.o`。对象名保留 `.c`/`.S` 扩展，避免同名 C/汇编碰撞。

@@ -152,6 +152,7 @@ test-phase3: $(KERNEL_BIN)
 		--log "$(BUILD_DIR)/test-phase3.log" \
 		--expect "boot: BSP reached C" \
 		--expect "smp: online=1/1" \
+		--expect "TEST PASS: list" \
 		--expect "TEST PASS: sched-idle" \
 		--expect "sched: tasks=4 rounds=5" \
 		--expect "TEST PASS: sched-no-timer" \

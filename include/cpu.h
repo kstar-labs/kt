@@ -2,6 +2,7 @@
 #define TASK_LAB_CPU_H
 
 #include "arch.h"
+#include "list.h"
 #include "types.h"
 
 #if ARCH_X86_64
@@ -37,14 +38,13 @@ struct cpu {
 
     /*
      * Phase 3 scheduler state.  current/idle are per-CPU task pointers;
-     * the FIFO run queue holds READY non-idle tasks.  The idle task is
-     * never enqueued.  All of this is initialized by sched_init().
+     * the FIFO run queue (list of task.run_node) holds READY non-idle
+     * tasks.  The idle task is never enqueued.  All of this is initialized
+     * by sched_init().
      */
     struct task *current;
     struct task *idle_task;
-    struct task *runq_head;
-    struct task *runq_tail;
-    uint32_t runq_len;
+    list_t runq;
 
     uint32_t online;
     uint32_t self_ok;

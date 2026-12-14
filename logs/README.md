@@ -15,3 +15,5 @@
   与 stack canary 验收。
 - `phase3-sched-smp1.log`：阶段 3 的 4 worker × 5 轮 FIFO 协作调度、idle
   回退、无 timer 与状态/canary 验收。
+- `phase3b-list-smp1.log`：移植 list 后的阶段 3 回归，额外包含
+  `TEST PASS: list` 自检。

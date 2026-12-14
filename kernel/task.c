@@ -34,8 +34,7 @@ void task_init_boot(void)
     task_boot.stack_low = (uintptr_t)boot_stack_bottom;
     task_boot.stack_high = (uintptr_t)boot_stack_top;
     task_boot.state = TASK_STATE_RUNNING;
-    task_boot.on_rq = false;
-    task_boot.rq_next = NULL;
+    list_node_init(&task_boot.run_node);
     task_boot.entry = NULL;
     task_boot.arg = NULL;
     task_boot.id = 0U;
@@ -66,8 +65,7 @@ struct task *task_create(void (*entry)(void *), void *arg, const char *name)
     task->id = next_task_id++;
     task->name = name != NULL ? name : "task";
     task->state = TASK_STATE_NEW;
-    task->on_rq = false;
-    task->rq_next = NULL;
+    list_node_init(&task->run_node);
 
     task_write_canary(task);
     arch_task_init_context(task);

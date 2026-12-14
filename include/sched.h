@@ -13,7 +13,8 @@ struct task;
  *     are all read through this_cpu();
  *   - all scheduler operations require interrupts disabled (IF=0);
  *   - the idle task is never placed on the run queue;
- *   - non-idle READY tasks are queued (on_rq=true), RUNNING tasks are not;
+ *   - RUNNING tasks are not queued; queued tasks are linked through
+ *     task.run_node in the per-CPU FIFO list;
  *   - no timer/preemption, no task exit, no blocking, no wait queues.
  *
  * The scheduler is initialized with the task that is already running on

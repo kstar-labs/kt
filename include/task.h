@@ -1,6 +1,7 @@
 #ifndef TASK_LAB_TASK_H
 #define TASK_LAB_TASK_H
 
+#include "list.h"
 #include "types.h"
 
 /*
@@ -30,8 +31,7 @@ struct task {
     uintptr_t stack_low;     /* lowest address, holds the stack canary */
     uintptr_t stack_high;    /* one past the highest stack byte */
     enum task_state state;
-    bool on_rq;              /* linked on the per-CPU FIFO run queue */
-    struct task *rq_next;    /* run-queue link; valid while on_rq */
+    list_node_t run_node;    /* membership in the current CPU run queue */
     void (*entry)(void *);   /* task entry; must not return */
     void *arg;
     uint32_t id;
@@ -54,8 +54,8 @@ void task_init_boot(void);
 /*
  * Create a task from the static pool and prepare its initial stack frame.
  * Returns NULL when the pool is exhausted; a NULL entry is a programming
- * error and panics.  The new task starts in TASK_STATE_READY with
- * on_rq=false; the scheduler must enqueue it before it can run.
+ * error and panics.  The new task starts in TASK_STATE_READY with its
+ * run_node unlinked; the scheduler must enqueue it before it can run.
  */
 struct task *task_create(void (*entry)(void *), void *arg, const char *name);
 

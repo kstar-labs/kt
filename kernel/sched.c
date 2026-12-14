@@ -13,38 +13,24 @@ static void sched_rq_push(struct cpu *cpu, struct task *task)
         panic("sched_rq_push: idle task");
     if (task->state != TASK_STATE_READY)
         panic("sched_rq_push: task %u is not READY", task->id);
-    if (task->on_rq)
+    if (list_contains(&cpu->runq, &task->run_node))
         panic("sched_rq_push: task %u is already queued", task->id);
 
-    task->rq_next = NULL;
-    if (cpu->runq_tail != NULL)
-        cpu->runq_tail->rq_next = task;
-    else
-        cpu->runq_head = task;
-    cpu->runq_tail = task;
-    cpu->runq_len++;
-    task->on_rq = true;
+    list_insert_last(&cpu->runq, &task->run_node);
 }
 
 static struct task *sched_rq_pop(struct cpu *cpu)
 {
-    struct task *task = cpu->runq_head;
+    list_node_t *node;
+    struct task *task;
 
-    if (task == NULL)
+    node = list_delete_first(&cpu->runq);
+    if (node == NULL)
         return NULL;
-    if (!task->on_rq)
-        panic("sched_rq_pop: head task %u is not on_rq", task->id);
+
+    task = list_node_parent(node, struct task, run_node);
     if (task->state != TASK_STATE_READY)
         panic("sched_rq_pop: head task %u is not READY", task->id);
-    if (cpu->runq_len == 0U)
-        panic("sched_rq_pop: runq_len is zero");
-
-    cpu->runq_head = task->rq_next;
-    if (cpu->runq_head == NULL)
-        cpu->runq_tail = NULL;
-    task->rq_next = NULL;
-    task->on_rq = false;
-    cpu->runq_len--;
     return task;
 }
 
@@ -68,17 +54,10 @@ void sched_init(struct task *idle_task)
               cpu->cpu_index);
     if (idle_task->state != TASK_STATE_RUNNING)
         panic("sched_init: idle task %u is not RUNNING", idle_task->id);
-    if (idle_task->on_rq)
-        panic("sched_init: idle task %u is queued", idle_task->id);
+    list_init(&cpu->runq);
 
     cpu->current = idle_task;
     cpu->idle_task = idle_task;
-    cpu->runq_head = NULL;
-    cpu->runq_tail = NULL;
-    cpu->runq_len = 0U;
-
-    idle_task->on_rq = false;
-    idle_task->rq_next = NULL;
 }
 
 struct task *sched_current(void)
@@ -102,7 +81,7 @@ void sched_enqueue(struct task *task)
         panic("sched_enqueue: cannot queue the current task");
     if (task->state != TASK_STATE_READY)
         panic("sched_enqueue: task %u is not READY", task->id);
-    if (task->on_rq)
+    if (list_contains(&cpu->runq, &task->run_node))
         panic("sched_enqueue: task %u is already queued", task->id);
 
     sched_rq_push(cpu, task);
@@ -127,7 +106,7 @@ void sched_schedule(void)
     prev = cpu->current;
     if (prev->state != TASK_STATE_RUNNING)
         panic("sched_schedule: current task %u is not RUNNING", prev->id);
-    if (prev->on_rq)
+    if (list_contains(&cpu->runq, &prev->run_node))
         panic("sched_schedule: current task %u is on the run queue", prev->id);
 
     if (prev != cpu->idle_task) {
