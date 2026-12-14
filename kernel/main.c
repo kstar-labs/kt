@@ -53,8 +53,9 @@ NORETURN void kernel_main(uint32_t magic, uint32_t info_phys)
     bool phase3_selftest = str_contains(cmdline, "selftest=sched");
     bool phase4_selftest = str_contains(cmdline, "selftest=preempt");
     bool phase5_selftest = str_contains(cmdline, "selftest=locks");
+    bool phase6_selftest = str_contains(cmdline, "selftest=block");
 
-    /* Phase 2/3/4/5 selftests are deliberately single-CPU. */
+    /* Phase 2/3/4/5/6 selftests are deliberately single-CPU. */
     if (phase2_selftest && CONFIG_SMP_CPUS != 1U)
         panic("task-switch selftest requires SMP=1");
     if (phase3_selftest && CONFIG_SMP_CPUS != 1U)
@@ -63,9 +64,14 @@ NORETURN void kernel_main(uint32_t magic, uint32_t info_phys)
         panic("preempt selftest requires SMP=1");
     if (phase5_selftest && CONFIG_SMP_CPUS != 1U)
         panic("lock selftest requires SMP=1");
+    if (phase6_selftest && CONFIG_SMP_CPUS != 1U)
+        panic("wait selftest requires SMP=1");
 
     cpu_init_bsp();
     smp_start_secondaries();
+
+    if (phase6_selftest)
+        selftest_phase6();
 
     if (phase5_selftest)
         selftest_phase5();

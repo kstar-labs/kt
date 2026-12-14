@@ -7,6 +7,7 @@
 #   make test-phase3      run the cooperative scheduler selftest (SMP=1)
 #   make test-phase4      run the timer/preemption selftest (SMP=1)
 #   make test-phase5      run the spinlock/preempt-control selftest (SMP=1)
+#   make test-phase6      run the blocking/wait-queue/mutex selftest (SMP=1)
 #   make test-matrix      run the phase 1a selftest for TEST_SMP_MATRIX
 #   make clean
 #
@@ -55,6 +56,8 @@ C_SRCS   := \
 	arch/x86_64/trap.c \
 	kernel/cpu.c \
 	kernel/preempt.c \
+	kernel/waitqueue.c \
+	kernel/mutex.c \
 	kernel/timer.c \
 	kernel/sched.c \
 	tests/selftest.c \
@@ -63,6 +66,7 @@ C_SRCS   := \
 	tests/sched_selftest.c \
 	tests/preempt_selftest.c \
 	tests/lock_selftest.c \
+	tests/wait_selftest.c \
 	kernel/console.c \
 	kernel/panic.c \
 	kernel/main.c
@@ -82,7 +86,7 @@ QEMU_BASE := -machine q35 -enable-kvm -cpu host -smp $(SMP) -m 256M \
              -display none -no-reboot
 QEMU_RUN  := $(QEMU_BASE) -serial mon:stdio -kernel $(KERNEL_BIN)
 
-.PHONY: all kernel run test test-phase2 test-phase3 test-phase4 test-phase5 test-matrix clean
+.PHONY: all kernel run test test-phase2 test-phase3 test-phase4 test-phase5 test-phase6 test-matrix clean
 
 all: kernel
 
@@ -165,6 +169,28 @@ test-phase5: $(KERNEL_BIN)
 		--expect "TEST PASS: preempt-count" \
 		--expect "TEST PASS: preempt-enable-sched" \
 		--expect "TEST PASS: phase5" \
+		--expect-cpu-lines
+
+# Phase 6 blocking, wait queues, tick timeouts and non-recursive mutex.
+test-phase6: $(KERNEL_BIN)
+	@test "$(SMP)" = "1" || { echo "test-phase6 requires SMP=1"; exit 1; }
+	python3 tests/qemu_harness.py \
+		--qemu "$(QEMU)" \
+		--kernel "$(KERNEL_BIN)" \
+		--smp $(SMP) \
+		--timeout $(TEST_TIMEOUT) \
+		--append "selftest=block" \
+		--log "$(BUILD_DIR)/test-phase6.log" \
+		--expect "boot: BSP reached C" \
+		--expect "smp: online=1/1" \
+		--expect "block: waits=128 consumed=128 mutex=128 mutex_done=2" \
+		--expect "TEST PASS: wait-queue" \
+		--expect "TEST PASS: wait-timeout" \
+		--expect "TEST PASS: sleep-tick" \
+		--expect "TEST PASS: wake-before-block" \
+		--expect "TEST PASS: lost-wakeup" \
+		--expect "TEST PASS: mutex" \
+		--expect "TEST PASS: phase6" \
 		--expect-cpu-lines
 
 # Phase 2 context-switch selftest.  Its task pool/boot task are single-CPU;

@@ -1,0 +1,15 @@
+
+[task-lab] x86_64 BSP: entered C
+boot: BSP reached C (magic=0x2badb002 info=0x9500 flags=0x24f)
+boot: mem lower=639 KiB upper=260988 KiB
+boot: cmdline "/home/ajax/Desktop/Project/Kernel/task-lab/build/smp1/kernel.bin selftest=block"
+cpu 0: online apic_id=0
+smp: online=1/1
+block: waits=128 consumed=128 mutex=128 mutex_done=2 ticks=16 trap_sched=16
+TEST PASS: wait-queue
+TEST PASS: wait-timeout
+TEST PASS: sleep-tick
+TEST PASS: wake-before-block
+TEST PASS: lost-wakeup
+TEST PASS: mutex
+TEST PASS: phase6

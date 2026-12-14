@@ -80,3 +80,6 @@ trap 处理有一个关键约束：不能在 timer ISR 里直接调用调度器�
 
 阶段 5 已按上述边界实现正式 spinlock/preempt_count 语义并把 console 锁
 迁移到 irqsave spinlock；实现记录见 ADR 0007。
+
+阶段 6 在 timer tick 上追加了 sleep/wait 超时扫描（仍绝不调用调度器），
+实现记录见 ADR 0008。

@@ -21,3 +21,5 @@
   need_resched/irq_depth、console 锁长行原子性验收。
 - `phase5-locks-smp1.log`：阶段 5 的 per-task preempt_count、普通 spinlock
   持锁时不抢占、irqsave 暂停本地 tick 与恢复后 pending IRQ、console 锁迁移验收。
+- `phase6-block-smp1.log`：阶段 6 的 BLOCKED/wait queue、tick 超时、
+  wake-before-block、128 轮生产/消费和 mutex 竞争验收。

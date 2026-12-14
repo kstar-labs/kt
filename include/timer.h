@@ -5,10 +5,19 @@
 
 /*
  * Phase 4 timer policy.  The LAPIC timer is calibrated and started in
- * periodic mode at TIMER_TICK_HZ; the trap handler itself only accounts the
- * tick and sets need_resched.
+ * periodic mode at TIMER_TICK_HZ.  Phase 6 extends the tick handler to
+ * expire wait/sleep deadlines; it still never calls the scheduler.
  */
 #define TIMER_TICK_HZ 1000U
+
+/*
+ * Wrap-safe comparison for absolute timer_ticks deadlines.
+ * Returns true once now has reached/passed deadline.
+ */
+static inline bool timer_tick_reached(uint32_t now, uint32_t deadline)
+{
+    return (int32_t)(now - deadline) >= 0;
+}
 
 /*
  * Start the BSP timer.  The caller must have an initialized scheduler on

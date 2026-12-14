@@ -9,6 +9,7 @@
 #include "panic.h"
 #include "preempt.h"
 #include "sched.h"
+#include "task.h"
 #include "types.h"
 
 #define KERNEL_CODE_SELECTOR 0x10U
@@ -137,6 +138,7 @@ static void trap_handle(struct trap_frame *frame)
     if (vector == TRAP_VECTOR_TIMER) {
         me = this_cpu();
         atomic_fetch_add_u32(&me->timer_ticks, 1U);
+        task_sleep_tick(); /* expire wait/sleep deadlines; never schedules */
         atomic_store_release_u32(&me->need_resched, 1U);
         lapic_eoi();
         return;

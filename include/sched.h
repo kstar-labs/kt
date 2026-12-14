@@ -7,7 +7,8 @@ struct task;
 
 /*
  * Phase 3 cooperative scheduler (single CPU; SMP=1), extended in phase 5
- * with per-task preempt_count enforcement.
+ * with per-task preempt_count enforcement and in phase 6 with BLOCKED tasks
+ * and sleep/wakeup state.
  *
  * Contract:
  *   - scheduler state is per-CPU: current, idle_task and the FIFO run queue
@@ -16,17 +17,24 @@ struct task;
  *     and restores flags itself;
  *   - the idle task is never placed on the run queue;
  *   - RUNNING tasks are not queued; queued tasks are linked through
- *     task.run_node in the per-CPU FIFO list;
+ *     task.run_node in the per-CPU FIFO list; BLOCKED tasks are not on the
+ *     CPU and not on the run queue;
+ *   - a task is on_cpu while it is the current task.  If a BLOCKED current
+ *     task is woken before it actually switches out, the wake is recorded
+ *     as wake_pending and resolved by task_block()/sched_schedule();
+ *   - sched_enqueue() requires READY and !on_cpu; the idle task is never
+ *     queued;
  *   - sched_schedule() saves/restores interrupt flags and rejects calls from
  *     IRQ context or from a task with preempt_count != 0; the timer ISR only
- *     sets need_resched and the trap-return hook consumes it when preemptible;
+ *     accounts ticks/sleep timeouts and sets need_resched, and the trap-return
+ *     hook consumes it when preemptible;
  *   - preempt_enable() may consume a pending need_resched after preempt_count
  *     reaches zero (with IF enabled); the trap-return hook does the same for
  *     normal timer ticks;
- *   - no task exit, blocking or wait queues yet.
+ *   - no task exit/join yet; blocking, wait queues and mutex are phase 6.
  *
  * The scheduler is initialized with the task that is already running on
- * this CPU.  In phases 3/4 that is CPU0's boot task, which becomes the
+ * this CPU.  In phases 3-6 that is CPU0's boot task, which becomes the
  * per-CPU idle task and runs the boot-stack idle loop after boot.
  */
 
@@ -56,8 +64,9 @@ void sched_yield(void);
  * saves flags, disables interrupts for the decision/switch, clears
  * need_resched and restores flags when this task resumes.  It must not be
  * called from IRQ context or while current->preempt_count != 0.  The current
- * task must be RUNNING; non-idle tasks are requeued before the next task is
- * picked.
+ * task may be RUNNING (normal yield/preemption) or BLOCKED (the task_block()
+ * path); a RUNNING non-idle task is requeued, a BLOCKED one stays asleep
+ * unless its wake_pending flag records a wakeup that raced the switch.
  */
 void sched_schedule(void);
 

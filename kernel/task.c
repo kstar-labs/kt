@@ -2,8 +2,13 @@
 
 #include "arch/x86_64/cpu.h"
 #include "arch/x86_64/switch.h"
+#include "cpu.h"
 #include "panic.h"
+#include "sched.h"
+#include "timer.h"
+#include "trap.h"
 #include "types.h"
+#include "waitqueue.h"
 
 #define TASK_STACK_SIZE 16384U
 #define MAX_TASKS       8U
@@ -35,7 +40,13 @@ void task_init_boot(void)
     task_boot.stack_high = (uintptr_t)boot_stack_top;
     task_boot.state = TASK_STATE_RUNNING;
     task_boot.preempt_count = 0U;
+    task_boot.on_cpu = true;
+    task_boot.wake_pending = false;
     list_node_init(&task_boot.run_node);
+    list_node_init(&task_boot.wait_node);
+    task_boot.wait_queue = NULL;
+    task_boot.wait_timed = false;
+    task_boot.wait_deadline = 0U;
     task_boot.entry = NULL;
     task_boot.arg = NULL;
     task_boot.id = 0U;
@@ -67,7 +78,13 @@ struct task *task_create(void (*entry)(void *), void *arg, const char *name)
     task->name = name != NULL ? name : "task";
     task->state = TASK_STATE_NEW;
     task->preempt_count = 0U;
+    task->on_cpu = false;
+    task->wake_pending = false;
     list_node_init(&task->run_node);
+    list_node_init(&task->wait_node);
+    task->wait_queue = NULL;
+    task->wait_timed = false;
+    task->wait_deadline = 0U;
 
     task_write_canary(task);
     arch_task_init_context(task);
@@ -137,4 +154,151 @@ bool task_check_canary(const struct task *task)
 
     return *(const volatile uint64_t *)(uintptr_t)task->stack_low ==
            TASK_STACK_CANARY;
+}
+
+void task_assert_can_block(const char *who)
+{
+    struct cpu *cpu = this_cpu();
+    struct task *cur = cpu->current;
+
+    if (who == NULL)
+        who = "blocking call";
+    if (cur == NULL)
+        panic("%s: no current task", who);
+    if (in_irq_context())
+        panic("%s: called from IRQ context", who);
+    if (cur == cpu->idle_task)
+        panic("%s: idle task cannot block", who);
+    if (cur->preempt_count != 0U)
+        panic("%s: task %u has preempt_count=%u", who, cur->id,
+              cur->preempt_count);
+    if (cur->state != TASK_STATE_RUNNING)
+        panic("%s: task %u is not RUNNING", who, cur->id);
+    if (!arch_irq_enabled())
+        panic("%s: blocking with interrupts disabled", who);
+}
+
+void task_block(void)
+{
+    struct cpu *cpu = this_cpu();
+    struct task *cur = cpu->current;
+    uint64_t flags;
+
+    if (cur == NULL)
+        panic("task_block: no current task");
+    if (cur == cpu->idle_task)
+        panic("task_block: idle task cannot block");
+    if (in_irq_context())
+        panic("task_block: called from IRQ context");
+    if (cur->preempt_count != 0U)
+        panic("task_block: task %u has preempt_count=%u", cur->id,
+              cur->preempt_count);
+    if (!arch_irq_enabled())
+        panic("task_block: blocking with interrupts disabled");
+
+    /*
+     * A wakeup or a timer trap-return may already have scheduled this task
+     * away and brought it back before it reaches this call.  In that case
+     * there is nothing left to sleep for; the caller rechecks its condition.
+     */
+    if (cur->state == TASK_STATE_RUNNING)
+        return;
+    if (cur->state != TASK_STATE_BLOCKED)
+        panic("task_block: task %u is in state %u", cur->id,
+              (uint32_t)cur->state);
+
+    flags = arch_irq_save();
+    if (cur->state == TASK_STATE_BLOCKED) {
+        if (cur->wake_pending) {
+            /* Woken while still on_cpu before the actual switch. */
+            cur->wake_pending = false;
+            cur->state = TASK_STATE_RUNNING;
+        } else {
+            sched_schedule();
+        }
+    } else if (cur->state != TASK_STATE_RUNNING) {
+        panic("task_block: task %u entered state %u", cur->id,
+              (uint32_t)cur->state);
+    }
+    arch_irq_restore(flags);
+}
+
+void task_unblock(struct task *task)
+{
+    struct cpu *cpu = this_cpu();
+    uint64_t flags;
+
+    if (task == NULL)
+        panic("task_unblock: null task");
+
+    flags = arch_irq_save();
+    if (task->state != TASK_STATE_BLOCKED) {
+        arch_irq_restore(flags);
+        return;
+    }
+
+    if (task->on_cpu) {
+        if (task != cpu->current)
+            panic("task_unblock: on_cpu task %u is not current", task->id);
+        task->wake_pending = true;
+    } else {
+        task->wake_pending = false;
+        task->state = TASK_STATE_READY;
+        sched_enqueue(task);
+    }
+
+    atomic_store_release_u32(&cpu->need_resched, 1U);
+    arch_irq_restore(flags);
+}
+
+void task_sleep_ticks(uint32_t ticks)
+{
+    struct cpu *cpu;
+    struct task *cur;
+    uint64_t flags;
+
+    task_assert_can_block("task_sleep_ticks");
+    if (ticks == 0U)
+        return;
+
+    cpu = this_cpu();
+    cur = cpu->current;
+    flags = arch_irq_save();
+    if (cur->state != TASK_STATE_RUNNING)
+        panic("task_sleep_ticks: task %u is not RUNNING", cur->id);
+
+    cur->wait_queue = NULL;
+    cur->wait_timed = true;
+    cur->wait_deadline = atomic_load_acquire_u32(&cpu->timer_ticks) + ticks;
+    cur->wake_pending = false;
+    cur->state = TASK_STATE_BLOCKED;
+    arch_irq_restore(flags);
+
+    task_block();
+
+    flags = arch_irq_save();
+    cur->wait_timed = false;
+    cur->wait_deadline = 0U;
+    arch_irq_restore(flags);
+}
+
+void task_sleep_tick(void)
+{
+    struct cpu *cpu = this_cpu();
+    uint32_t now = atomic_load_acquire_u32(&cpu->timer_ticks);
+
+    for (uint32_t i = 0; i < MAX_TASKS; i++) {
+        struct task *task = &task_pool[i];
+
+        if (task->state != TASK_STATE_BLOCKED || !task->wait_timed)
+            continue;
+        if (!timer_tick_reached(now, task->wait_deadline))
+            continue;
+
+        if (task->wait_queue != NULL)
+            wait_queue_detach_waiter(task);
+        task->wait_timed = false;
+        task->wait_deadline = 0U;
+        task_unblock(task);
+    }
 }
