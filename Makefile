@@ -57,12 +57,12 @@ C_SRCS   := \
 	kernel/preempt.c \
 	kernel/timer.c \
 	kernel/sched.c \
-	kernel/selftest.c \
+	tests/selftest.c \
 	kernel/task.c \
-	kernel/task_selftest.c \
-	kernel/sched_selftest.c \
-	kernel/preempt_selftest.c \
-	kernel/lock_selftest.c \
+	tests/task_selftest.c \
+	tests/sched_selftest.c \
+	tests/preempt_selftest.c \
+	tests/lock_selftest.c \
 	kernel/console.c \
 	kernel/panic.c \
 	kernel/main.c

@@ -249,9 +249,9 @@ TASK_LEARNING_PLAN.md    学习计划
 arch/x86_64/             启动、异常入口、AP trampoline、LAPIC、延迟、task switch、链接脚本
 include/                 公共契约头（cpu/sched/task/list/trap/lapic/timer/preempt/spinlock/...）与 arch/x86_64/ 架构原语
 driver/                  串口驱动
-kernel/                  cpu、preempt、timer、sched、task、selftest、task_selftest、sched_selftest、preempt_selftest、lock_selftest、console、panic、main
+kernel/                  cpu、preempt、timer、sched、task、console、panic、main
 lib/                     最小 string/mem 函数
-tests/qemu_harness.py    QEMU 启动、日志收取、PASS/FAIL 判定
+tests/                   selftest 任务与 QEMU 启动/日志/PASS-FAIL harness
 docs/adr/                设计决策（0001 启动；0002 SMP；0003 console 锁时机；0004 task switch；0005 协作调度；0006 timer/抢占；0007 抢占控制/spinlock）
 docs/stage-logs/         阶段日志（实现、失败、修复、观察）
 logs/                    里程碑原始测试日志快照
