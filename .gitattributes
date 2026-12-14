@@ -1,0 +1,2 @@
+# Serial logs are captured verbatim (COM1 emits CR/LF); keep bytes untouched.
+logs/*.log -text

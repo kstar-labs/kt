@@ -1,0 +1,98 @@
+# task-lab — x86_64 kernel-only learning project
+#
+#   make                  build build/kernel.bin
+#   make run [SMP=N]      launch QEMU with the serial console on stdio
+#   make test [SMP=N]     run the boot selftest under QEMU
+#   make test-matrix      run the selftest for TEST_SMP_MATRIX
+#   make clean
+#
+# Requires /dev/kvm and qemu-system-x86_64.  KVM is intentional: the
+# learning plan targets KVM, not TCG.
+
+SMP              ?= 1
+QEMU             ?= qemu-system-x86_64
+BUILD_DIR        := build
+OBJ_DIR          := $(BUILD_DIR)/obj
+KERNEL_ELF       := $(BUILD_DIR)/kernel.elf
+KERNEL_BIN       := $(BUILD_DIR)/kernel.bin
+TEST_LOG         ?= $(BUILD_DIR)/test-smp$(SMP).log
+TEST_TIMEOUT     ?= 10
+TEST_APPEND      ?= selftest=boot-serial
+TEST_SMP_MATRIX  ?= 1 2 4
+
+CC      := gcc
+CFLAGS  := -std=gnu11 -O2 -g -Wall -Wextra -Werror
+CFLAGS  += -ffreestanding -fno-builtin -fno-tree-loop-distribute-patterns
+CFLAGS  += -fno-stack-protector -fno-stack-clash-protection -fno-common
+CFLAGS  += -fno-pic -fno-pie -mcmodel=small -mno-red-zone
+CFLAGS  += -mno-mmx -mno-sse -mno-sse2 -mno-80387
+CFLAGS  += -fno-asynchronous-unwind-tables -fno-unwind-tables
+CFLAGS  += -U_FORTIFY_SOURCE -nostdinc -Iinclude
+CFLAGS  += -MMD -MP
+
+LDFLAGS := -nostdlib -nostartfiles -nodefaultlibs -no-pie
+LDFLAGS += -Wl,-T,arch/x86_64/link.ld
+LDFLAGS += -Wl,-z,max-page-size=0x1000 -Wl,--build-id=none
+
+C_SRCS   := \
+	lib/string.c \
+	driver/serial.c \
+	arch/x86_64/platform.c \
+	kernel/console.c \
+	kernel/panic.c \
+	kernel/main.c
+
+ASM_SRCS := arch/x86_64/boot.S
+
+OBJS := $(patsubst %.c,$(OBJ_DIR)/%.o,$(C_SRCS)) \
+        $(patsubst %.S,$(OBJ_DIR)/%.o,$(ASM_SRCS))
+DEPS := $(OBJS:.o=.d)
+
+QEMU_BASE := -machine q35 -enable-kvm -cpu host -smp $(SMP) -m 256M \
+             -display none -no-reboot
+QEMU_RUN  := $(QEMU_BASE) -serial mon:stdio -kernel $(KERNEL_BIN)
+
+.PHONY: all kernel run test test-matrix clean
+
+all: kernel
+
+kernel: $(KERNEL_BIN)
+
+$(KERNEL_BIN): $(KERNEL_ELF)
+	objcopy -O binary $< $@
+
+$(KERNEL_ELF): $(OBJS) arch/x86_64/link.ld Makefile
+	$(CC) $(LDFLAGS) -o $@ -Wl,--start-group $(OBJS) -Wl,--end-group
+
+$(OBJ_DIR)/%.o: %.c Makefile
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+$(OBJ_DIR)/%.o: %.S Makefile
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+-include $(DEPS)
+
+run: $(KERNEL_BIN)
+	$(QEMU) $(QEMU_RUN)
+
+test: $(KERNEL_BIN)
+	python3 tests/qemu_harness.py \
+		--qemu "$(QEMU)" \
+		--kernel "$(KERNEL_BIN)" \
+		--smp $(SMP) \
+		--timeout $(TEST_TIMEOUT) \
+		--append "$(TEST_APPEND)" \
+		--log "$(TEST_LOG)" \
+		--expect "boot: BSP reached C" \
+		--expect "TEST PASS: boot-serial"
+
+test-matrix: $(KERNEL_BIN)
+	@set -e; for n in $(TEST_SMP_MATRIX); do \
+		echo "=== boot selftest: SMP=$$n ==="; \
+		$(MAKE) --no-print-directory test SMP=$$n; \
+	done
+
+clean:
+	rm -rf $(BUILD_DIR)
