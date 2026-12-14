@@ -38,11 +38,12 @@ C_SRCS   := \
 	lib/string.c \
 	driver/serial.c \
 	arch/x86_64/platform.c \
+	arch/x86_64/trap.c \
 	kernel/console.c \
 	kernel/panic.c \
 	kernel/main.c
 
-ASM_SRCS := arch/x86_64/boot.S
+ASM_SRCS := arch/x86_64/boot.S arch/x86_64/exception.S
 
 OBJS := $(patsubst %.c,$(OBJ_DIR)/%.o,$(C_SRCS)) \
         $(patsubst %.S,$(OBJ_DIR)/%.o,$(ASM_SRCS))
@@ -86,6 +87,8 @@ test: $(KERNEL_BIN)
 		--append "$(TEST_APPEND)" \
 		--log "$(TEST_LOG)" \
 		--expect "boot: BSP reached C" \
+		--expect "trap: breakpoint" \
+		--expect "TEST PASS: interrupts" \
 		--expect "TEST PASS: boot-serial"
 
 test-matrix: $(KERNEL_BIN)

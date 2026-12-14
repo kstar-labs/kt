@@ -3,6 +3,7 @@
 #include "panic.h"
 #include "platform.h"
 #include "string.h"
+#include "trap.h"
 #include "types.h"
 
 static bool has_selftest(const char *cmdline)
@@ -17,6 +18,8 @@ NORETURN void kernel_main(uint32_t magic, uint32_t info_phys)
 
     console_init();
     console_write("\n[task-lab] x86_64 BSP: entered C\n");
+
+    idt_init();
 
     /* The loader contract: magic in EAX, info pointer in EBX (kept by boot.S). */
     if (magic != MULTIBOOT_BOOTLOADER_MAGIC)
@@ -44,6 +47,13 @@ NORETURN void kernel_main(uint32_t magic, uint32_t info_phys)
         console_write("idle: no selftest requested; halting\n");
         platform_halt();
     }
+
+    /*
+     * Basic IDT test: INT3 must reach trap_dispatch() and return through
+     * IRETQ.  The handler itself prints the "trap: breakpoint" line.
+     */
+    trap_breakpoint_test();
+    console_write("TEST PASS: interrupts\n");
 
     /*
      * The PASS line is printed only after the loader contract checks above
