@@ -10,6 +10,7 @@
 .section .text
 .code64
 .extern trap_dispatch
+.extern trap_return_check
 
 /*
  * Error-code vectors: #DF(8), #TS(10), #NP(11), #SS(12), #GP(13),
@@ -83,6 +84,14 @@ isr_common:
     andq $-16, %rsp
     movq %rbp, %rdi
     call trap_dispatch
+
+    /*
+     * Trap-return scheduling hook.  The timer ISR only sets need_resched;
+     * this runs after the handler returns and before the trap frame is
+     * unwound.  A context switch here leaves the trap frame on the task's
+     * stack and resumes at the instruction after this call.
+     */
+    call trap_return_check
     movq %rbp, %rsp
 
     popq %r15

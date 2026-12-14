@@ -10,5 +10,6 @@
 void selftest_phase1a(void);
 void selftest_phase2(void);
 NORETURN void selftest_phase3(void);
+NORETURN void selftest_phase4(void);
 
 #endif /* TASK_LAB_SELFTEST_H */

@@ -24,6 +24,12 @@ def main() -> int:
     ap.add_argument("--log", required=True)
     ap.add_argument("--expect", action="append", default=[])
     ap.add_argument(
+        "--expect-regex",
+        action="append",
+        default=[],
+        help="require a re.MULTILINE match in the CRLF-normalized serial log",
+    )
+    ap.add_argument(
         "--expect-cpu-lines",
         action="store_true",
         help="require one 'cpu N: online apic_id=X' line for every N in [0, SMP)",
@@ -90,8 +96,12 @@ def main() -> int:
         if expected not in text:
             errors.append(f"missing expected line: {expected!r}")
 
+    normalized = text.replace("\r\n", "\n")
+    for pattern in args.expect_regex:
+        if not re.search(pattern, normalized, re.MULTILINE):
+            errors.append(f"missing expected regex: {pattern!r}")
+
     if args.expect_cpu_lines:
-        normalized = text.replace("\r\n", "\n")
         per_cpu = {}
         for match in re.finditer(r"^cpu (\d+): online apic_id=(\d+)$",
                                  normalized, re.MULTILINE):

@@ -203,6 +203,9 @@ static void sched_worker_entry(void *arg)
     struct sched_worker_arg *worker = arg;
     struct sched_test_ctx *ctx = worker->test;
 
+    /* Phase 3 has no timer: keep its cooperative tasks IF=0. */
+    arch_irq_disable();
+
     for (;;) {
         ctx->runs[worker->index]++;
         ctx->total++;

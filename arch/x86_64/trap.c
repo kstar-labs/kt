@@ -7,6 +7,7 @@
 #include "cpu.h"
 #include "lapic.h"
 #include "panic.h"
+#include "sched.h"
 #include "types.h"
 
 #define KERNEL_CODE_SELECTOR 0x10U
@@ -127,10 +128,18 @@ static NORETURN void exception_fatal(struct trap_frame *frame)
     panic("fatal CPU exception");
 }
 
-void trap_dispatch(struct trap_frame *frame)
+static void trap_handle(struct trap_frame *frame)
 {
     uint32_t vector = (uint32_t)frame->vector;
     struct cpu *me;
+
+    if (vector == TRAP_VECTOR_TIMER) {
+        me = this_cpu();
+        atomic_fetch_add_u32(&me->timer_ticks, 1U);
+        atomic_store_release_u32(&me->need_resched, 1U);
+        lapic_eoi();
+        return;
+    }
 
     if (vector == TRAP_VECTOR_IPI) {
         me = this_cpu();
@@ -157,6 +166,33 @@ void trap_dispatch(struct trap_frame *frame)
     }
 
     panic("unexpected interrupt vector=0x%x", vector);
+}
+
+void trap_dispatch(struct trap_frame *frame)
+{
+    struct cpu *me = this_cpu();
+
+    me->irq_depth++;
+    trap_handle(frame);
+    me->irq_depth--;
+}
+
+bool in_irq_context(void)
+{
+    return this_cpu()->irq_depth != 0U;
+}
+
+void trap_return_check(void)
+{
+    struct cpu *me = this_cpu();
+
+    if (me->irq_depth != 0U)
+        return;
+    if (atomic_load_acquire_u32(&me->need_resched) == 0U)
+        return;
+
+    me->trap_sched_count++;
+    sched_schedule();
 }
 
 void trap_breakpoint_test(void)

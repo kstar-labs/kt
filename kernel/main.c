@@ -7,6 +7,7 @@
 #include "selftest.h"
 #include "string.h"
 #include "task.h"
+#include "timer.h"
 #include "trap.h"
 #include "types.h"
 
@@ -47,15 +48,21 @@ NORETURN void kernel_main(uint32_t magic, uint32_t info_phys)
     bool phase1a_selftest = str_contains(cmdline, "selftest=boot-serial");
     bool phase2_selftest = str_contains(cmdline, "selftest=task-switch");
     bool phase3_selftest = str_contains(cmdline, "selftest=sched");
+    bool phase4_selftest = str_contains(cmdline, "selftest=preempt");
 
-    /* Phase 2/3 selftests are deliberately single-CPU. */
+    /* Phase 2/3/4 selftests are deliberately single-CPU. */
     if (phase2_selftest && CONFIG_SMP_CPUS != 1U)
         panic("task-switch selftest requires SMP=1");
     if (phase3_selftest && CONFIG_SMP_CPUS != 1U)
         panic("sched selftest requires SMP=1");
+    if (phase4_selftest && CONFIG_SMP_CPUS != 1U)
+        panic("preempt selftest requires SMP=1");
 
     cpu_init_bsp();
     smp_start_secondaries();
+
+    if (phase4_selftest)
+        selftest_phase4();
 
     if (phase3_selftest)
         selftest_phase3();
@@ -79,12 +86,13 @@ NORETURN void kernel_main(uint32_t magic, uint32_t info_phys)
 
     /*
      * Normal BSP idle path: CPU0's boot task becomes the scheduler's
-     * per-CPU idle task, and the idle loop owns the CPU while no runnable
-     * task exists.  APs still use their phase 1a idle loops (phase 3 is
-     * SMP=1); the scheduler is not started on APs yet.
+     * per-CPU idle task, the LAPIC timer starts, and the idle loop owns the
+     * CPU while no runnable task exists.  APs still use their phase 1a idle
+     * loops; the scheduler/timer are not started on APs yet.
      */
     task_init_boot();
     sched_init(&task_boot);
+    timer_start();
     console_write("idle: no selftest requested; entering idle loop\n");
     cpu_idle_loop();
 }

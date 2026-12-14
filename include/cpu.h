@@ -52,6 +52,18 @@ struct cpu {
     uint32_t spurious_count;
     uint32_t idle_count;
     uint32_t breakpoint_count;
+
+    /*
+     * Phase 4 timer/trap scheduling.  irq_depth counts active trap
+     * dispatch (so the scheduler can reject calls from IRQ context);
+     * timer_ticks is incremented by the timer ISR; the ISR only sets
+     * need_resched, which the trap-return path consumes.  trap_sched_count
+     * counts scheduling decisions made by that return path.
+     */
+    uint32_t irq_depth;
+    uint32_t need_resched;
+    uint32_t timer_ticks;
+    uint32_t trap_sched_count;
 };
 
 extern struct cpu cpus[MAX_CPUS];

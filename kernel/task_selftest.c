@@ -44,6 +44,8 @@ static void task_a_entry(void *arg)
 {
     struct switch_test_ctx *ctx = arg;
 
+    /* Keep the phase 2 manual switch contract (IF=0). */
+    arch_irq_disable();
     switch_task_body(ctx, ctx->a, ctx->b, TASK_A_PATTERN);
 }
 
@@ -51,6 +53,8 @@ static void task_b_entry(void *arg)
 {
     struct switch_test_ctx *ctx = arg;
 
+    /* Keep the phase 2 manual switch contract (IF=0). */
+    arch_irq_disable();
     switch_task_body(ctx, ctx->b, ctx->a, TASK_B_PATTERN);
 }
 

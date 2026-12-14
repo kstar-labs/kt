@@ -13,12 +13,13 @@
  * while task_switch() remains the state-checked manual helper used by the
  * phase 2 selftest.
  *
- * There is no task exit/join, timer or preemption yet.  A task owns a kernel
- * stack and a saved stack pointer.  `sp` MUST be the first field:
- * arch/x86_64/switch.S stores the outgoing context at offset 0.  The context
- * switch saves/restores the x86_64 callee-saved GPRs (rbx, rbp, r12-r15) and
- * RSP; callers must therefore run with interrupts disabled and must not rely
- * on caller-saved registers or RFLAGS being switched by the context switch.
+ * Phase 4 adds timer preemption.  A task owns a kernel stack and a saved
+ * stack pointer.  `sp` MUST be the first field: arch/x86_64/switch.S stores
+ * the outgoing context at offset 0.  The switch itself saves/restores the
+ * x86_64 callee-saved GPRs (rbx, rbp, r12-r15) and RSP; it runs with IF=0,
+ * so the caller must save/restore interrupt flags at its API boundary.  New
+ * tasks start with IF enabled.  RFLAGS, FPU/SIMD and FS/GS are not switched.
+ * There is still no task exit/join/block.
  */
 enum task_state {
     TASK_STATE_NEW = 0, /* free slot in the static pool / unstarted task */

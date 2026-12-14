@@ -1,8 +1,10 @@
 #include "sched.h"
 
+#include "atomic.h"
 #include "cpu.h"
 #include "panic.h"
 #include "task.h"
+#include "trap.h"
 #include "types.h"
 
 static void sched_rq_push(struct cpu *cpu, struct task *task)
@@ -94,14 +96,17 @@ void sched_yield(void)
 
 void sched_schedule(void)
 {
+    uint64_t flags = arch_irq_save();
     struct cpu *cpu = this_cpu();
     struct task *prev;
     struct task *next;
 
-    if (arch_irq_enabled())
-        panic("sched_schedule: interrupts must be disabled");
+    if (in_irq_context())
+        panic("sched_schedule: called from IRQ context");
     if (cpu->current == NULL || cpu->idle_task == NULL)
         panic("sched_schedule: scheduler not initialized");
+
+    atomic_store_release_u32(&cpu->need_resched, 0U);
 
     prev = cpu->current;
     if (prev->state != TASK_STATE_RUNNING)
@@ -117,6 +122,7 @@ void sched_schedule(void)
     next = sched_pick_next(cpu);
     if (next == prev) {
         next->state = TASK_STATE_RUNNING;
+        arch_irq_restore(flags);
         return;
     }
 
@@ -131,4 +137,5 @@ void sched_schedule(void)
     next->state = TASK_STATE_RUNNING;
     cpu->current = next;
     task_switch_raw(prev, next);
+    arch_irq_restore(flags);
 }

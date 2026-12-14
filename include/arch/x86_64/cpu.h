@@ -29,12 +29,32 @@ static inline void arch_irq_disable(void)
     __asm__ volatile("cli" ::: "memory");
 }
 
+static inline void arch_irq_enable(void)
+{
+    __asm__ volatile("sti" ::: "memory");
+}
+
 static inline bool arch_irq_enabled(void)
 {
     uint64_t flags;
 
     __asm__ volatile("pushfq; popq %0" : "=r"(flags)::"memory");
     return (flags & (1ULL << 9)) != 0;
+}
+
+/* Save RFLAGS and disable IF atomically for a scheduler/console critical section. */
+static inline uint64_t arch_irq_save(void)
+{
+    uint64_t flags;
+
+    __asm__ volatile("pushfq; popq %0; cli" : "=r"(flags)::"memory");
+    return flags;
+}
+
+/* Restore the RFLAGS value returned by arch_irq_save(). */
+static inline void arch_irq_restore(uint64_t flags)
+{
+    __asm__ volatile("pushq %0; popfq" ::"r"(flags) : "memory", "cc");
 }
 
 static inline void arch_cpu_relax(void)

@@ -39,12 +39,23 @@ struct trap_frame {
 };
 
 #define TRAP_VECTOR_BREAKPOINT 3U
+#define TRAP_VECTOR_TIMER      0x20U
 #define TRAP_VECTOR_IPI        0xF0U
 #define TRAP_VECTOR_SPURIOUS   0xFFU
 
 void idt_init(void);
 void idt_load(void);
 void trap_dispatch(struct trap_frame *frame);
+
+/*
+ * Phase 4 trap-return scheduling hook.  exception.S calls this after
+ * trap_dispatch() and before restoring GPRs/IRETQ.  The timer ISR itself
+ * never calls the scheduler; this return-path hook consumes need_resched.
+ */
+void trap_return_check(void);
+
+/* True while trap_dispatch() is executing on this CPU. */
+bool in_irq_context(void);
 
 /* Execute INT3 through the IDT.  The breakpoint handler returns, so callers
  * can verify that the trap frame was saved and restored correctly. */

@@ -11,15 +11,19 @@ struct task;
  * Contract:
  *   - scheduler state is per-CPU: current, idle_task and the FIFO run queue
  *     are all read through this_cpu();
- *   - all scheduler operations require interrupts disabled (IF=0);
+ *   - sched_init() and sched_enqueue() require IF=0; sched_schedule() saves
+ *     and restores flags itself;
  *   - the idle task is never placed on the run queue;
  *   - RUNNING tasks are not queued; queued tasks are linked through
  *     task.run_node in the per-CPU FIFO list;
- *   - no timer/preemption, no task exit, no blocking, no wait queues.
+ *   - sched_schedule() saves/restores interrupt flags and rejects calls from
+ *     IRQ context; the timer ISR only sets need_resched and the trap-return
+ *     hook consumes it;
+ *   - no task exit, blocking or wait queues yet.
  *
  * The scheduler is initialized with the task that is already running on
- * this CPU.  In phase 3 that is CPU0's boot task, which becomes the per-CPU
- * idle task and runs the boot-stack idle loop after boot.
+ * this CPU.  In phases 3/4 that is CPU0's boot task, which becomes the
+ * per-CPU idle task and runs the boot-stack idle loop after boot.
  */
 
 /*
@@ -44,9 +48,11 @@ void sched_enqueue(struct task *task);
 void sched_yield(void);
 
 /*
- * Core scheduling point.  In phase 3 the current task must be RUNNING; if it
- * is not idle it is requeued before the next task is picked.  Future
- * blocking/exit paths will extend this contract.  Must run with IF=0.
+ * Core scheduling point.  It may be called with IF disabled or enabled; it
+ * saves flags, disables interrupts for the decision/switch, clears
+ * need_resched and restores flags when this task resumes.  It must not be
+ * called from IRQ context.  The current task must be RUNNING; non-idle tasks
+ * are requeued before the next task is picked.
  */
 void sched_schedule(void);
 

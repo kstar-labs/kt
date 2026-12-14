@@ -52,3 +52,5 @@ AP 在 online 前打印，BSP 等 online 后才继续；BSP 不会在 AP 打印�
   做半成品。
 - 阶段 5 必须审查阶段 4 的最小锁是否与正式 spinlock 契约一致，
   不能留下两套不同的“锁”语义并存。
+
+阶段 4 的具体实现（LAPIC timer、trap 返回调度和 console 锁）见 ADR 0006。

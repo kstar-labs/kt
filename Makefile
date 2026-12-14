@@ -5,6 +5,7 @@
 #   make test [SMP=N]     run the phase 1a selftest under QEMU
 #   make test-phase2      run the manual task-switch selftest (SMP=1)
 #   make test-phase3      run the cooperative scheduler selftest (SMP=1)
+#   make test-phase4      run the timer/preemption selftest (SMP=1)
 #   make test-matrix      run the phase 1a selftest for TEST_SMP_MATRIX
 #   make clean
 #
@@ -52,11 +53,13 @@ C_SRCS   := \
 	arch/x86_64/task_switch.c \
 	arch/x86_64/trap.c \
 	kernel/cpu.c \
+	kernel/timer.c \
 	kernel/sched.c \
 	kernel/selftest.c \
 	kernel/task.c \
 	kernel/task_selftest.c \
 	kernel/sched_selftest.c \
+	kernel/preempt_selftest.c \
 	kernel/console.c \
 	kernel/panic.c \
 	kernel/main.c
@@ -76,7 +79,7 @@ QEMU_BASE := -machine q35 -enable-kvm -cpu host -smp $(SMP) -m 256M \
              -display none -no-reboot
 QEMU_RUN  := $(QEMU_BASE) -serial mon:stdio -kernel $(KERNEL_BIN)
 
-.PHONY: all kernel run test test-phase2 test-phase3 test-matrix clean
+.PHONY: all kernel run test test-phase2 test-phase3 test-phase4 test-matrix clean
 
 all: kernel
 
@@ -118,6 +121,28 @@ test: $(KERNEL_BIN)
 		--expect "TEST PASS: ipi" \
 		--expect "TEST PASS: idle" \
 		--expect "TEST PASS: boot-serial" \
+		--expect-cpu-lines
+
+# Phase 4 LAPIC timer + trap-return preemption + console serialization.
+# SMP=1: only the BSP scheduler/timer is initialized in this stage.
+test-phase4: $(KERNEL_BIN)
+	@test "$(SMP)" = "1" || { echo "test-phase4 requires SMP=1"; exit 1; }
+	python3 tests/qemu_harness.py \
+		--qemu "$(QEMU)" \
+		--kernel "$(KERNEL_BIN)" \
+		--smp $(SMP) \
+		--timeout $(TEST_TIMEOUT) \
+		--append "selftest=preempt" \
+		--log "$(BUILD_DIR)/test-phase4.log" \
+		--expect "boot: BSP reached C" \
+		--expect "smp: online=1/1" \
+		--expect "TEST PASS: timer-irq" \
+		--expect "TEST PASS: preempt-no-yield" \
+		--expect "TEST PASS: trap-return-sched" \
+		--expect "TEST PASS: console-lock" \
+		--expect "TEST PASS: phase4" \
+		--expect-regex '^CONSOLE-A-[0-9]{2048}-END$$' \
+		--expect-regex '^CONSOLE-B-[0-9]{2048}-END$$' \
 		--expect-cpu-lines
 
 # Phase 2 context-switch selftest.  Its task pool/boot task are single-CPU;

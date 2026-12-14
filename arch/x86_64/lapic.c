@@ -3,6 +3,7 @@
 #include "arch/x86_64/cpu.h"
 #include "arch/x86_64/msr.h"
 #include "barrier.h"
+#include "delay.h"
 #include "mmio.h"
 #include "panic.h"
 #include "trap.h"
@@ -19,11 +20,16 @@
 #define LAPIC_LVT_LINT0     0x350U
 #define LAPIC_LVT_LINT1     0x360U
 #define LAPIC_LVT_ERROR     0x370U
+#define LAPIC_TIMER_ICR      0x380U
+#define LAPIC_TIMER_CCR      0x390U
+#define LAPIC_TIMER_DCR      0x3E0U
 
 #define LAPIC_SVR_ENABLE    (1U << 8)
 #define LAPIC_LVT_MASKED    (1U << 16)
 #define LAPIC_ICR_BUSY      (1U << 12)
 #define LAPIC_ICR_LEVEL     (1U << 14)
+#define LAPIC_TIMER_PERIODIC (1U << 17)
+#define LAPIC_TIMER_DIV_16   0x03U
 
 #define LAPIC_EXPECTED_BASE 0xFEE00000ULL
 
@@ -73,6 +79,38 @@ uint32_t lapic_id(void)
 bool lapic_timer_masked(void)
 {
     return (lapic_read(LAPIC_LVT_TIMER) & LAPIC_LVT_MASKED) != 0U;
+}
+
+void lapic_timer_start(uint8_t vector, uint32_t hz)
+{
+    uint32_t elapsed;
+    uint64_t ticks_per_interrupt;
+
+    if (hz == 0U)
+        panic("lapic_timer_start: hz is zero");
+    if (arch_irq_enabled())
+        panic("lapic_timer_start: interrupts must be disabled");
+
+    lapic_write(LAPIC_TIMER_DCR, LAPIC_TIMER_DIV_16);
+    lapic_write(LAPIC_LVT_TIMER, LAPIC_LVT_MASKED | (uint32_t)vector);
+
+    /* Calibrate against the PIT: measure the 32-bit counter over 10 ms. */
+    lapic_write(LAPIC_TIMER_ICR, 0xFFFFFFFFU);
+    arch_delay_ms(10U);
+    elapsed = 0xFFFFFFFFU - lapic_read(LAPIC_TIMER_CCR);
+    lapic_write(LAPIC_TIMER_ICR, 0U);
+
+    if (elapsed == 0U)
+        panic("lapic_timer_start: calibration produced zero ticks");
+
+    ticks_per_interrupt = ((uint64_t)elapsed * 100ULL) / (uint64_t)hz;
+    if (ticks_per_interrupt == 0U)
+        ticks_per_interrupt = 1U;
+    if (ticks_per_interrupt > 0xFFFFFFFFULL)
+        ticks_per_interrupt = 0xFFFFFFFFULL;
+
+    lapic_write(LAPIC_TIMER_ICR, (uint32_t)ticks_per_interrupt);
+    lapic_write(LAPIC_LVT_TIMER, LAPIC_TIMER_PERIODIC | (uint32_t)vector);
 }
 
 void lapic_eoi(void)

@@ -22,4 +22,9 @@ static inline uint32_t atomic_fetch_add_u32(uint32_t *ptr, uint32_t value)
     return __atomic_fetch_add(ptr, value, __ATOMIC_RELAXED);
 }
 
+static inline uint32_t atomic_exchange_u32(uint32_t *ptr, uint32_t value)
+{
+    return __atomic_exchange_n(ptr, value, __ATOMIC_ACQ_REL);
+}
+
 #endif /* TASK_LAB_ATOMIC_H */

@@ -86,6 +86,12 @@ NORETURN void task_bootstrap(struct task *task)
     if (task->state != TASK_STATE_RUNNING)
         panic("task_bootstrap: task %u is not RUNNING", task->id);
 
+    /*
+     * Phase 4: new kernel tasks start preemptible.  Stage 2/3 selftest
+     * tasks that need the old IF=0 switch contract disable interrupts at
+     * their entry immediately.
+     */
+    arch_irq_enable();
     task->entry(task->arg);
     panic("task %u entry returned", task->id);
 }
