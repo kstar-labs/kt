@@ -20,6 +20,14 @@
  */
 #define MAX_CPUS 8U
 
+#ifndef CONFIG_SMP_CPUS
+#define CONFIG_SMP_CPUS 1U
+#endif
+
+#if CONFIG_SMP_CPUS < 1 || CONFIG_SMP_CPUS > MAX_CPUS
+#error "CONFIG_SMP_CPUS must be between 1 and MAX_CPUS"
+#endif
+
 struct cpu {
     struct cpu *self;
     uint32_t cpu_index;
@@ -40,6 +48,12 @@ void cpu_init_local(uint32_t cpu_index);
 
 /* Finish BSP setup after the IDT is loaded (LAPIC, APIC ID, online). */
 void cpu_init_bsp(void);
+
+/* Bring up cpus[1..CONFIG_SMP_CPUS-1] and wait for each to report online. */
+void smp_start_secondaries(void);
+
+/* AP C entry, called by the low-memory trampoline with the AP's index. */
+NORETURN void cpu_ap_entry(uint32_t cpu_index);
 
 /* Never returns: enable interrupts and wait in the per-CPU idle loop. */
 NORETURN void cpu_idle_loop(void);

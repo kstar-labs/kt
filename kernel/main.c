@@ -1,10 +1,9 @@
-#include "atomic.h"
 #include "console.h"
 #include "cpu.h"
-#include "lapic.h"
 #include "multiboot.h"
 #include "panic.h"
 #include "platform.h"
+#include "selftest.h"
 #include "string.h"
 #include "trap.h"
 #include "types.h"
@@ -49,45 +48,15 @@ NORETURN void kernel_main(uint32_t magic, uint32_t info_phys)
     console_printf("boot: cmdline \"%s\"\n", cmdline);
 
     cpu_init_bsp();
+    smp_start_secondaries();
 
     if (!has_selftest(cmdline)) {
         console_write("idle: no selftest requested; entering idle loop\n");
         cpu_idle_loop();
     }
 
-    /*
-     * Basic IDT test: INT3 must reach trap_dispatch() and return through
-     * IRETQ.  The handler counts the trap in this CPU's block; the count
-     * proves the C handler ran, not just that the marker was printed.
-     */
-    trap_breakpoint_test();
-    if (atomic_load_acquire_u32(&this_cpu()->breakpoint_count) != 1U)
-        panic("breakpoint handler did not run");
-    console_write("TEST PASS: interrupts\n");
-
-    if (this_cpu() != &cpus[0] ||
-        atomic_load_acquire_u32(&cpus[0].self_ok) != 1U)
-        panic("per-CPU self check failed");
-    console_write("TEST PASS: per-cpu\n");
-
-    /*
-     * Leave interrupts disabled, send a self-IPI and execute STI;HLT.
-     * The pending IPI must wake the CPU, run the handler, and return to
-     * the instruction after HLT.  The same STI;HLT primitive is used by
-     * cpu_idle_loop().
-     */
-    {
-        uint32_t before = atomic_load_acquire_u32(&this_cpu()->ipi_count);
-
-        arch_irq_disable();
-        lapic_send_ipi(this_cpu()->apic_id, (uint8_t)TRAP_VECTOR_IPI);
-        arch_irq_enable_and_halt();
-
-        while (atomic_load_acquire_u32(&this_cpu()->ipi_count) == before)
-            arch_cpu_relax();
-    }
-    console_write("TEST PASS: ipi\n");
-    console_write("TEST PASS: idle\n");
+    /* BSP runs the phase 1a acceptance checks once all APs are online. */
+    selftest_phase1a();
 
     /*
      * The PASS line is printed only after the loader contract checks above

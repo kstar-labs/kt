@@ -27,16 +27,14 @@
 
 #define LAPIC_EXPECTED_BASE 0xFEE00000ULL
 
-static volatile uint8_t *lapic_mmio;
-
 static uint32_t lapic_read(uint32_t reg)
 {
-    return mmio_read32(lapic_mmio + reg);
+    return mmio_read32((const volatile void *)(uintptr_t)(LAPIC_EXPECTED_BASE + reg));
 }
 
 static void lapic_write(uint32_t reg, uint32_t value)
 {
-    mmio_write32(lapic_mmio + reg, value);
+    mmio_write32((volatile void *)(uintptr_t)(LAPIC_EXPECTED_BASE + reg), value);
 }
 
 void lapic_init(void)
@@ -55,7 +53,6 @@ void lapic_init(void)
     base = apic_base & ~0xFFFULL;
     if (base != LAPIC_EXPECTED_BASE)
         panic("unsupported LAPIC base 0x%lx", base);
-    lapic_mmio = (volatile uint8_t *)(uintptr_t)base;
 
     /* Mask every LVT source before enabling the APIC.  The timer, legacy
      * PIC delivery (LINT0/LINT1) and APIC error are not part of phase 1a. */
@@ -84,11 +81,28 @@ static void lapic_wait_icr_idle(void)
         arch_cpu_relax();
 }
 
-void lapic_send_ipi(uint32_t apic_id, uint8_t vector)
+static void lapic_send_icr(uint32_t apic_id, uint32_t low)
 {
     lapic_wait_icr_idle();
     barrier_sync();
     lapic_write(LAPIC_ICR_HIGH, (apic_id & 0xFFU) << 24);
-    lapic_write(LAPIC_ICR_LOW, LAPIC_ICR_LEVEL | (uint32_t)vector);
+    lapic_write(LAPIC_ICR_LOW, low);
     lapic_wait_icr_idle();
+}
+
+void lapic_send_ipi(uint32_t apic_id, uint8_t vector)
+{
+    lapic_send_icr(apic_id, LAPIC_ICR_LEVEL | (uint32_t)vector);
+}
+
+void lapic_send_init(uint32_t apic_id)
+{
+    /* Delivery mode INIT (101), level assert, physical destination. */
+    lapic_send_icr(apic_id, 0x00004500U);
+}
+
+void lapic_send_sipi(uint32_t apic_id, uint8_t vector)
+{
+    /* Delivery mode SIPI (110), physical destination. */
+    lapic_send_icr(apic_id, 0x00004600U | (uint32_t)vector);
 }

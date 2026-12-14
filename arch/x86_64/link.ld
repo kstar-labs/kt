@@ -57,3 +57,6 @@ SECTIONS
         *(.eh_frame .eh_frame_hdr)
     }
 }
+/* The AP trampoline is copied into one 4 KiB low-memory page. */
+ASSERT(ap_trampoline_end - ap_trampoline_start <= 4096,
+       "AP trampoline must fit in the 4 KiB low-memory page")

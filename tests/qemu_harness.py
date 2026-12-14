@@ -9,6 +9,7 @@ a passing selftest (V == 0) must produce QEMU status 1, and a failure
 
 import argparse
 import pathlib
+import re
 import subprocess
 import sys
 
@@ -22,6 +23,11 @@ def main() -> int:
     ap.add_argument("--append", default="")
     ap.add_argument("--log", required=True)
     ap.add_argument("--expect", action="append", default=[])
+    ap.add_argument(
+        "--expect-cpu-lines",
+        action="store_true",
+        help="require one 'cpu N: online apic_id=X' line for every N in [0, SMP)",
+    )
     args = ap.parse_args()
 
     kernel = pathlib.Path(args.kernel).resolve()
@@ -83,6 +89,25 @@ def main() -> int:
     for expected in args.expect:
         if expected not in text:
             errors.append(f"missing expected line: {expected!r}")
+
+    if args.expect_cpu_lines:
+        normalized = text.replace("\r\n", "\n")
+        per_cpu = {}
+        for match in re.finditer(r"^cpu (\d+): online apic_id=(\d+)$",
+                                 normalized, re.MULTILINE):
+            per_cpu.setdefault(int(match.group(1)), []).append(
+                int(match.group(2)))
+        for cpu in range(args.smp):
+            if cpu not in per_cpu:
+                errors.append(f"missing online line for cpu {cpu}")
+            elif len(per_cpu[cpu]) != 1:
+                errors.append(
+                    f"cpu {cpu} printed {len(per_cpu[cpu])} online lines, expected 1")
+        if all(cpu in per_cpu and len(per_cpu[cpu]) == 1
+               for cpu in range(args.smp)):
+            apic_ids = [per_cpu[cpu][0] for cpu in range(args.smp)]
+            if len(set(apic_ids)) != len(apic_ids):
+                errors.append(f"duplicate APIC IDs in per-CPU lines: {apic_ids}")
 
     if errors:
         print("\nRESULT: FAIL")

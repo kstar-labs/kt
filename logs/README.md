@@ -1,6 +1,13 @@
 # logs
 
 每个里程碑的原始串口测试日志快照。`build/` 下的日志会被 `make clean` 删掉，
-这里的快照随对应阶段的 tag 一起保留。
+这里的快照随对应阶段的 tag 一起保留。`*.log` 里的 CR/LF 是串口原始字节，
+`.gitattributes` 把它们按字节保留。
 
-- `phase1a-1-smp{1,2,4}.log`：阶段 1a-1 的 `boot-serial` selftest 输出。
+- `phase1a-1-smp{1,2,4}.log`：阶段 1a-1 的 boot-serial 自测输出。
+- `phase1a-2-idt-smp1.log`：IDT/INT3 自测。
+- `phase1a-3-lapic-smp1.log`：per-CPU/LAPIC/自 IPI/hlt 唤醒。
+- `phase1a-4-smp{1,2,4}.log`：阶段 1a-4 全量自测（SMP matrix）。
+- `phase1a-4-idle-smp4-serial.log`：不带 selftest 的正常启动串口输出。
+- `phase1a-4-idle-smp4-qmp.txt`：正常启动后通过 QEMU QMP 读取的每核
+  `RIP/RFL/HLT/CS/CR0/CR3` 摘要，用于确认四核都在 idle 循环中。

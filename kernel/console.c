@@ -109,6 +109,12 @@ void console_vprintf(const char *fmt, va_list ap)
             print_unsigned((uint64_t)(uintptr_t)ptr, 16, false);
             break;
         }
+        /*
+         * The C types below are the SysV x86_64 variadic ABI types selected
+         * by the printf length modifier (int / long / long long / size_t).
+         * They are not interchangeable with fixed-width typedefs: va_arg
+         * must use the exact promoted argument type.
+         */
         case 'd': {
             int64_t value;
 

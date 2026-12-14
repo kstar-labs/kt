@@ -1,0 +1,14 @@
+
+[task-lab] x86_64 BSP: entered C
+boot: BSP reached C (magic=0x2badb002 info=0x9500 flags=0x24f)
+boot: mem lower=639 KiB upper=260988 KiB
+boot: cmdline "build/smp4/kernel.bin "
+cpu 0: online apic_id=0
+smp: starting cpu 1
+cpu 1: online apic_id=1
+smp: starting cpu 2
+cpu 2: online apic_id=2
+smp: starting cpu 3
+cpu 3: online apic_id=3
+smp: online=4/4
+idle: no selftest requested; entering idle loop

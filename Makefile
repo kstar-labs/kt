@@ -1,6 +1,6 @@
 # task-lab — x86_64 kernel-only learning project
 #
-#   make                  build build/kernel.bin
+#   make                  build build/smp<N>/kernel.bin
 #   make run [SMP=N]      launch QEMU with the serial console on stdio
 #   make test [SMP=N]     run the boot selftest under QEMU
 #   make test-matrix      run the selftest for TEST_SMP_MATRIX
@@ -8,10 +8,15 @@
 #
 # Requires /dev/kvm and qemu-system-x86_64.  KVM is intentional: the
 # learning plan targets KVM, not TCG.
+#
+# SMP is compiled into the kernel (CONFIG_SMP_CPUS), so every SMP count gets
+# its own object directory.  Changing SMP can never reuse objects built with
+# a different CPU count.
 
 SMP              ?= 1
 QEMU             ?= qemu-system-x86_64
-BUILD_DIR        := build
+BUILD_ROOT       := build
+BUILD_DIR        := $(BUILD_ROOT)/smp$(SMP)
 OBJ_DIR          := $(BUILD_DIR)/obj
 KERNEL_ELF       := $(BUILD_DIR)/kernel.elf
 KERNEL_BIN       := $(BUILD_DIR)/kernel.bin
@@ -28,6 +33,7 @@ CFLAGS  += -fno-pic -fno-pie -mcmodel=small -mno-red-zone
 CFLAGS  += -mno-mmx -mno-sse -mno-sse2 -mno-80387
 CFLAGS  += -fno-asynchronous-unwind-tables -fno-unwind-tables
 CFLAGS  += -U_FORTIFY_SOURCE -nostdinc -Iinclude
+CFLAGS  += -DCONFIG_SMP_CPUS=$(SMP)
 CFLAGS  += -MMD -MP
 
 LDFLAGS := -nostdlib -nostartfiles -nodefaultlibs -no-pie
@@ -39,13 +45,17 @@ C_SRCS   := \
 	driver/serial.c \
 	arch/x86_64/platform.c \
 	arch/x86_64/lapic.c \
+	arch/x86_64/ap_boot.c \
+	arch/x86_64/delay.c \
 	arch/x86_64/trap.c \
 	kernel/cpu.c \
+	kernel/selftest.c \
 	kernel/console.c \
 	kernel/panic.c \
 	kernel/main.c
 
-ASM_SRCS := arch/x86_64/boot.S arch/x86_64/exception.S
+ASM_SRCS := arch/x86_64/boot.S arch/x86_64/exception.S \
+            arch/x86_64/ap_trampoline.S
 
 OBJS := $(patsubst %.c,$(OBJ_DIR)/%.o,$(C_SRCS)) \
         $(patsubst %.S,$(OBJ_DIR)/%.o,$(ASM_SRCS))
@@ -90,11 +100,14 @@ test: $(KERNEL_BIN)
 		--log "$(TEST_LOG)" \
 		--expect "boot: BSP reached C" \
 		--expect "trap: breakpoint" \
-		--expect "TEST PASS: interrupts" \
+		--expect "smp: online=$(SMP)/$(SMP)" \
+		--expect "TEST PASS: smp-online" \
 		--expect "TEST PASS: per-cpu" \
+		--expect "TEST PASS: interrupts" \
 		--expect "TEST PASS: ipi" \
 		--expect "TEST PASS: idle" \
-		--expect "TEST PASS: boot-serial"
+		--expect "TEST PASS: boot-serial" \
+		--expect-cpu-lines
 
 test-matrix: $(KERNEL_BIN)
 	@set -e; for n in $(TEST_SMP_MATRIX); do \
@@ -103,4 +116,4 @@ test-matrix: $(KERNEL_BIN)
 	done
 
 clean:
-	rm -rf $(BUILD_DIR)
+	rm -rf $(BUILD_ROOT)

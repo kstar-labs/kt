@@ -1,0 +1,15 @@
+
+[task-lab] x86_64 BSP: entered C
+boot: BSP reached C (magic=0x2badb002 info=0x9500 flags=0x24f)
+boot: mem lower=639 KiB upper=260988 KiB
+boot: cmdline "/home/ajax/Desktop/Project/Kernel/task-lab/build/smp1/kernel.bin selftest=boot-serial"
+cpu 0: online apic_id=0
+smp: online=1/1
+TEST PASS: smp-online
+TEST PASS: per-cpu
+trap: breakpoint cpu=0 vector=3 rip=0x200845
+TEST PASS: interrupts
+ipi: cpu 0 count=1
+TEST PASS: ipi
+TEST PASS: idle
+TEST PASS: boot-serial

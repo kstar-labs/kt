@@ -10,7 +10,8 @@
  * Invariants established before C runs:
  *   - identity mapping: 0..1 GiB RAM at 2 MiB pages (P|RW|PS),
  *     LAPIC and IOAPIC 2 MiB windows mapped uncached;
- *   - IF=0, DF=0; interrupts are not enabled in phase 1a;
+ *   - IF=0, DF=0 at entry; later init enables interrupts only after the
+ *     IDT and per-CPU state are ready;
  *   - MSR/AVX/SIMD instructions are never used (built with -mno-sse etc.);
  *   - boot stack is 16 KiB and 16-byte aligned at the call site.
  */
@@ -24,6 +25,8 @@
 .set CR0_EM,        0x00000004
 .set CR0_TS,        0x00000008
 .set CR0_NE,        0x00000020
+.set CR0_NW,        0x20000000
+.set CR0_CD,        0x40000000
 .set CR0_PG,        0x80000000
 .set CR4_PAE,       0x00000020
 .set EFER_MSR,      0xC0000080
@@ -79,7 +82,7 @@ _start:
 
     movl %cr0, %eax
     orl $(CR0_PE | CR0_MP | CR0_NE | CR0_PG), %eax
-    andl $~(CR0_EM | CR0_TS), %eax
+    andl $~(CR0_EM | CR0_TS | CR0_CD | CR0_NW), %eax
     movl %eax, %cr0
 
     /* 64-bit code segment selector 0x10.  Paging is now on. */
@@ -147,6 +150,7 @@ boot_gdtr32:
     .long boot_gdt
 
 .balign 8
+.globl boot_gdtr64
 boot_gdtr64:
     .word boot_gdt_end - boot_gdt - 1
     .quad boot_gdt
@@ -160,6 +164,7 @@ boot_gdtr64:
  * mapped yet; QEMU is started with 256 MiB.
  */
 .balign 4096
+.globl boot_pml4
 boot_pml4:
     .quad boot_pdpt + 0x3
     .zero 8 * 511
