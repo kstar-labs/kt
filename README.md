@@ -803,13 +803,17 @@ affinity/timeout（SMP=2/4）、lifecycle/races（SMP=4/8）。每个 review 目
 
 ## 目录
 
+`docs/stage-logs/` 与 `docs/adr/` 是历史记录，保留当时的文件路径；当前源码布局：
+
 ```text
 TASK_LEARNING_PLAN.md    学习计划
-arch/x86_64/             启动、异常入口、AP trampoline、LAPIC、延迟、task switch、链接脚本
 include/                 公共契约头（cpu/sched/sched_class/sched_prio/rt_mutex/task/time/latency/list/trap/lapic/timer/preempt/spinlock/...）与 arch/x86_64/ 架构原语
-driver/                  串口驱动
-kernel/                  cpu、preempt、timer、time、hrtimer、latency、sched、sched_rt、sched_fair、sched_idle、task、waitqueue、mutex、rt_mutex、console、panic、main
-lib/                     最小 string/mem 函数
+arch/x86_64/             启动、异常入口、AP trampoline、LAPIC、延迟、task switch、链接脚本、CPU bring-up
+driver/                  串口与 console 驱动
+init/                    内核入口与 cmdline/selftest 分派
+kernel/                  task、sched/sched_*、preempt，以及 waitqueue/mutex/rt_mutex
+lib/                     string/mem 与 panic
+time/                    时间基准、tick timer、hrtimer、延迟观测
 tests/                   selftest 任务（task/sched/preempt/lock/wait/smp/fair/affinity/balance/stress/perf/rt_order/rt_wake/rt_mutex/rt_mutex_smp/task_exit/review_*）与 QEMU harness
 docs/adr/                设计决策（0001 启动；0002 SMP；0003 console 锁时机；0004 task switch；0005 协作调度；0006 timer/抢占；0007 抢占控制/spinlock；0008 睡眠/等待队列/mutex；0009 SMP 调度基础；0010 fair 调度与 affinity；0011 迁移/负载均衡；0012 时间基准/hrtimer/观测；0013 RT 类/rt_mutex PI；0014 task 状态分组；0015 任务退出/join/槽回收）
 docs/review/             commit 审查账本（commit-audit.md）
@@ -819,6 +823,9 @@ logs/                    里程碑原始测试日志快照
 
 ## 当前约定
 
+- 源码布局：`kernel/` 只保留 task、sched（含 preempt）和锁/等待队列；console 在
+  `driver/`，时间子系统在 `time/`，入口在 `init/`，panic 在 `lib/`，CPU bring-up
+  在 `arch/x86_64/`。`docs/` 中的历史记录保留当时的旧路径。
 - 只支持 x86_64，Ring 0，无用户态；所有内存都是静态的，暂不引入分配器。
 - 编译关闭 red zone、SSE/MMX/x87，避免内核隐式依赖 FPU/SIMD 上下文。
 - 手写汇编只在 `arch/x86_64/`；通用 C 代码不写 inline asm。

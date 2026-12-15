@@ -71,7 +71,11 @@ LDFLAGS += -Wl,-z,max-page-size=0x1000 -Wl,--build-id=none
 
 C_SRCS   := \
 	lib/string.c \
+	lib/panic.c \
 	driver/serial.c \
+	driver/console.c \
+	init/main.c \
+	arch/x86_64/cpu.c \
 	arch/x86_64/platform.c \
 	arch/x86_64/lapic.c \
 	arch/x86_64/time.c \
@@ -79,21 +83,20 @@ C_SRCS   := \
 	arch/x86_64/delay.c \
 	arch/x86_64/task_switch.c \
 	arch/x86_64/trap.c \
-	kernel/cpu.c \
-	kernel/preempt.c \
-	kernel/waitqueue.c \
-	kernel/mutex.c \
-	kernel/time.c \
-	kernel/hrtimer.c \
-	kernel/latency.c \
-	kernel/timer.c \
+	time/time.c \
+	time/hrtimer.c \
+	time/latency.c \
+	time/timer.c \
+	kernel/task.c \
 	kernel/sched.c \
-	kernel/rt_mutex.c \
 	kernel/sched_rt.c \
 	kernel/sched_fair.c \
 	kernel/sched_idle.c \
+	kernel/preempt.c \
+	kernel/waitqueue.c \
+	kernel/mutex.c \
+	kernel/rt_mutex.c \
 	tests/selftest.c \
-	kernel/task.c \
 	tests/task_selftest.c \
 	tests/sched_selftest.c \
 	tests/preempt_selftest.c \
@@ -119,10 +122,7 @@ C_SRCS   := \
 	tests/review_rt_selftest.c \
 	tests/review_races_selftest.c \
 	tests/review_core_selftest.c \
-	tests/review_units_selftest.c \
-	kernel/console.c \
-	kernel/panic.c \
-	kernel/main.c
+	tests/review_units_selftest.c
 
 ASM_SRCS := arch/x86_64/boot.S arch/x86_64/exception.S \
             arch/x86_64/ap_trampoline.S arch/x86_64/switch.S \
