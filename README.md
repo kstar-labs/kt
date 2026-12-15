@@ -808,7 +808,7 @@ affinity/timeout（SMP=2/4）、lifecycle/races（SMP=4/8）。每个 review 目
 ```text
 TASK_LEARNING_PLAN.md    学习计划
 include/                 公共契约头（cpu/sched/sched_class/sched_prio/rt_mutex/task/time/latency/list/trap/lapic/timer/preempt/spinlock/...）与 arch/x86_64/ 架构原语
-arch/x86_64/             启动、异常入口、AP trampoline、LAPIC、延迟、task switch、链接脚本、CPU bring-up
+arch/x86_64/             启动、异常入口、AP trampoline、LAPIC、TSC/PIT 与忙等延迟、task switch、链接脚本、CPU bring-up
 driver/                  串口与 console 驱动
 init/                    内核入口与 cmdline/selftest 分派
 kernel/                  task、sched/sched_*、preempt，以及 waitqueue/mutex/rt_mutex

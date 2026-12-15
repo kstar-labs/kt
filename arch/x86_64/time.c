@@ -3,21 +3,30 @@
 #include "arch/x86_64/cpu.h"
 #include "arch/x86_64/io.h"
 #include "barrier.h"
+#include "delay.h"
 #include "types.h"
 
 /*
- * TSC frequency detection, modeled on avatar-next's x86_64 timebase fix.
+ * x86_64 time-hardware support: TSC frequency detection and boot busy delays.
  *
+ * TSC frequency detection, modeled on avatar-next's x86_64 timebase fix.
  * QEMU 8.x with -cpu host reports CPUID.15H/16H as zero, so the PIT route is
- * the normal QEMU path.  It uses only PIT channel-2 ports (0x43/0x42) and
- * latches the counter; it does NOT poll port 0x61, which is a southbridge
- * port and reads 0xff on machines without a PIT gate/OUT implementation.
+ * the normal QEMU path.  This probe uses only PIT channel-2 ports (0x43/0x42)
+ * and latches the counter; it does NOT poll port 0x61, which is a southbridge
+ * port and reads 0xff on machines without a PIT gate/OUT implementation.  The
+ * busy-delay fallback later in this file is a separate use of PIT channel 2
+ * and does poll that port.
  */
 #define PIT_CMD_PORT 0x43U
 #define PIT_CH2_PORT 0x42U
 #define PIT_INPUT_HZ 1193182ULL
+#define PIT_CMD_CH2_MODE0 0xB0U
+#define PIT_PORT61 0x61U
+#define PIT_PORT61_OUT 0x20U
 #define PIT_WAIT_TSC_TICKS 2000000ULL
 #define PIT_MIN_ELAPSED 200U
+#define PIT_CHUNK_US 50000U
+#define PIT_MAX_COUNT 0xFFFFU
 
 typedef struct {
     uint32_t eax;
@@ -39,7 +48,7 @@ static cpuid_result_t cpuid(uint32_t leaf)
 
 static void pit_start_oneshot(void)
 {
-    outb(PIT_CMD_PORT, 0xB0U);
+    outb(PIT_CMD_PORT, PIT_CMD_CH2_MODE0);
     outb(PIT_CH2_PORT, 0xFFU);
     outb(PIT_CH2_PORT, 0xFFU);
 }
@@ -141,4 +150,63 @@ bool arch_time_tsc_deadline_supported(void)
     cpuid_result_t leaf = cpuid(1U);
 
     return (leaf.ecx & (1U << 24)) != 0U;
+}
+
+/*
+ * Boot-time busy delays.  They are separate from the interrupt-based timer:
+ * AP startup and LAPIC calibration need a short wait before the scheduler or
+ * a task context exists.  Once the TSC timebase is calibrated, delay by TSC;
+ * if it is unavailable, fall back to one-shot PIT channel 2 and poll the
+ * channel-2 OUT bit (port 0x61).  The TSC-frequency probe above deliberately
+ * does not use this port-0x61 path.
+ */
+static void pit_wait_count(uint32_t count)
+{
+    uint8_t port61 = inb(PIT_PORT61);
+
+    outb(PIT_PORT61, (uint8_t)(port61 & ~0x03U)); /* gate low, speaker off */
+    outb(PIT_CMD_PORT, PIT_CMD_CH2_MODE0);
+    outb(PIT_CH2_PORT, (uint8_t)count);
+    outb(PIT_CH2_PORT, (uint8_t)(count >> 8));
+    outb(PIT_PORT61, (uint8_t)((port61 & ~0x02U) | 0x01U)); /* gate high */
+
+    while ((inb(PIT_PORT61) & PIT_PORT61_OUT) == 0U)
+        arch_cpu_relax();
+
+    outb(PIT_PORT61, (uint8_t)(port61 & ~0x03U));
+}
+
+void arch_delay_us(uint32_t us)
+{
+    if (time_highres_available()) {
+        uint64_t hz = time_tsc_frequency();
+        uint64_t start = arch_read_tsc();
+        uint64_t delta = (hz / 1000000ULL) * (uint64_t)us +
+                         ((hz % 1000000ULL) * (uint64_t)us) / 1000000ULL;
+
+        while ((int64_t)(arch_read_tsc() - (start + delta)) < 0)
+            arch_cpu_relax();
+        return;
+    }
+
+    while (us != 0U) {
+        uint32_t chunk = us > PIT_CHUNK_US ? PIT_CHUNK_US : us;
+        uint64_t ticks = ((uint64_t)chunk * PIT_INPUT_HZ + 999999ULL) /
+                         1000000ULL;
+        uint32_t count = (uint32_t)ticks;
+
+        if (count == 0U)
+            count = 1U;
+        if (count > PIT_MAX_COUNT)
+            count = PIT_MAX_COUNT;
+
+        pit_wait_count(count);
+        us -= chunk;
+    }
+}
+
+void arch_delay_ms(uint32_t ms)
+{
+    while (ms-- > 0U)
+        arch_delay_us(1000U);
 }

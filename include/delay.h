@@ -5,8 +5,10 @@
 
 /*
  * Busy-wait boot delays.  These are not the timer interrupt subsystem:
- * phase 1a only needs the INIT-SIPI spacing and timeout polling.  The BSP
- * drives the PIT directly; APs must not call these functions.
+ * startup needs INIT-SIPI spacing and LAPIC calibration needs a short wait.
+ * The implementation uses the TSC once the timebase is calibrated and falls
+ * back to PIT channel 2 before that.  The PIT fallback drives the PIT
+ * directly, so APs must not call these functions.
  */
 void arch_delay_us(uint32_t us);
 void arch_delay_ms(uint32_t ms);

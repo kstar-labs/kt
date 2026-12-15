@@ -80,7 +80,6 @@ C_SRCS   := \
 	arch/x86_64/lapic.c \
 	arch/x86_64/time.c \
 	arch/x86_64/ap_boot.c \
-	arch/x86_64/delay.c \
 	arch/x86_64/task_switch.c \
 	arch/x86_64/trap.c \
 	time/time.c \
