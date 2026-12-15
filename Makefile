@@ -10,6 +10,7 @@
 #   make test-phase6      运行阻塞/等待队列/互斥锁自测（SMP=1）
 #   make test-smp         运行多 CPU 亲和性/自旋锁/IPI/互斥锁测试
 #   make test-smp-matrix  对 SMP_MATRIX 运行 test-smp（默认 2 4）
+#   make test-class-coexist 运行 fair/RT/idle 调度类共存测试（SMP=1）
 #   make test-fair        运行 fair 类权重/vruntime 自测（SMP=1）
 #   make test-affinity    运行 READY/BLOCKED 亲和性迁移测试（SMP>=2）
 #   make test-phase7a     运行 test-fair 与 test-affinity
@@ -101,6 +102,7 @@ C_SRCS   := \
 	tests/lock_selftest.c \
 	tests/wait_selftest.c \
 	tests/smp_selftest.c \
+	tests/class_coexist_selftest.c \
 	tests/fair_selftest.c \
 	tests/affinity_selftest.c \
 	tests/balance_selftest.c \
@@ -137,7 +139,7 @@ QEMU_BASE := -machine q35 -enable-kvm -cpu host -smp $(SMP) -m 256M \
              -display none -no-reboot
 QEMU_RUN  := $(QEMU_BASE) -serial mon:stdio -kernel $(KERNEL_BIN)
 
-.PHONY: all kernel run test test-phase2 test-phase3 test-phase4 test-phase5 test-phase6 test-smp test-smp-matrix test-fair test-affinity test-phase7a test-balance test-balance-stress test-phase7c test-phase7 test-perf test-rt-order test-rt-wake test-rt-mutex test-rt-mutex-smp test-rt-perf test-rt test-task-exit test-task-exit-matrix test-review-timeout test-review-affinity test-review-wait test-review-timebase test-review-lifecycle test-review-fair test-review-rt test-review-races test-review-core test-review-units test-review test-matrix clean
+.PHONY: all kernel run test test-phase2 test-phase3 test-phase4 test-phase5 test-phase6 test-smp test-smp-matrix test-class-coexist test-fair test-affinity test-phase7a test-balance test-balance-stress test-phase7c test-phase7 test-perf test-rt-order test-rt-wake test-rt-mutex test-rt-mutex-smp test-rt-perf test-rt test-task-exit test-task-exit-matrix test-review-timeout test-review-affinity test-review-wait test-review-timebase test-review-lifecycle test-review-fair test-review-rt test-review-races test-review-core test-review-units test-review test-matrix clean
 
 all: kernel
 
@@ -271,6 +273,26 @@ test-smp-matrix:
 		echo "=== smp bridge: SMP=$$n ==="; \
 		$(MAKE) --no-print-directory test-smp SMP=$$n; \
 	done
+
+# 调度类共存：同一 CPU 同时排队 fair、RT FIFO、RT RR 任务，验证类顺序与 idle 回退。
+test-class-coexist: $(KERNEL_BIN)
+	@test "$(SMP)" = "1" || { echo "test-class-coexist requires SMP=1"; exit 1; }
+	python3 tests/qemu_harness.py \
+		--qemu "$(QEMU)" \
+		--kernel "$(KERNEL_BIN)" \
+		--smp $(SMP) \
+		--timeout $(TEST_TIMEOUT) \
+		--append "selftest=class-coexist" \
+		--log "$(BUILD_DIR)/test-class-coexist.log" \
+		--expect "boot: BSP reached C" \
+		--expect "smp: online=1/1" \
+		--expect "TEST PASS: class-create" \
+		--expect "TEST PASS: class-coexist" \
+		--expect "TEST PASS: class-order" \
+		--expect "TEST PASS: class-idle" \
+		--expect "TEST PASS: sched-classes" \
+		--expect-regex '^sched-classes: order=1,2,3 idle_delta=[1-9][0-9]*' \
+		--expect-cpu-lines
 
 # 阶段 7a 公平调度器：权重、vruntime 与 idle 类回退。
 test-fair: $(KERNEL_BIN)

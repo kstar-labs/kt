@@ -56,6 +56,8 @@ NORETURN void kernel_main(uint32_t magic, uint32_t info_phys)
     bool phase6_selftest = str_contains(cmdline, "selftest=block");
     bool smp_selftest = str_contains(cmdline, "selftest=smp");
     bool fair_selftest = str_contains(cmdline, "selftest=fair");
+    bool class_coexist_selftest =
+        str_contains(cmdline, "selftest=class-coexist");
     bool affinity_selftest = str_contains(cmdline, "selftest=affinity");
     bool perf_selftest = str_contains(cmdline, "selftest=perf");
     bool rt_order_selftest = str_contains(cmdline, "selftest=rt-order");
@@ -106,6 +108,8 @@ NORETURN void kernel_main(uint32_t magic, uint32_t info_phys)
         panic("smp selftest requires SMP>=2");
     if (fair_selftest && CONFIG_SMP_CPUS != 1U)
         panic("fair selftest requires SMP=1");
+    if (class_coexist_selftest && CONFIG_SMP_CPUS != 1U)
+        panic("class-coexist selftest requires SMP=1");
     if (rt_order_selftest && CONFIG_SMP_CPUS != 1U)
         panic("rt-order selftest requires SMP=1");
     if (rt_mutex_selftest && CONFIG_SMP_CPUS != 1U)
@@ -147,7 +151,8 @@ NORETURN void kernel_main(uint32_t magic, uint32_t info_phys)
     bool single_cpu_selftest = phase1a_selftest || phase2_selftest ||
                                phase3_selftest || phase4_selftest ||
                                phase5_selftest || phase6_selftest ||
-                               fair_selftest || perf_selftest ||
+                               fair_selftest || class_coexist_selftest ||
+                               perf_selftest ||
                                rt_order_selftest || rt_mutex_selftest ||
                                rt_wake_selftest || rt_perf_selftest;
     smp_set_ap_scheduler(!single_cpu_selftest || smp_selftest);
@@ -175,6 +180,9 @@ NORETURN void kernel_main(uint32_t magic, uint32_t info_phys)
 
     if (rt_order_selftest)
         selftest_rt_order();
+
+    if (class_coexist_selftest)
+        selftest_class_coexist();
 
     if (rt_wake_selftest)
         selftest_rt_wake();

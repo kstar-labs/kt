@@ -20,6 +20,7 @@ NORETURN void selftest_balance(void);
 NORETURN void selftest_balance_stress(void);
 NORETURN void selftest_perf(void);
 NORETURN void selftest_rt_perf(void);
+NORETURN void selftest_class_coexist(void);
 NORETURN void selftest_rt_order(void);
 NORETURN void selftest_rt_wake(void);
 NORETURN void selftest_rt_mutex(void);

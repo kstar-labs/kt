@@ -504,6 +504,7 @@ make test-phase6           # 阶段 6 block/wait/mutex（必须 SMP=1）
 make test-smp SMP=4        # SMP bridge（SMP>=2；也可 2/8）
 make test-smp-matrix       # 默认 SMP=2,4 依次跑 SMP bridge
 make test-fair             # 阶段 7a fair 权重/vruntime（必须 SMP=1）
+make test-class-coexist    # fair/RT 调度类共存（含 RT FIFO/RR）与 idle 回退（SMP=1）
 make test-affinity SMP=2   # READY/BLOCKED task_set_affinity（必须 SMP>=2）
 make test-phase7a          # fair + affinity 两个验收
 make test-balance SMP=4    # 7c：unpinned 放置/唤醒/idle pull（必须 SMP=4）
@@ -646,6 +647,19 @@ normal 模式下每个 AP 也会初始化 scheduler/idle/timer，随后所有核
   读取 `runtime_ticks`，校验三者非零、B/A 约 2、C/A 约 1；
 - `TEST PASS: fair-class`、`fair-weight`、`fair-no-starve`、`fair`；
 - 动态行 `fair: window=N a=... b=... c=...`；QEMU 退出码 1；无 `PANIC:`。
+
+`make test-class-coexist` 通过 `selftest=class-coexist` 验证调度类创建与共存，
+要求 `SMP=1`。当前 API 的创建能力是：`task_create*()` 创建 fair 任务，
+`task_create_rt*()` 创建 RT FIFO/RR 任务；idle 类是每 CPU 的 boot/AP idle
+任务，不是通用创建 API 可以动态创建的任务。该测试在 SMP=1 下检查：
+
+- 同一 CPU 上同时排队一个 fair、一个 RT FIFO 80、一个 RT RR 60 任务，确认
+  三者的 `sched.class` 与 RT 策略/优先级正确，且 fair runq 与 RT bitmap 同时非空；
+- 控制器释放 CPU 后，运行顺序必须是 RT FIFO 80、RT RR 60、最后 fair；
+- 所有非 idle 任务阻塞后，CPU0 的 boot idle 任务（idle 类）确实运行；
+- 标记：`TEST PASS: class-create`、`class-coexist`、`class-order`、`class-idle`、
+  `sched-classes`；动态行
+  `sched-classes: order=1,2,3 idle_delta=N`。
 
 `make test-affinity` 通过 `selftest=affinity` 触发 READY/BLOCKED affinity 验收，
 要求 `SMP>=2`（本次验证 SMP=2/4/8）。要求：
@@ -814,7 +828,7 @@ init/                    内核入口与 cmdline/selftest 分派
 kernel/                  task、sched/sched_*、preempt，以及 waitqueue/mutex/rt_mutex
 lib/                     string/mem 与 panic
 time/                    时间基准、tick timer、hrtimer、延迟观测
-tests/                   selftest 任务（task/sched/preempt/lock/wait/smp/fair/affinity/balance/stress/perf/rt_order/rt_wake/rt_mutex/rt_mutex_smp/task_exit/review_*）与 QEMU harness
+tests/                   selftest 任务（task/sched/preempt/lock/wait/smp/class_coexist/fair/affinity/balance/stress/perf/rt_order/rt_wake/rt_mutex/rt_mutex_smp/task_exit/review_*）与 QEMU harness
 docs/adr/                设计决策（0001 启动；0002 SMP；0003 console 锁时机；0004 task switch；0005 协作调度；0006 timer/抢占；0007 抢占控制/spinlock；0008 睡眠/等待队列/mutex；0009 SMP 调度基础；0010 fair 调度与 affinity；0011 迁移/负载均衡；0012 时间基准/hrtimer/观测；0013 RT 类/rt_mutex PI；0014 task 状态分组；0015 任务退出/join/槽回收）
 docs/review/             commit 审查账本（commit-audit.md）
 docs/stage-logs/         阶段日志（实现、失败、修复、观察）
