@@ -7,19 +7,18 @@
 #include "types.h"
 
 /*
- * One tick is charged as FAIR_TICK_DELTA * SCHED_WEIGHT_DEFAULT / weight
- * units of vruntime.  The exact scale is arbitrary; only the weight ratio
- * matters in phase 7a.  With weight 1024 this advances vruntime by 1024 per
- * tick, while weight 2048 advances by 512 (twice the CPU share).
+ * 每个 tick 计入 FAIR_TICK_DELTA * SCHED_WEIGHT_DEFAULT / weight 个 vruntime
+ * 单位。具体刻度是任意选定的；在阶段 7a 中只有权重比例有意义。
+ * 权重为 1024 时，每个 tick 使 vruntime 增加 1024；权重为 2048 时则增加
+ * 512（获得两倍的 CPU 份额）。
  */
 #define FAIR_TICK_DELTA 1024ULL
 
 /*
- * Return the CPU's current minimum runnable fair vruntime.  The current
- * task is normally not in runq while RUNNING, so it is included explicitly;
- * that keeps a requeued current task and a newly woken task from starting
- * below the CPU's runnable floor.  An idle CPU with an empty queue has no
- * floor (zero).
+ * 返回该 CPU 当前可运行 fair 任务的最小 vruntime。current 任务在 RUNNING
+ * 时通常不在 runq 中，因此这里显式将其计入；这样可避免重新入队的
+ * current 任务和新唤醒任务从低于该 CPU 可运行下限的 vruntime 开始。
+ * 队列为空的 idle CPU 没有下限（视为 0）。
  */
 static uint64_t fair_vruntime_floor(struct cpu *cpu)
 {
@@ -64,16 +63,15 @@ static void fair_enqueue(struct cpu *cpu, struct task *task)
               task->cpu.affinity, cpu->cpu_index);
 
     /*
-     * Do not carry an unbounded sleep credit: a waking/new task enters at
-     * no less than the current minimum runnable vruntime.  A task whose
-     * stored vruntime is already higher keeps it.  This rule is simple and
-     * bounded; it is revisited if fair wakeup placement needs refinement.
+     * 不要携带无界的睡眠补偿：被唤醒/新建的任务进入时，其 vruntime 不得
+     * 低于当前最小可运行 vruntime。任务的已保存 vruntime 更高时保持不变。
+     * 该规则简单且有界；如果 fair 唤醒放置需要改进，会重新审视这条规则。
      */
     floor = fair_vruntime_floor(cpu);
     if (task->sched.vruntime < floor)
         task->sched.vruntime = floor;
 
-    /* Stable order: equal-vruntime tasks stay behind earlier arrivals. */
+    /* 稳定顺序：vruntime 相同的任务排在更早到达者之后。 */
     for (node = list_first(&cpu->runq); node != NULL;
          node = list_node_next(node)) {
         struct task *other = list_node_parent(node, struct task, links.run);

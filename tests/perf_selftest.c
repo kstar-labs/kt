@@ -16,13 +16,12 @@
 #include "types.h"
 
 /*
- * Baseline (pre-RT) performance observation.
+ * RT 之前（pre-RT）的基线性能观测。
  *
- * The test itself is a fair task pinned to CPU0.  A fair CPU0 hog runs while
- * the task performs absolute 1ms sleeps through the TSC-deadline hrtimer
- * path.  This is the "before RT" baseline: total wake latency, timer IRQ
- * latency, tick gap, wake->run and context-switch counters are all recorded
- * by the always-on observation path.
+ * 测试主体是一个固定在 CPU0 上的 fair 任务。该任务通过 TSC-deadline
+ * hrtimer 路径按绝对时间执行 1ms 睡眠，同时 CPU0 上有一个 fair hog 在
+ * 运行。这是“RT 之前”的基线：总唤醒延迟、timer IRQ 延迟、tick 间隔、
+ * wake->run 以及上下文切换计数，全部由常开观测路径记录。
  */
 #define PERF_PERIOD_NS 1000000ULL
 #define PERF_WARMUP 100U
@@ -161,9 +160,9 @@ static void perf_main_entry(void *arg)
     sched_enqueue(ctx->hog);
 
     /*
-     * Ensure the fair hog really gets CPU time before measuring.  A fair
-     * main can yield to an equal-class hog; an RT main would immediately
-     * select itself again, so it must sleep (hrtimer) while the hog runs.
+     * 测量前确保 fair hog 确实获得过 CPU 时间。fair 的 main 可以让出给
+     * 同类别的 hog；RT 的 main 会立刻再次选中自己，因此必须借助 hrtimer
+     * 睡眠，让 hog 运行。
      */
     if (perf_rt_mode) {
         task_sleep_until_ns(time_now_ns() + 2ULL * PERF_PERIOD_NS);
@@ -183,7 +182,7 @@ static void perf_main_entry(void *arg)
             next = now + PERF_PERIOD_NS;
     }
 
-    /* Counters below describe the measured 2000 cycles only. */
+    /* 下面的计数器只描述实际测量的 2000 个周期。 */
     latency_reset_current();
 
     for (uint32_t i = 0U; i < PERF_CYCLES; i++) {

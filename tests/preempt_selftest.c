@@ -17,8 +17,8 @@
 #define PREEMPT_LINE_TICKS 10U
 
 /*
- * Long enough that a 1 kHz timer would interrupt an unsynchronized write.
- * The harness checks that each line appears intact in the serial log.
+ * 长度足以让 1 kHz timer 打断一次未加同步的写入。
+ * 测试框架会检查每一行在串口日志中完整出现。
  */
 #define PREEMPT_CONSOLE_DIGITS 2048U
 #define PREEMPT_CONSOLE_BUF    (10U + PREEMPT_CONSOLE_DIGITS + 8U)
@@ -198,8 +198,8 @@ NORETURN void selftest_phase4(void)
               list_count(&this_cpu()->runq), PREEMPT_TEST_TASKS);
 
     /*
-     * The boot/idle task switches to the first preemptible worker; the
-     * workers never yield and finish only after timer preemption.
+     * boot/idle 任务切换到第一个可抢占的 worker；worker 从不主动让出，
+     * 只有在 timer 抢占发生后才会结束。
      */
     sched_schedule();
     panic("preempt selftest: control returned to idle without workers");

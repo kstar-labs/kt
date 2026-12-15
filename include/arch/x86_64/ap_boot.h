@@ -2,10 +2,10 @@
 #define TASK_LAB_ARCH_X86_64_AP_BOOT_H
 
 /*
- * Fixed low-memory bootstrap window.  QEMU's Multiboot info starts at
- * 0x9000, so 0x7000..0x7FFF is free after the loader has handed control to
- * the kernel.  The 4 KiB page holds the copied trampoline, a temporary
- * real-mode stack, and the mailbox for the AP currently being started.
+ * 固定的低端内存引导窗口。QEMU 的 Multiboot 信息从 0x9000 开始，
+ * 因此加载器把控制权交给内核之后，0x7000..0x7FFF 是空闲的。
+ * 这个 4 KiB 页面存放复制来的 trampoline、临时实模式栈，以及当前
+ * 正在启动的 AP 的 mailbox。
  */
 #define AP_TRAMPOLINE_PHYS        0x00007000
 #define AP_TRAMPOLINE_VECTOR      (AP_TRAMPOLINE_PHYS >> 12)

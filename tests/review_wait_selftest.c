@@ -17,12 +17,12 @@
 #include "waitqueue.h"
 
 /*
- * Review coverage for wait-queue edge semantics:
- *   - signal_one / split update+wake_one wake exactly one waiter;
- *   - signal_all / split update+wake_all wake every waiter;
- *   - an empty queue still accepts a condition update;
- *   - several timed waiters expire in deadline order and clean their nodes;
- *   - three mutex waiters make progress with no lost counter updates.
+ * 等待队列边界语义的评审覆盖：
+ *   - signal_one / 拆分的 update+wake_one 恰好唤醒一个等待者；
+ *   - signal_all / 拆分的 update+wake_all 唤醒所有等待者；
+ *   - 空队列仍接受条件更新；
+ *   - 多个带超时的等待者按 deadline 顺序到期，并清理各自的节点；
+ *   - 三个 mutex 等待者都能推进，且计数更新不丢失。
  */
 #define RW_GROUP 3U
 #define RW_WAIT_TICKS 200U

@@ -33,7 +33,7 @@ static struct task ap_idle_tasks[MAX_CPUS];
 static uint8_t task_stacks[MAX_TASKS][TASK_STACK_SIZE] ALIGNED(16);
 static uint32_t next_task_id = 1U;
 static spinlock_t task_pool_lock = SPINLOCK_INIT;
-static wait_queue_t task_join_wq; /* initialized by task_init_boot() */
+static wait_queue_t task_join_wq; /* 由 task_init_boot() 初始化 */
 
 static void task_write_canary(struct task *task)
 {
@@ -41,10 +41,9 @@ static void task_write_canary(struct task *task)
 }
 
 /*
- * Initialize the mutable fields shared by boot, AP-idle and pool tasks.
- * Stack bounds/sp, identity and class-specific policy are set by the caller
- * around this call; keeping the defaults here prevents a new field from
- * being initialized in only one of the three task types.
+ * 初始化 boot、AP idle 与池任务共用的可变字段。栈边界/sp、身份信息和
+ * 特定于调度类的策略由调用方在调用本函数前后设置；把默认值集中放在这里，
+ * 可以避免新增字段只在三种任务类型之一中被初始化。
  */
 static void task_init_state(struct task *task, const struct sched_class *class,
                             uint32_t cpu, bool pinned, bool on_cpu,
@@ -96,7 +95,7 @@ static void task_init_state(struct task *task, const struct sched_class *class,
 
 void task_init_boot(void)
 {
-    /* No task can exit or join before the BSP boot initialization runs. */
+    /* 在 BSP 启动初始化执行之前，不会有任务退出或被 join。 */
     wait_queue_init(&task_join_wq);
     task_boot.sp = 0U;
     task_boot.stack_low = (uintptr_t)boot_stack_bottom;
@@ -123,9 +122,8 @@ static struct task *task_create_common(bool pinned, uint32_t cpu,
         panic("task_create: invalid cpu %u", cpu);
 
     /*
-     * The pool is singleton state shared by all CPUs.  Holding this lock
-     * across slot selection and initialization also serializes creation
-     * against task_join() reusing a dead slot.
+     * 任务池是所有 CPU 共享的单例状态。在槽位选择和初始化期间一直持有
+     * 此锁，也使创建过程与 task_join() 复用已死亡槽位的过程串行化。
      */
     spin_lock_irqsave(&task_pool_lock, &flags);
     for (uint32_t i = 0; i < MAX_TASKS; i++) {
@@ -226,13 +224,12 @@ struct task *task_init_ap_idle(uint32_t cpu, uintptr_t stack_low,
 }
 
 /*
- * Called by the arch trampoline on a new task's first run.  The task is
- * already TASK_STATE_RUNNING (the switching path set it before switching
- * here).
+ * 新任务首次运行时由架构 trampoline 调用。此时任务已经是
+ * TASK_STATE_RUNNING（切换路径在切换到这里之前已将其置位）。
  */
 NORETURN void task_bootstrap(struct task *task)
 {
-    /* Complete the switch-out sign-off for the task we replaced. */
+    /* 为被替换的任务完成 switch-out 签收。 */
     sched_finish_switch();
 
     if (task == NULL || task->entry == NULL)
@@ -242,9 +239,8 @@ NORETURN void task_bootstrap(struct task *task)
         panic("task_bootstrap: task %u is not RUNNING", task->id);
 
     /*
-     * Phase 4: new kernel tasks start preemptible.  Stage 2/3 selftest
-     * tasks that need the old IF=0 switch contract disable interrupts at
-     * their entry immediately.
+     * 阶段 4：新的内核任务以可抢占状态启动。需要沿用旧 IF=0 切换契约的
+     * 阶段 2/3 自测任务，会在入口处立即关闭中断。
      */
     arch_irq_enable();
     task->entry(task->arg);
@@ -292,7 +288,7 @@ bool task_check_canary(const struct task *task)
            TASK_STACK_CANARY;
 }
 
-/* Shared context checks for APIs that may block/exit from a normal task. */
+/* 供可能从普通任务中阻塞或退出的 API 共用的上下文检查。 */
 static struct task *task_current_running(const char *who)
 {
     struct cpu *cpu = this_cpu();
@@ -335,8 +331,8 @@ static bool task_is_pool_member(const struct task *task)
 }
 
 /*
- * The join wait-queue condition.  exit.done is written by the update callback
- * below under the same wait-queue lock, so a waiter cannot miss the event.
+ * join 等待队列的条件。exit.done 由下方的更新回调在同一把等待队列锁下
+ * 写入，因此等待者不会错过该事件。
  */
 static bool task_exit_done(void *arg)
 {
@@ -358,19 +354,17 @@ void task_exit_ready(struct task *task)
         return;
 
     /*
-     * sched_finish_switch() has already cleared cpu.switching_out and
-     * finish_task: the task is truly off its stack now.  Publish done and
-     * wake any joiners while holding the wait-queue lock that guards the
-     * condition.
+     * sched_finish_switch() 已经清除 cpu.switching_out 和 finish_task：
+     * 任务现在真正离开了自己的栈。在持有保护该条件的等待队列锁时，发布
+     * done 并唤醒所有 join 等待者。
      */
     wait_queue_signal_all(&task_join_wq, task_exit_mark_done, task);
 }
 
 /*
- * Return a fully reaped slot to the pool.  The caller holds task_pool_lock;
- * the target is DEAD and off CPU, so it owns no scheduler links any longer.
- * Identity and stack contents are deliberately cleared/left for the next
- * task_create(); the canary was checked by task_join().
+ * 将完全回收的槽位归还任务池。调用方持有 task_pool_lock；目标任务已经
+ * DEAD 且离开 CPU，因此不再挂有任何调度器链表节点。身份信息会被有意清除，
+ * 栈内容则有意留给下一次 task_create()；canary 已由 task_join() 检查过。
  */
 static void task_release_slot_locked(struct task *task)
 {
@@ -398,10 +392,10 @@ NORETURN void task_exit(int status)
         panic("task_exit: task %u stack canary corrupted", cur->id);
 
     /*
-     * Publish the zombie state under the local rq_lock, then switch away.
-     * The next task calls sched_finish_switch() and only that sign-off
-     * publishes exit.done, so no joiner can reclaim the stack before the
-     * last register restore from it.  task_exit() never returns.
+     * 在本地 rq_lock 下发布僵尸状态，然后切换出去。下一个任务会调用
+     * sched_finish_switch()，只有这次签收才会发布 exit.done，因此任何
+     * join 等待者都无法在该任务最后一次从栈上恢复寄存器之前回收其栈。
+     * task_exit() 永不返回。
      */
     flags = arch_irq_save();
     spin_lock(&cpu->rq_lock);
@@ -431,9 +425,9 @@ bool task_join(struct task *target, int *status)
         return false;
 
     /*
-     * Claim the target before blocking so a second joiner cannot race the
-     * reap.  A free slot is invalid; a live task may be joined before it
-     * exits.  The target is not reclaimed until exit.done is published.
+     * 在阻塞之前先认领目标，避免第二个 join 等待者与回收操作竞争。空闲
+     * 槽位无效；仍存活的任务可以在退出前被 join。在 exit.done 发布之前，
+     * 目标不会被回收。
      */
     spin_lock_irqsave(&task_pool_lock, &flags);
     if (target->state == TASK_STATE_NEW || target->exit.claimed) {
@@ -518,10 +512,9 @@ void task_block(void)
         panic("task_block: blocking with interrupts disabled");
 
     /*
-     * A wakeup or a trap-return may already have scheduled this task away
-     * and brought it back before it reaches this call; then it is RUNNING
-     * and there is nothing left to sleep for.  A wake_pending recorded while
-     * still on_cpu is resolved by sched_schedule() under the local rq_lock.
+     * 在到达这里之前，一次唤醒或 trap 返回可能已经将该任务调度走又调度
+     * 回来；此时它是 RUNNING，已经不必再睡眠。在仍处于 on_cpu 时记录的
+     * wake_pending 会由 sched_schedule() 在本地 rq_lock 下处理。
      */
     if (cur->state == TASK_STATE_RUNNING)
         return;
@@ -576,9 +569,8 @@ void task_sleep_ticks(uint32_t ticks)
     task_block();
 
     /*
-     * A blocked task can be migrated by task_set_affinity() or placed on a
-     * different CPU when it wakes.  Clean up in the CPU that actually woke
-     * this task.
+     * 阻塞任务可能被 task_set_affinity() 迁移，或者在唤醒时被放置到另一个
+     * CPU。清理工作要在实际唤醒该任务的 CPU 上进行。
      */
     cpu = this_cpu();
     flags = arch_irq_save();
@@ -604,9 +596,8 @@ void task_sleep_until_ns(uint64_t deadline_ns)
         return;
 
     /*
-     * Precise hrtimer wakeups require the TSC-deadline one-shot path.  In
-     * the periodic fallback, round up to the next tick and use the existing
-     * tick sleep path.
+     * 精确的 hrtimer 唤醒需要 TSC-deadline one-shot 路径。在周期回退模式
+     * 下，将等待时间向上取整到下一个 tick，并沿用现有的 tick 睡眠路径。
      */
     if (!time_highres_available() || !timer_oneshot_enabled()) {
         uint64_t ticks = (deadline_ns - now + TIMER_TICK_PERIOD_NS - 1ULL) /
@@ -648,7 +639,7 @@ void task_sleep_until_ns(uint64_t deadline_ns)
 
     task_block();
 
-    /* As in task_sleep_ticks(), clean up on the CPU that woke us. */
+    /* 与 task_sleep_ticks() 一样，在唤醒我们的 CPU 上执行清理。 */
     cpu = this_cpu();
     flags = arch_irq_save();
     spin_lock(&cpu->rq_lock);

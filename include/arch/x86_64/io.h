@@ -4,8 +4,8 @@
 #include "types.h"
 
 /*
- * x86 port I/O.  Hand-written asm is allowed under arch/x86_64 only; this
- * header is that boundary for the small set of port operations.
+ * x86 端口 I/O。手写汇编只允许出现在 arch/x86_64 下；本头文件是
+ * 这组少量端口操作的边界。
  */
 static inline void outb(uint16_t port, uint8_t value)
 {

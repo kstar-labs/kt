@@ -2,8 +2,8 @@
 #define TASK_LAB_TYPES_H
 
 /*
- * The only official integer type set for first-party code.
- * Widths come from the compiler so they stay correct if the target changes.
+ * 第一方代码唯一的官方整数类型集合。
+ * 宽度来自编译器，因此目标平台变化时仍能保持正确。
  */
 typedef __UINT8_TYPE__ uint8_t;
 typedef __UINT16_TYPE__ uint16_t;

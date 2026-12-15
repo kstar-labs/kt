@@ -137,10 +137,9 @@ static void stress_check_current(struct stress_ctx *ctx)
     uint32_t round;
 
     /*
-     * A preempted unpinned task may be migrated while it is READY and resume
-     * on another CPU.  Disabling interrupts makes the affinity/CPU snapshot
-     * an atomic check; otherwise a migration between two loads would be a
-     * false positive in the selftest.
+     * 被抢占的 unpinned 任务在 READY 期间可能被迁移，并在另一颗 CPU 上
+     * 恢复运行。关闭中断可使亲和性/CPU 快照成为原子检查；否则两次读取
+     * 之间发生迁移，自测就会误报。
      */
     flags = arch_irq_save();
     cur = sched_current();
@@ -239,8 +238,8 @@ static void worker_entry(void *arg)
     struct stress_ctx *ctx = worker->ctx;
 
     /*
-     * Keep workers runnable until the controller finishes the spawn batch,
-     * so the initial placement sees a stable load on every CPU.
+     * 在控制任务完成整批创建前让 worker 保持可运行，使初始放置能看到
+     * 每颗 CPU 上稳定的负载。
      */
     while (atomic_load_acquire_u32(&ctx->spawn_go) == 0U) {
         stress_check_current(ctx);
@@ -304,8 +303,8 @@ static void stress_controller_entry(void *arg)
     }
 
     /*
-     * Spawn all tasks with IF disabled so the initial unpinned placement is
-     * based on a stable load snapshot and not on earlier workers running.
+     * 在关闭 IF 的状态下创建全部任务，使初始 unpinned 放置基于稳定的
+     * 负载快照，而不受先前 worker 已开始运行的影响。
      */
     flags = arch_irq_save();
     for (uint32_t i = 0U; i < STRESS_ANCHORS; i++) {

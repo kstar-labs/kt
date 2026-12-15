@@ -85,9 +85,9 @@ static void rtw_worker_entry(void *arg)
         panic("rt-wake: worker gate wait returned false");
 
     /*
-     * This store is the observation point for wakeup preemption: if the
-     * self-IPI path works, the worker records the same tick in which the
-     * waker signaled it.  A tick-driven fallback records the next tick.
+     * 这条写入是观察唤醒抢占的观测点：若 self-IPI 路径生效，
+     * worker 记录的 tick 与 waker 发出信号的 tick 相同；
+     * 若退化为 tick 驱动，则记录下一个 tick。
      */
     rtw_ctx.worker_run_tick =
         atomic_load_acquire_u32(&this_cpu()->timer_ticks);
@@ -109,9 +109,8 @@ static void rtw_waker_entry(void *arg)
         panic("rt-wake: waker is not fair");
 
     /*
-     * Align to a tick boundary so the immediate-wake window cannot contain
-     * the periodic fair scheduling point.  A non-immediate wake will only
-     * happen at the next tick and its worker tick will differ.
+     * 对齐到 tick 边界，使立即唤醒窗口不会包含周期性的 fair 调度点。
+     * 非立即唤醒只能发生在下一个 tick，其 worker tick 也会不同。
      */
     start = atomic_load_acquire_u32(&this_cpu()->timer_ticks);
     while (atomic_load_acquire_u32(&this_cpu()->timer_ticks) == start)
@@ -154,13 +153,13 @@ static void rtw_controller_entry(void *arg)
     if (ctx->worker == NULL || ctx->waker == NULL)
         panic("rt-wake: task pool exhausted");
 
-    /* Let the high-priority worker block on the gate first. */
+    /* 先让高优先级 worker 阻塞在 gate 上。 */
     sched_enqueue(ctx->worker);
     task_sleep_ticks(1U);
     if (!rtw_worker_blocked())
         panic("rt-wake: worker did not block before waker");
 
-    /* The fair waker signals the worker and then keeps running. */
+    /* fair waker 唤醒 worker 后继续运行。 */
     sched_enqueue(ctx->waker);
     if (!wait_queue_wait(&ctx->done_wq, rtw_flag_ready,
                          (void *)&ctx->done, RTW_TIMEOUT_TICKS))

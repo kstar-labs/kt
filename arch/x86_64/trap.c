@@ -110,7 +110,7 @@ void idt_init(void)
     barrier_sync();
     idt_load();
 
-    /* Legacy 8259 PIC IRQs are not used; keep them from reaching vectors. */
+    /* 不使用传统 8259 PIC 的 IRQ；阻止它们进入向量表。 */
     outb(0x21, 0xFF);
     outb(0xA1, 0xFF);
 }
@@ -137,7 +137,7 @@ static void trap_handle(struct trap_frame *frame)
     struct cpu *me;
 
     if (vector == TRAP_VECTOR_TIMER) {
-        timer_interrupt(); /* tick/hrtimer accounting; never schedules */
+        timer_interrupt(); /* tick/hrtimer 记账；绝不调度 */
         lapic_eoi();
         return;
     }
@@ -160,7 +160,7 @@ static void trap_handle(struct trap_frame *frame)
     if (vector == TRAP_VECTOR_SPURIOUS) {
         me = this_cpu();
         atomic_fetch_add_u32(&me->spurious_count, 1U);
-        return; /* spurious interrupts must not be acknowledged */
+        return; /* 伪中断不得应答 */
     }
 
     if (vector < 32U) {

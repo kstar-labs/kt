@@ -134,9 +134,8 @@ static void mutex_worker_entry(void *arg)
 
         mutex_lock(&ctx->test_mutex);
         /*
-         * Read-yield-write on purpose: without mutual exclusion the other
-         * worker can read the same value while this one is switched out and
-         * the final count loses updates.
+         * 故意采用读—让出—写：如果没有互斥，另一个 worker 可能在本 worker
+         * 被切出期间读到相同的值，导致最终计数丢失更新。
          */
         value = ctx->mutex_counter;
         sched_yield();
@@ -151,11 +150,10 @@ static void mutex_worker_entry(void *arg)
 }
 
 /*
- * Deterministic version of the "wakeup before the actual schedule" window:
- * prepare state+wait_node while holding the queue lock, then a separate
- * signaler removes the waiter and wakes the task while it is still on_cpu.
- * task_block()/the scheduler must resolve wake_pending and return to the
- * task without sleeping or losing the wakeup.
+ * “在实际调度之前被唤醒”这一窗口的确定性版本：
+ * 持有队列锁时准备好 state+wait_node，随后由独立的 signaler 移除等待者，
+ * 并在任务仍处于 on_cpu 时将其唤醒。task_block()/调度器必须处理
+ * wake_pending，让任务直接返回而不睡眠，也不丢失这次唤醒。
  */
 static void prepare_self_wake_race(struct phase6_ctx *ctx)
 {
@@ -173,7 +171,7 @@ static void prepare_self_wake_race(struct phase6_ctx *ctx)
     list_insert_last(&ctx->race_wq.waiters, &cur->links.wait);
     spin_unlock_irqrestore(&ctx->race_wq.lock, flags);
 
-    /* Signaler path: remove the waiter, then wake the still-on_cpu task. */
+    /* signaler 路径：移除等待者，然后唤醒仍处于 on_cpu 的任务。 */
     spin_lock_irqsave(&ctx->race_wq.lock, &flags);
     if (!list_contains(&ctx->race_wq.waiters, &cur->links.wait))
         panic("phase6: race waiter missing");
@@ -193,9 +191,8 @@ static void test_wake_before_block(struct phase6_ctx *ctx)
     struct task *cur = sched_current();
 
     /*
-     * Round 1: the wake arrives before task_block(); it must enter the
-     * scheduler, have wake_pending resolved there, and return without losing
-     * the wakeup.
+     * 第 1 轮：唤醒在 task_block() 之前到达；它必须进入调度器，在那里
+     * 处理 wake_pending，然后返回且不丢失这次唤醒。
      */
     prepare_self_wake_race(ctx);
     task_block();
@@ -205,9 +202,9 @@ static void test_wake_before_block(struct phase6_ctx *ctx)
         panic("phase6: race wait queue not empty");
 
     /*
-     * Round 2: simulate a trap-return scheduling point before task_block().
-     * The scheduler's BLOCKED+wake_pending path must requeue/cancel instead
-     * of leaving the woken task asleep.
+     * 第 2 轮：在 task_block() 之前模拟一个 trap 返回调度点。调度器对
+     * BLOCKED+wake_pending 的处理路径必须重新入队/取消阻塞，而不是让
+     * 已被唤醒的任务继续睡眠。
      */
     prepare_self_wake_race(ctx);
     sched_schedule();
@@ -225,7 +222,7 @@ static void wait_main_entry(void *arg)
     uint32_t elapsed;
     uint64_t flags;
 
-    /* 1. Wait-queue timeout wakes the task with a false condition. */
+    /* 1. 等待队列超时在条件为假时唤醒任务。 */
     start = read_ticks();
     if (wait_queue_wait(&ctx->timeout_wq, never_ready, ctx,
                         WAIT_TIMEOUT_TICKS))
@@ -240,7 +237,7 @@ static void wait_main_entry(void *arg)
         ctx->main_task->wait.deadline_ticks != 0U)
         panic("phase6: main task timeout state leaked");
 
-    /* 2. Plain tick sleep with no wait queue. */
+    /* 2. 不经过等待队列的纯 tick 睡眠。 */
     start = read_ticks();
     task_sleep_ticks(SLEEP_TEST_TICKS);
     elapsed = read_ticks() - start;
@@ -250,10 +247,10 @@ static void wait_main_entry(void *arg)
     if (ctx->main_task->wait.timed || ctx->main_task->wait.deadline_ticks != 0U)
         panic("phase6: sleep deadline leaked");
 
-    /* 3. The wakeup-between-prepare-and-schedule window. */
+    /* 3. “准备与调度之间被唤醒”的窗口。 */
     test_wake_before_block(ctx);
 
-    /* 4. Alternating producer/consumer; every item must wake the waiter. */
+    /* 4. 生产者/消费者交替进行；每个 item 都必须唤醒等待者。 */
     for (uint32_t i = 0; i < WAIT_TEST_ITERS; i++) {
         wait_queue_signal_all(&ctx->item_wq, produce_one, ctx);
         sched_yield();
@@ -267,7 +264,7 @@ static void wait_main_entry(void *arg)
     if (ctx->wait_done != 1U)
         panic("phase6: consumer done marker missing");
 
-    /* 5. Two tasks hammer a shared counter under a mutex. */
+    /* 5. 两个任务在 mutex 保护下反复累加共享计数器。 */
     flags = arch_irq_save();
     sched_enqueue(ctx->worker1);
     sched_enqueue(ctx->worker2);
@@ -369,9 +366,9 @@ NORETURN void selftest_phase6(void)
     wait_ctx.worker2 = worker2;
 
     /*
-     * Consumer runs first and blocks on item_wq.  The main task then runs
-     * the timeout tests before producing items; mutex workers start only
-     * when the main task enqueues them for the final subtest.
+     * consumer 先运行并阻塞在 item_wq 上。随后主任务先执行超时测试，
+     * 再开始生产 item；mutex worker 只在主任务为最后一个子测试将它们
+     * 入队时才启动。
      */
     sched_enqueue(consumer);
     sched_enqueue(main_task);
@@ -379,10 +376,9 @@ NORETURN void selftest_phase6(void)
     sched_schedule();
 
     /*
-     * Phase 6 intentionally lets every test task sleep (the timeout tests
-     * have no other runnable task), so the boot/idle task can become current
-     * again.  Do not treat that as failure: enter the normal idle loop so a
-     * timer tick can wake and schedule the main task again.
+     * 阶段 6 有意让每个测试任务都睡眠（超时测试期间没有其他可运行任务），
+     * 因此 boot/idle 任务可能再次成为 current。不要将其视为失败：进入
+     * 正常的 idle 循环，让定时器 tick 重新唤醒并调度主任务。
      */
     cpu_idle_loop();
 }

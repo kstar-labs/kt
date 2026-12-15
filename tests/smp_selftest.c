@@ -223,7 +223,7 @@ static void smp_controller_entry(void *arg)
     if (cpu->cpu_index != 0U)
         panic("smp: controller not on cpu 0");
 
-    /* Make sure every CPU's LAPIC timer is actually ticking. */
+    /* 确保每个 CPU 的 LAPIC 定时器确实在持续产生 tick。 */
     for (;;) {
         bool all_ticking = true;
 
@@ -238,7 +238,7 @@ static void smp_controller_entry(void *arg)
         task_sleep_ticks(1U);
     }
 
-    /* Cross-CPU spinlock stress. */
+    /* 跨 CPU 自旋锁压力测试。 */
     if (!wait_queue_wait(&ctx->stress_wq, stress_done_ready, ctx, 0U))
         panic("smp: stress-done wait timed out");
     spin_lock(&ctx->stress_lock);
@@ -249,7 +249,7 @@ static void smp_controller_entry(void *arg)
         panic("smp: spinlock stress done=%u counter=%u", ctx->stress_done,
               stress_count);
 
-    /* Cross-CPU wait/wake with an IPI to a genuinely blocked CPU1 task. */
+    /* 跨 CPU wait/wake：向真正阻塞的 CPU1 任务发送 IPI。 */
     wait_for_wake_worker_blocked(ctx);
     ipi_before = atomic_load_acquire_u32(&cpus[1].resched_ipi_count);
     wait_queue_signal_all(&ctx->wake_wq, set_wake_flag, ctx);
@@ -261,7 +261,7 @@ static void smp_controller_entry(void *arg)
     if (ctx->wake_done != 1U)
         panic("smp: wake worker did not finish");
 
-    /* Cross-CPU sleep mutex: read-yield-write on two CPUs. */
+    /* 跨 CPU 睡眠 mutex：在两个 CPU 上执行读—让出—写。 */
     wait_queue_signal_all(&ctx->mutex_go_wq, set_mutex_go, ctx);
     if (!wait_queue_wait(&ctx->mutex_done_wq, mutex_done_ready, ctx, 0U))
         panic("smp: mutex-done wait timed out");
@@ -274,7 +274,7 @@ static void smp_controller_entry(void *arg)
         ctx->test_mutex.lock.lock != 0U)
         panic("smp: mutex left inconsistent");
 
-    /* Affinity and per-CPU bookkeeping. */
+    /* 亲和性与 per-CPU 记账检查。 */
     for (uint32_t i = 0; i < CONFIG_SMP_CPUS; i++) {
         if (!atomic_load_acquire_u32(&cpus[i].online) ||
             cpus[i].idle_task == NULL)

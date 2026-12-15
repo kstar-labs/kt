@@ -203,7 +203,7 @@ static void sched_worker_entry(void *arg)
     struct sched_worker_arg *worker = arg;
     struct sched_test_ctx *ctx = worker->test;
 
-    /* Phase 3 has no timer: keep its cooperative tasks IF=0. */
+    /* 阶段 3 没有定时器：其协作式任务保持 IF=0。 */
     arch_irq_disable();
 
     for (;;) {
@@ -249,8 +249,8 @@ NORETURN void selftest_phase3(void)
         panic("sched selftest: run queue is not empty");
 
     /*
-     * No runnable task exists: the scheduler must keep the idle task as
-     * current and return without a context switch.
+     * 没有可运行任务：调度器必须让 idle 任务继续作为 current，
+     * 并直接返回，不做上下文切换。
      */
     sched_schedule();
     if (sched_current() != &task_boot)
@@ -289,8 +289,8 @@ NORETURN void selftest_phase3(void)
         panic("sched selftest: enqueue enabled interrupts");
 
     /*
-     * The boot/idle task is current.  Scheduling away must start worker-0;
-     * the workers finish the test and exit QEMU from task context.
+     * boot/idle 任务是当前任务。调度切走时必须启动 worker-0；
+     * 各 worker 完成测试后从任务上下文退出 QEMU。
      */
     sched_schedule();
     panic("sched selftest: control returned to idle without workers");

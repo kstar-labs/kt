@@ -20,7 +20,7 @@
 #define LOCK_TEST_HOLD_TICKS  5U
 #define LOCK_TEST_IRQSAVE_MS  10U
 
-/* IRQ flags must live at the call site, not in the lock object. */
+/* IRQ flags 必须保存在调用点，而不是锁对象中。 */
 _Static_assert(sizeof(spinlock_t) == sizeof(uint32_t),
                "spinlock_t must contain only the lock word");
 _Static_assert(offsetof(spinlock_t, lock) == 0,
@@ -118,9 +118,8 @@ static void lock_worker_a_entry(void *arg)
     spin_unlock(&test_lock);
 
     /*
-     * The timer set need_resched while we held the normal lock.  The spinlock
-     * unlock must have handed the CPU to B; B increments b_runs before it
-     * enters its irqsave section.
+     * 持普通锁期间 timer 置位了 need_resched。spinlock 解锁后必须已经将
+     * CPU 交给 B；B 在进入自己的 irqsave 临界区前会增加 b_runs。
      */
     if (ctx->b_runs == 0U)
         panic("lock test: preempt_enable did not schedule after unlock");
@@ -177,9 +176,8 @@ static void lock_worker_b_entry(void *arg)
         }
 
         /*
-         * Do not yield here: after irqsave unlock the pending timer IRQ must
-         * be the event that schedules A again, proving the pending tick was
-         * delivered after flags restoration.
+         * 这里不要主动让出：irqsave 解锁后，必须由挂起的 timer IRQ 触发
+         * 重新调度 A，以证明挂起的 tick 是在 flags 恢复之后才投递的。
          */
         arch_cpu_relax();
     }
@@ -224,8 +222,8 @@ NORETURN void selftest_phase5(void)
     lock_ctx.b = b;
 
     /*
-     * B runs first and yields while waiting for b_go; A then runs and takes
-     * the normal spinlock.  When A unlocks, B is the next queued task.
+     * B 先运行，并在等待 b_go 时主动让出；随后 A 运行并获取普通 spinlock。
+     * A 解锁时，B 就是队列中的下一个任务。
      */
     sched_enqueue(b);
     sched_enqueue(a);

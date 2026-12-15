@@ -16,9 +16,9 @@
 #include "string.h"
 
 /*
- * Review coverage for basic helpers that were only indirectly exercised:
- * string/memory primitives, atomic operations, nested preempt_count,
- * repeated trap entry/return, and the printf conversion surface.
+ * 补充审查覆盖：此前只被间接涉及的基础辅助功能，包括字符串/内存原语、
+ * 原子操作、嵌套 preempt_count、重复的 trap 进入/返回，以及 printf 的
+ * 各类格式转换。
  */
 struct rc_ctx {
     struct task *controller;

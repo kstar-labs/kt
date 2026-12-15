@@ -7,18 +7,18 @@
 #include "types.h"
 
 /*
- * RT scheduling class (phase 8).
+ * RT 调度类（阶段 8）。
  *
- * Effective RT priority is task_effective_rt_prio(task): sched.rt_priority
- * for FIFO/RR, or pi.priority for a NORMAL task temporarily boosted by
- * rt_mutex.  A NORMAL task with an active pi.priority is queued here as an effective
- * FIFO task.  Tasks are stored in per-priority FIFO lists with a bitmap for
- * highest-priority selection.
+ * 有效 RT 优先级由 task_effective_rt_prio(task) 给出：FIFO/RR 任务
+ * 取 sched.rt_priority；被 rt_mutex 临时提升的 NORMAL 任务取
+ * pi.priority。带有生效的 pi.priority 的 NORMAL 任务会作为有效 FIFO 任务
+ * 在此入队。任务按优先级存放在各自的 FIFO 链表中，并使用位图选择最高
+ * 优先级。
  *
- * The current RT task is requeued by sched_schedule(): FIFO/preempted tasks
- * go to the head of their priority queue (resume after a higher RT task),
- * while RR-slice expiry and sched_yield requeue at the tail.  That detail is
- * controlled by task.sched.rt_requeue_head, set by the core scheduler.
+ * 当前 RT 任务由 sched_schedule() 重新入队：FIFO 任务和被抢占的任务回到
+ * 其优先级队列的队首（以便在更高 RT 任务结束后继续运行）；RR 时间片耗尽
+ * 以及调用 sched_yield 的任务则重新排到队尾。这个细节由核心调度器设置的
+ * task.sched.rt_requeue_head 控制。
  */
 static void rt_bitmap_set(struct cpu *cpu, uint32_t prio)
 {
@@ -99,8 +99,8 @@ static void rt_dequeue(struct cpu *cpu, struct task *task)
         bool found = false;
 
         /*
-         * Safety fallback if a priority/class transition was not requeued
-         * atomically.  Normal phase-8 paths dequeue before changing policy.
+         * 如果优先级/调度类转换没有原子地完成重新入队，这里是安全回退。
+         * 阶段 8 的正常路径都会先出队再修改策略。
          */
         for (uint32_t p = SCHED_RT_PRIO_MIN; p <= SCHED_RT_PRIO_MAX; p++) {
             if (list_contains(&cpu->rt_queue[p], &task->links.run)) {
@@ -166,10 +166,9 @@ static bool rt_tick(struct cpu *cpu, struct task *task)
     task->sched.runtime_ticks++;
 
     /*
-     * A NORMAL task with a pi boost is effective-RT and FIFO-like.  A base
-     * RR task stays round-robin unless inheritance actually raised it above
-     * its base priority; base FIFO and effective-FIFO tasks are not
-     * tick-preempted.
+     * 被 PI 提升的 NORMAL 任务是有效 RT 任务，行为类似 FIFO。基础策略为
+     * RR 的任务仍按轮转处理，除非继承确实把它提升到高于基础优先级；
+     * 基础 FIFO 和有效 FIFO 任务不会被 tick 抢占。
      */
     if (task->sched.policy == TASK_SCHED_FIFO)
         return false;

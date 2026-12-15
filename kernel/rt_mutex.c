@@ -26,9 +26,8 @@ static struct task *rtm_first_waiter(struct rt_mutex *mutex)
 }
 
 /*
- * Insert a waiter by effective RT priority, highest first.  Equal priorities
- * preserve FIFO order.  A NORMAL task has effective priority 0 and therefore
- * sorts behind RT waiters.
+ * 按有效 RT 优先级插入等待者，高优先级在前。同优先级保持 FIFO 顺序。
+ * NORMAL 任务的有效优先级为 0，因此排在 RT 等待者之后。
  */
 static void rtm_insert_waiter_locked(struct rt_mutex *mutex,
                                      struct task *task)
@@ -62,7 +61,7 @@ static void rtm_remove_waiter_locked(struct rt_mutex *mutex,
     list_delete(&mutex->waiters, &task->links.wait);
 }
 
-/* Re-sort an already-queued waiter after its inherited priority changed. */
+/* 等待者继承的优先级发生变化后，对已入队的等待者重新排序。 */
 static void rtm_reposition_waiter_locked(struct rt_mutex *mutex,
                                          struct task *task)
 {
@@ -70,7 +69,7 @@ static void rtm_reposition_waiter_locked(struct rt_mutex *mutex,
     rtm_insert_waiter_locked(mutex, task);
 }
 
-/* Highest waiter priority on one mutex (0 if none). */
+/* 单个 mutex 上最高的等待者优先级（无等待者时为 0）。 */
 static uint8_t rtm_mutex_waiter_prio(struct rt_mutex *mutex)
 {
     struct task *waiter = rtm_first_waiter(mutex);
@@ -78,7 +77,7 @@ static uint8_t rtm_mutex_waiter_prio(struct rt_mutex *mutex)
     return waiter != NULL ? waiter->pi.waiter_prio : 0U;
 }
 
-/* Maximum waiter priority over every rt_mutex held by @task. */
+/* @task 持有的所有 rt_mutex 中等待者的最高优先级。 */
 static uint8_t rtm_owner_boost(struct task *task)
 {
     uint8_t best = 0U;
@@ -97,8 +96,8 @@ static uint8_t rtm_owner_boost(struct task *task)
 }
 
 /*
- * Recompute one owner's pi.priority and update its effective scheduler class
- * when it changes.  Returns true iff the owner's pi.priority changed.
+ * 重新计算某个持有者的 pi.priority，并在其变化时更新该任务的有效调度类。
+ * 当且仅当持有者的 pi.priority 发生变化时返回 true。
  */
 static bool rtm_refresh_boost_locked(struct task *task)
 {
@@ -111,9 +110,8 @@ static bool rtm_refresh_boost_locked(struct task *task)
 }
 
 /*
- * A waiter's priority changed.  Re-sort it in its blocked mutex, then walk
- * the owner chain and raise each owner until no priority changes.  This is
- * the multi-level priority inheritance path.
+ * 等待者的优先级发生变化后，先在它阻塞的 mutex 中重新排序，再沿 owner
+ * 链逐级提升每个持有者，直到不再有优先级变化。这就是多级优先级继承路径。
  */
 static void rtm_propagate_locked(struct rt_mutex *mutex)
 {
@@ -136,8 +134,8 @@ static void rtm_propagate_locked(struct rt_mutex *mutex)
 }
 
 /*
- * Add the mutex to its new owner's held list.  The caller has already set
- * mutex->owner; the held link is not in any list yet.
+ * 把 mutex 加入新持有者的已持锁链表。调用方已经设置 mutex->owner；
+ * held_node 此时尚未加入任何链表。
  */
 static void rtm_attach_owner_locked(struct rt_mutex *mutex, struct task *owner)
 {
@@ -196,9 +194,9 @@ void rt_mutex_lock(rt_mutex_t *mutex)
         owner = mutex->owner;
         if (owner == cur) {
             /*
-             * Ownership can be transferred directly to a sleeper: the
-             * unlocker removes its links.wait and clears pi.blocked_on before
-             * waking it.  Only an owner that never slept is recursion.
+             * 所有权可以直接转移给一个正在睡眠的任务：解锁者会在唤醒它之前
+             * 移除其 links.wait 并清除 pi.blocked_on。只有从未睡眠过的持有者
+             * 再次加锁才算递归。
              */
             if (!waited)
                 panic("rt_mutex_lock: recursive lock by task %u", cur->id);
@@ -226,10 +224,10 @@ void rt_mutex_lock(rt_mutex_t *mutex)
         }
 
         /*
-         * Publish the wait under the PI lock, then block.  task_prepare_block
-         * inserts at the tail under rq_lock; immediately reinsert sorted while
-         * still holding the PI lock.  no unlock can observe the list in the
-         * meantime because every rt_mutex operation takes this lock.
+         * 在 PI 锁下公布等待状态，然后阻塞。task_prepare_block 会在 rq_lock 下
+         * 把节点插入队尾；随后在仍持有 PI 锁时立即按排序重新插入。在此期间
+         * 任何 rt_mutex 解锁路径都无法观察到该链表，因为每个 rt_mutex 操作
+         * 都必须获取这把锁。
          */
         cur->pi.blocked_on = mutex;
         cur->pi.waiter_prio = task_effective_rt_prio(cur);
@@ -310,14 +308,13 @@ bool rt_mutex_unlock(rt_mutex_t *mutex)
         mutex->owner = NULL;
     }
 
-    /* Refresh the old owner first (it may itself be PI-boosted elsewhere). */
+    /* 先刷新旧持有者（它自身也可能在别处因 PI 被提升）。 */
     rtm_refresh_boost_locked(cur);
     if (next != NULL) {
         rtm_refresh_boost_locked(next);
         /*
-         * Wake while still holding the PI lock (and IF disabled).  This
-         * prevents a pending self-IPI from scheduling us before the new
-         * owner is visible to the scheduler.
+         * 在仍持有 PI 锁（且 IF 已关闭）时唤醒。这样可以避免待处理的 self-IPI
+         * 在调度器看到新持有者之前将当前任务调度走。
          */
         task_unblock(next);
     }

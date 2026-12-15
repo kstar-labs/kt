@@ -10,7 +10,7 @@ int memcmp(const void *lhs, const void *rhs, size_t count);
 size_t strlen(const char *s);
 int strcmp(const char *lhs, const char *rhs);
 
-/* Substring test.  Returns true when `needle` occurs in `haystack`. */
+/* 子串检测。当 `needle` 出现在 `haystack` 中时返回 true。 */
 bool str_contains(const char *haystack, const char *needle);
 
 #endif /* TASK_LAB_STRING_H */

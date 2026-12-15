@@ -7,19 +7,17 @@ struct cpu;
 struct task;
 
 /*
- * Scheduler classes (phase 7a).
+ * 调度类（阶段 7a）。
  *
- * A class owns the run-queue organization and the scheduling policy for
- * tasks assigned to it.  The hooks are called with the target CPU's
- * rq_lock held; enqueue/dequeue/pick_next run with interrupts disabled at
- * the caller's boundary, and tick runs from timer IRQ context.  Hooks must
- * not sleep, block, schedule, or acquire another lock.  The scheduler
- * selects classes in the priority order declared in sched.c; a class that
- * has no runnable task returns NULL from pick_next().
+ * 调度类负责其所属任务的运行队列组织和调度策略。这些钩子在持有目标 CPU 的
+ * rq_lock 时调用；enqueue/dequeue/pick_next 在调用者边界上以关中断状态运行，
+ * tick 则从定时器 IRQ 上下文运行。钩子不得睡眠、阻塞、调度或获取其他锁。调度器
+ * 按 sched.c 中声明的优先级顺序选择调度类；没有可运行任务的类由 pick_next()
+ * 返回 NULL。
  *
- * tick() returns true when this tick should lead to a reschedule decision
- * (e.g. fair accounting, or an RR slice expiring).  FIFO RT and idle-only
- * ticks may return false so the timer ISR does not force a switch.
+ * 当本次 tick 应导致重新调度时，tick() 返回 true（例如 fair 记账，或 RR 时间片
+ * 耗尽）。FIFO RT 和 idle 类的 tick 可以返回 false，从而让定时器 ISR 不强制
+ * 切换。
  */
 struct sched_class {
     const char *name;
@@ -30,17 +28,16 @@ struct sched_class {
 };
 
 /*
- * Higher-priority classes are tried first; idle is the final fallback.
- * Phase 8 adds RT ahead of fair; fair is the NORMAL policy.
+ * 先尝试更高优先级的调度类；idle 是最终回退。阶段 8 将 RT 插在 fair 之前；
+ * fair 是 NORMAL 策略。
  */
 extern const struct sched_class sched_class_rt;
 extern const struct sched_class sched_class_fair;
 extern const struct sched_class sched_class_idle;
 
 /*
- * Relative fair weights.  There is deliberately no nice-value mapping yet:
- * 1024 is the default and is the vruntime accounting base.  A task with
- * weight 2048 receives twice the CPU share of a 1024-weight task.
+ * fair 相对权重。刻意尚未提供 nice 值映射：1024 是默认值，也是 vruntime 记账
+ * 基准。权重为 2048 的任务获得的 CPU 份额是权重 1024 任务的两倍。
  */
 #define SCHED_WEIGHT_DEFAULT 1024U
 #define SCHED_WEIGHT_MIN     1U

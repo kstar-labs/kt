@@ -1,46 +1,45 @@
-# task-lab — x86_64 kernel-only learning project
+# task-lab —— x86_64 纯内核学习项目
 #
-#   make                  build build/smp<N>/kernel.bin
-#   make run [SMP=N]      launch QEMU with the serial console on stdio
-#   make test [SMP=N]     run the phase 1a selftest under QEMU
-#   make test-phase2      run the manual task-switch selftest (SMP=1)
-#   make test-phase3      run the cooperative scheduler selftest (SMP=1)
-#   make test-phase4      run the timer/preemption selftest (SMP=1)
-#   make test-phase5      run the spinlock/preempt-control selftest (SMP=1)
-#   make test-phase6      run the blocking/wait-queue/mutex selftest (SMP=1)
-#   make test-smp         run the multi-CPU affinity/spinlock/IPI/mutex test
-#   make test-smp-matrix  run test-smp for SMP_MATRIX (default 2 4)
-#   make test-fair        run the fair-class weight/vruntime selftest (SMP=1)
-#   make test-affinity    run the READY/BLOCKED affinity migration test (SMP>=2)
-#   make test-phase7a     run test-fair and test-affinity
-#   make test-balance     run unpinned spread/wake/idle-pull test (SMP=4)
-#   make test-balance-stress run block/wake migration stress (SMP>=4)
-#   make test-phase7c     run balance and stress tests
-#   make test-phase7      run all phase 7 acceptance targets
-#   make test-perf        run the fair high-res baseline performance test
-#   make test-rt          run phase 8 RT order/wakeup/mutex/PI/RT-perf tests
-#   make test-task-exit   run task DEAD/exit/join/slot-reuse test
-#   make test-task-exit-matrix run the lifecycle test at SMP=1 and SMP=4
-#   make test-review-timeout  run review: timed-wait migration regression
-#   make test-review-affinity run review: affinity/PI guard contracts (SMP>=2)
-#   make test-review-wait run review: wait-queue/mutex edge semantics (SMP=1)
-#   make test-review-timebase run review: TSC/hrtimer edge semantics (SMP=1)
-#   make test-review-lifecycle run review: concurrent pool/join lifecycle (SMP>=4)
-#   make test-review-fair run review: dynamic weight and vruntime floor (SMP=1)
-#   make test-review-rt run review: rt_mutex handoff and RR+PI behavior (SMP=1)
-#   make test-review-races run review: enqueue/wake vs concurrent migration (SMP>=4)
-#   make test-review-core run review: strings/atomic/preempt/trap/console printf (SMP=1)
-#   make test-review-units run review: pure helper unit checks (SMP=1)
-#   make test-review     run all review tests over their SMP matrix
-#   make test-matrix      run the phase 1a selftest for TEST_SMP_MATRIX
+#   make                  构建 build/smp<N>/kernel.bin
+#   make run [SMP=N]      启动 QEMU，串口 console 接到 stdio
+#   make test [SMP=N]     在 QEMU 下运行阶段 1a 自测
+#   make test-phase2      运行手工任务切换自测（SMP=1）
+#   make test-phase3      运行协作式调度器自测（SMP=1）
+#   make test-phase4      运行定时器/抢占自测（SMP=1）
+#   make test-phase5      运行自旋锁/抢占控制自测（SMP=1）
+#   make test-phase6      运行阻塞/等待队列/互斥锁自测（SMP=1）
+#   make test-smp         运行多 CPU 亲和性/自旋锁/IPI/互斥锁测试
+#   make test-smp-matrix  对 SMP_MATRIX 运行 test-smp（默认 2 4）
+#   make test-fair        运行 fair 类权重/vruntime 自测（SMP=1）
+#   make test-affinity    运行 READY/BLOCKED 亲和性迁移测试（SMP>=2）
+#   make test-phase7a     运行 test-fair 与 test-affinity
+#   make test-balance     运行未绑核分布/唤醒/idle pull 测试（SMP=4）
+#   make test-balance-stress 运行阻塞/唤醒迁移压力测试（SMP>=4）
+#   make test-phase7c     运行 balance 与压力测试
+#   make test-phase7      运行全部阶段 7 验收目标
+#   make test-perf        运行 fair 高精度基线性能测试
+#   make test-rt          运行阶段 8 RT 排序/唤醒/互斥锁/PI/RT-perf 测试
+#   make test-task-exit   运行任务 DEAD/退出/join/槽复用测试
+#   make test-task-exit-matrix 在 SMP=1 与 SMP=4 下运行生命周期测试
+#   make test-review-timeout  运行审查：定时等待迁移回归
+#   make test-review-affinity 运行审查：亲和性/PI 守卫约定（SMP>=2）
+#   make test-review-wait 运行审查：等待队列/互斥锁边界语义（SMP=1）
+#   make test-review-timebase 运行审查：TSC/hrtimer 边界语义（SMP=1）
+#   make test-review-lifecycle 运行审查：并发池/join 生命周期（SMP>=4）
+#   make test-review-fair 运行审查：动态权重与 vruntime 下限（SMP=1）
+#   make test-review-rt 运行审查：rt_mutex 交接与 RR+PI 行为（SMP=1）
+#   make test-review-races 运行审查：入队/唤醒与并发迁移的竞争（SMP>=4）
+#   make test-review-core 运行审查：字符串/原子/抢占/trap/console printf（SMP=1）
+#   make test-review-units 运行审查：纯辅助函数单元检查（SMP=1）
+#   make test-review     在其 SMP 矩阵上运行全部审查测试
+#   make test-matrix     对 TEST_SMP_MATRIX 运行阶段 1a 自测
 #   make clean
 #
-# Requires /dev/kvm and qemu-system-x86_64.  KVM is intentional: the
-# learning plan targets KVM, not TCG.
+# 需要 /dev/kvm 与 qemu-system-x86_64。刻意使用 KVM：学习计划面向
+# KVM，而非 TCG。
 #
-# SMP is compiled into the kernel (CONFIG_SMP_CPUS), so every SMP count gets
-# its own object directory.  Changing SMP can never reuse objects built with
-# a different CPU count.
+# SMP 会编译进内核（CONFIG_SMP_CPUS），因此每个 SMP 计数都拥有
+# 独立的对象目录。修改 SMP 绝不会复用按不同 CPU 数量构建的对象。
 
 SMP              ?= 1
 QEMU             ?= qemu-system-x86_64
@@ -127,8 +126,8 @@ ASM_SRCS := arch/x86_64/boot.S arch/x86_64/exception.S \
             arch/x86_64/ap_trampoline.S arch/x86_64/switch.S \
             arch/x86_64/switch_test.S
 
-# Keep the source extension in object names: foo.c and foo.S must never
-# collide on the same foo.o (this actually happened with switch.c/switch.S).
+# 在目标文件名中保留源文件扩展名：foo.c 与 foo.S 绝不能
+# 碰撞到同一个 foo.o（switch.c/switch.S 就真的发生过）。
 C_OBJS   := $(patsubst %.c,$(OBJ_DIR)/%.c.o,$(C_SRCS))
 ASM_OBJS := $(patsubst %.S,$(OBJ_DIR)/%.S.o,$(ASM_SRCS))
 OBJS     := $(C_OBJS) $(ASM_OBJS)
@@ -182,8 +181,8 @@ test: $(KERNEL_BIN)
 		--expect "TEST PASS: boot-serial" \
 		--expect-cpu-lines
 
-# Phase 4 LAPIC timer + trap-return preemption + console serialization.
-# SMP=1: only the BSP scheduler/timer is initialized in this stage.
+# 阶段 4：LAPIC 定时器 + trap 返回抢占 + console 串行化。
+# SMP=1：本阶段只初始化 BSP 的调度器/定时器。
 test-phase4: $(KERNEL_BIN)
 	@test "$(SMP)" = "1" || { echo "test-phase4 requires SMP=1"; exit 1; }
 	python3 tests/qemu_harness.py \
@@ -204,7 +203,7 @@ test-phase4: $(KERNEL_BIN)
 		--expect-regex '^CONSOLE-B-[0-9]{2048}-END$$' \
 		--expect-cpu-lines
 
-# Phase 5 preemption-control + spinlock semantics (single CPU boundary).
+# 阶段 5：抢占控制 + 自旋锁语义（单 CPU 边界）。
 test-phase5: $(KERNEL_BIN)
 	@test "$(SMP)" = "1" || { echo "test-phase5 requires SMP=1"; exit 1; }
 	python3 tests/qemu_harness.py \
@@ -223,7 +222,7 @@ test-phase5: $(KERNEL_BIN)
 		--expect "TEST PASS: phase5" \
 		--expect-cpu-lines
 
-# Phase 6 blocking, wait queues, tick timeouts and non-recursive mutex.
+# 阶段 6：阻塞、等待队列、tick 超时与非递归互斥锁。
 test-phase6: $(KERNEL_BIN)
 	@test "$(SMP)" = "1" || { echo "test-phase6 requires SMP=1"; exit 1; }
 	python3 tests/qemu_harness.py \
@@ -245,8 +244,8 @@ test-phase6: $(KERNEL_BIN)
 		--expect "TEST PASS: phase6" \
 		--expect-cpu-lines
 
-# SMP bridge: per-CPU schedulers/timers, affinity, cross-CPU wakeups, spinlock
-# and mutex stress.  Requires SMP>=2.
+# SMP 桥接：每核调度器/定时器、亲和性、跨核唤醒、自旋锁
+# 与互斥锁压力测试。要求 SMP>=2。
 test-smp: $(KERNEL_BIN)
 	@test "$(SMP)" -ge 2 || { echo "test-smp requires SMP>=2"; exit 1; }
 	python3 tests/qemu_harness.py \
@@ -273,7 +272,7 @@ test-smp-matrix:
 		$(MAKE) --no-print-directory test-smp SMP=$$n; \
 	done
 
-# Phase 7a fair scheduler: weights, vruntime and idle-class fallback.
+# 阶段 7a 公平调度器：权重、vruntime 与 idle 类回退。
 test-fair: $(KERNEL_BIN)
 	@test "$(SMP)" = "1" || { echo "test-fair requires SMP=1"; exit 1; }
 	python3 tests/qemu_harness.py \
@@ -293,7 +292,7 @@ test-fair: $(KERNEL_BIN)
 		--expect-regex '^fair: window=[0-9]+ a=[0-9]+ b=[0-9]+ c=[0-9]+' \
 		--expect-cpu-lines
 
-# READY and BLOCKED task affinity changes across CPUs.
+# READY 与 BLOCKED 状态任务的跨 CPU 亲和性变更。
 test-affinity: $(KERNEL_BIN)
 	@test "$(SMP)" -ge 2 || { echo "test-affinity requires SMP>=2"; exit 1; }
 	python3 tests/qemu_harness.py \
@@ -312,12 +311,12 @@ test-affinity: $(KERNEL_BIN)
 		--expect-regex '^affinity: cpus=[0-9]+ timeout_ticks=[0-9]+ resched1=[0-9]+' \
 		--expect-cpu-lines
 
-# Both halves of the phase 7a deliverable.
+# 阶段 7a 交付物的两部分。
 test-phase7a:
 	$(MAKE) --no-print-directory test-fair SMP=1
 	$(MAKE) --no-print-directory test-affinity SMP=2
 
-# Phase 7c: unpinned creation spread, pinned isolation, wake placement and idle pull.
+# 阶段 7c：未绑核任务的创建分布、绑核隔离、唤醒放置与 idle pull。
 test-balance: $(KERNEL_BIN)
 	@test "$(SMP)" = "4" || { echo "test-balance requires SMP=4"; exit 1; }
 	python3 tests/qemu_harness.py \
@@ -337,7 +336,7 @@ test-balance: $(KERNEL_BIN)
 		--expect-regex '^balance: spread=[0-9]+ wake_cpu=[0-9]+ pull_cpu=[0-9]+' \
 		--expect-cpu-lines
 
-# Phase 7c: repeated block/wake migration with pinned anchors.
+# 阶段 7c：带绑核锚点的重复阻塞/唤醒迁移。
 test-balance-stress: $(KERNEL_BIN)
 	@test "$(SMP)" -ge 4 || { echo "test-balance-stress requires SMP>=4"; exit 1; }
 	python3 tests/qemu_harness.py \
@@ -378,8 +377,8 @@ test-perf: $(KERNEL_BIN)
 		--expect-regex '^perf: observe wake_n=[0-9]+ wake_min=[0-9]+ wake_avg=[0-9]+ wake_max=[0-9]+ tick_n=[0-9]+ tick_avg=[0-9]+ tick_max=[0-9]+ switches=[0-9]+' \
 		--expect-cpu-lines
 
-# Phase 8 RT: ordering/FIFO/RR, immediate wakeup, PI (single and cross-CPU),
-# and RT FIFO high-res performance (the phase 8a fair baseline is test-perf).
+# 阶段 8 RT：排序/FIFO/RR、立即唤醒、PI（单核与跨核），
+# 以及 RT FIFO 高精度性能（阶段 8a 的 fair 基线是 test-perf）。
 test-rt:
 	$(MAKE) --no-print-directory test-rt-order SMP=1
 	$(MAKE) --no-print-directory test-rt-wake SMP=1
@@ -388,8 +387,8 @@ test-rt:
 	$(MAKE) --no-print-directory test-rt-perf SMP=1
 	$(MAKE) --no-print-directory test-rt-perf SMP=4
 
-# Task lifecycle: entry-return/task_exit -> DEAD, blocking task_join, and
-# static-slot reclaim.  Runs on one CPU and with a cross-CPU joiner.
+# 任务生命周期：入口返回/task_exit -> DEAD、阻塞式 task_join 与
+# 静态槽回收。既有单 CPU 运行，也有跨 CPU 的 join 者。
 test-task-exit: $(KERNEL_BIN)
 	python3 tests/qemu_harness.py \
 		--qemu "$(QEMU)" \
@@ -414,7 +413,7 @@ test-task-exit-matrix:
 	$(MAKE) --no-print-directory test-task-exit SMP=1
 	$(MAKE) --no-print-directory test-task-exit SMP=4
 
-# Review regression: timed-wait timeout must survive BLOCKED CPU migration.
+# 审查回归：定时等待的超时必须能经受 BLOCKED 状态下的 CPU 迁移。
 test-review-timeout: $(KERNEL_BIN)
 	@test "$(SMP)" -ge 2 || { echo "test-review-timeout requires SMP>=2"; exit 1; }
 	python3 tests/qemu_harness.py \
@@ -433,7 +432,7 @@ test-review-timeout: $(KERNEL_BIN)
 		--expect "TEST PASS: review-timeout-timeout" \
 		--expect-cpu-lines
 
-# Review coverage: RT/PI/waiter/idle/lifecycle affinity guards.
+# 审查覆盖：RT/PI/等待者/idle/生命周期的亲和性守卫。
 test-review-affinity: $(KERNEL_BIN)
 	@test "$(SMP)" -ge 2 || { echo "test-review-affinity requires SMP>=2"; exit 1; }
 	python3 tests/qemu_harness.py \
@@ -456,7 +455,7 @@ test-review-affinity: $(KERNEL_BIN)
 		--expect "TEST PASS: review-affinity-pre-enqueue" \
 		--expect-cpu-lines
 
-# Review coverage: wait-queue and mutex edge semantics.
+# 审查覆盖：等待队列与互斥锁的边界语义。
 test-review-wait: $(KERNEL_BIN)
 	@test "$(SMP)" -eq 1 || { echo "test-review-wait requires SMP=1"; exit 1; }
 	python3 tests/qemu_harness.py \
@@ -479,7 +478,7 @@ test-review-wait: $(KERNEL_BIN)
 		--expect "TEST PASS: review-wait-one-signal-all" \
 		--expect-cpu-lines
 
-# Review coverage: TSC conversion and hrtimer edge semantics.
+# 审查覆盖：TSC 转换与 hrtimer 边界语义。
 test-review-timebase: $(KERNEL_BIN)
 	@test "$(SMP)" -eq 1 || { echo "test-review-timebase requires SMP=1"; exit 1; }
 	python3 tests/qemu_harness.py \
@@ -501,7 +500,7 @@ test-review-timebase: $(KERNEL_BIN)
 		--expect "TEST PASS: review-hrtimer-same-deadline" \
 		--expect-cpu-lines
 
-# Review coverage: lifecycle concurrency, claim race and pool exhaustion.
+# 审查覆盖：生命周期并发、认领竞争与任务池耗尽。
 test-review-lifecycle: $(KERNEL_BIN)
 	@test "$(SMP)" -ge 4 || { echo "test-review-lifecycle requires SMP>=4"; exit 1; }
 	python3 tests/qemu_harness.py \
@@ -521,7 +520,7 @@ test-review-lifecycle: $(KERNEL_BIN)
 		--expect "TEST PASS: review-lifecycle-status-min" \
 		--expect-cpu-lines
 
-# Review coverage: dynamic fair weight and vruntime floor clamping.
+# 审查覆盖：动态 fair 权重与 vruntime 下限钳制。
 test-review-fair: $(KERNEL_BIN)
 	@test "$(SMP)" -eq 1 || { echo "test-review-fair requires SMP=1"; exit 1; }
 	python3 tests/qemu_harness.py \
@@ -538,7 +537,7 @@ test-review-fair: $(KERNEL_BIN)
 		--expect "TEST PASS: review-weight-bounds" \
 		--expect-cpu-lines
 
-# Review coverage: rt_mutex handoff/boost and RR owner PI behavior.
+# 审查覆盖：rt_mutex 交接/提升与 RR 持有者的 PI 行为。
 test-review-rt: $(KERNEL_BIN)
 	@test "$(SMP)" -eq 1 || { echo "test-review-rt requires SMP=1"; exit 1; }
 	python3 tests/qemu_harness.py \
@@ -559,7 +558,7 @@ test-review-rt: $(KERNEL_BIN)
 		--expect "TEST PASS: review-rt" \
 		--expect-cpu-lines
 
-# Review stress: affinity changes racing enqueue/wake.
+# 审查压力：亲和性变更与入队/唤醒竞争。
 test-review-races: $(KERNEL_BIN)
 	@test "$(SMP)" -ge 4 || { echo "test-review-races requires SMP>=4"; exit 1; }
 	python3 tests/qemu_harness.py \
@@ -575,7 +574,7 @@ test-review-races: $(KERNEL_BIN)
 		--expect "TEST PASS: review-races" \
 		--expect-cpu-lines
 
-# Review coverage: helper primitives, nested preemption, traps and printf.
+# 审查覆盖：辅助原语、嵌套抢占、trap 与 printf。
 test-review-core: $(KERNEL_BIN)
 	@test "$(SMP)" -eq 1 || { echo "test-review-core requires SMP=1"; exit 1; }
 	python3 tests/qemu_harness.py \
@@ -596,7 +595,7 @@ test-review-core: $(KERNEL_BIN)
 		--expect "TEST PASS: review-core" \
 		--expect-cpu-lines
 
-# Review coverage: pure helper unit tests.
+# 审查覆盖：纯辅助函数单元测试。
 test-review-units: $(KERNEL_BIN)
 	@test "$(SMP)" -eq 1 || { echo "test-review-units requires SMP=1"; exit 1; }
 	python3 tests/qemu_harness.py \
@@ -634,8 +633,8 @@ test-phase7:
 	$(MAKE) --no-print-directory test-balance-stress SMP=4
 	$(MAKE) --no-print-directory test-balance-stress SMP=8
 
-# Phase 2 context-switch selftest.  Its task pool/boot task are single-CPU;
-# use the default SMP=1 build.
+# 阶段 2 上下文切换自测。其任务池/启动任务均为单 CPU；
+# 请使用默认的 SMP=1 构建。
 test-phase2: $(KERNEL_BIN)
 	@test "$(SMP)" = "1" || { echo "test-phase2 requires SMP=1"; exit 1; }
 	python3 tests/qemu_harness.py \
@@ -653,8 +652,8 @@ test-phase2: $(KERNEL_BIN)
 		--expect "TEST PASS: task-switch" \
 		--expect-cpu-lines
 
-# Phase 3 cooperative scheduler selftest.  The per-CPU current/runqueue/idle
-# fields are still a single-CPU test this stage; use the default SMP=1 build.
+# 阶段 3 协作式调度器自测。本阶段的每核 current/runqueue/idle
+# 字段仍只做单 CPU 测试；请使用默认的 SMP=1 构建。
 test-phase3: $(KERNEL_BIN)
 	@test "$(SMP)" = "1" || { echo "test-phase3 requires SMP=1"; exit 1; }
 	python3 tests/qemu_harness.py \

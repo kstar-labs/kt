@@ -15,12 +15,11 @@
 #include "types.h"
 
 /*
- * Review regression: a timed wait_queue waiter that is migrated while blocked
- * and then woken with a false condition must preserve the remaining timeout
- * in the new CPU's tick domain.  Both an explicit task_set_affinity() move
- * and a wake-placement move after unpinning are covered.  The BSP
- * deliberately starts its timer later than the AP so the two tick counters
- * have a large, deterministic offset.
+ * 评审回归：一个带超时的 wait_queue 等待者在阻塞期间被迁移，随后在条件
+ * 仍为假时被唤醒，它必须在新 CPU 的 tick 域中保留剩余超时。用例同时覆盖
+ * 显式 task_set_affinity() 迁移，以及解除绑定后经唤醒放置发生的迁移。
+ * BSP 故意晚于 AP 启动定时器，使两个 tick 计数器之间存在较大且确定的
+ * 偏移。
  */
 #define RTO_WORKER_CPU            1U
 #define RTO_BSP_TIMER_DELAY_MS    500U
@@ -158,16 +157,15 @@ static void rto_check_deadline(struct task *worker)
                    tick_offset, RTO_TIMEOUT_TICKS, remaining);
 
     /*
-     * Constructing the bug requires CPU1's tick domain to be well ahead of
-     * CPU0's; otherwise the stale old-domain deadline happens to look valid.
+     * 构造该 bug 需要 CPU1 的 tick 域明显领先于 CPU0；
+     * 否则旧域中过期的 deadline 恰好看起来仍然有效。
      */
     if (tick_offset <= RTO_TIMEOUT_TICKS)
         panic("review-timeout: tick offset too small (%u)", tick_offset);
 
     /*
-     * A correct re-sleep keeps at most the original timeout.  The buggy
-     * implementation stores CPU1's old absolute deadline into CPU0's sleepq,
-     * making remaining bigger by the tick-domain offset.
+     * 正确的重新睡眠最多只保留原始超时。有缺陷的实现会把 CPU1 的旧绝对
+     * deadline 存入 CPU0 的 sleepq，使剩余时间多出一个 tick 域偏移。
      */
     if (remaining > RTO_TIMEOUT_TICKS + 5U)
         panic("review-timeout: migrated waiter kept stale timeout "
@@ -203,8 +201,8 @@ static void rto_controller_entry(void *arg)
     wait_queue_init(&ctx->waitq);
 
     /*
-     * Scenario 1: explicitly migrate the blocked timed waiter with
-     * task_set_affinity(), then wake it with a still-false condition.
+     * 场景 1：用 task_set_affinity() 显式迁移阻塞中的带超时等待者，
+     * 然后在条件仍为假时唤醒它。
      */
     rto_reset_child_state(ctx);
     worker = rto_spawn_worker(ctx);
@@ -219,9 +217,9 @@ static void rto_controller_entry(void *arg)
     console_write("TEST PASS: review-timeout-migration\n");
 
     /*
-     * Scenario 2: leave the blocked waiter on CPU1 but unpin it.  The early
-     * wake then goes through sched_unblock()'s wake-placement path, which
-     * moves it to CPU0 and must also rebase the local timeout.
+     * 场景 2：让阻塞的等待者留在 CPU1，但解除其绑定。随后的提前唤醒会走
+     * sched_unblock() 的唤醒放置路径，将其迁移到 CPU0，并且也必须重新
+     * 换算本地超时。
      */
     rto_reset_child_state(ctx);
     worker = rto_spawn_worker(ctx);
@@ -239,9 +237,9 @@ static void rto_controller_entry(void *arg)
     console_write("TEST PASS: review-timeout-wake-placement\n");
 
     /*
-     * Scenario 3: migrate a timed waiter but do not signal it.  It must
-     * still expire its remaining timeout in the target CPU's tick domain
-     * (not return early and not wait for the old CPU's much larger offset).
+     * 场景 3：迁移带超时的等待者但不发送信号。它仍然必须在目标 CPU 的
+     * tick 域中到期其剩余超时（既不提前返回，也不等待旧 CPU 那大得多的
+     * 偏移）。
      */
     rto_reset_child_state(ctx);
     worker = rto_spawn_worker(ctx);
@@ -285,8 +283,8 @@ NORETURN void selftest_review_timeout(void)
     sched_init(&task_boot);
 
     /*
-     * AP1's timer is already running.  Delay BSP timer startup so CPU1's
-     * absolute tick domain is ahead by a known amount.
+     * AP1 的定时器已经在运行。延迟 BSP 定时器启动，
+     * 使 CPU1 的绝对 tick 域领先一个已知量。
      */
     arch_delay_ms(RTO_BSP_TIMER_DELAY_MS);
     timer_start();

@@ -19,14 +19,14 @@ NORETURN void kernel_main(uint32_t magic, uint32_t info_phys)
     console_init();
 
     /*
-     * Per-CPU addressing must exist before console locking can consult
-     * this_cpu() and before the IDT handler can use it.
+     * 在 console 锁能够查询 this_cpu() 之前，以及在 IDT 处理程序
+     * 能够使用它之前，必须先建立 per-CPU 寻址。
      */
     cpu_init_local(0);
     console_write("\n[task-lab] x86_64 BSP: entered C\n");
     idt_init();
 
-    /* The loader contract: magic in EAX, info pointer in EBX (kept by boot.S). */
+    /* 加载器约定：magic 在 EAX，信息指针在 EBX（由 boot.S 保存）。 */
     if (magic != MULTIBOOT_BOOTLOADER_MAGIC)
         panic("bad multiboot magic 0x%x (info=0x%x)", magic, info_phys);
     if (info_phys == 0U)
@@ -91,7 +91,7 @@ NORETURN void kernel_main(uint32_t magic, uint32_t info_phys)
     bool balance_selftest =
         str_contains(cmdline, "selftest=balance") && !balance_stress_selftest;
 
-    /* Phase 2/3/4/5/6 and fair selftests are deliberately single-CPU. */
+    /* 阶段 2/3/4/5/6 与 fair 自测刻意限定为单 CPU。 */
     if (phase2_selftest && CONFIG_SMP_CPUS != 1U)
         panic("task-switch selftest requires SMP=1");
     if (phase3_selftest && CONFIG_SMP_CPUS != 1U)
@@ -140,10 +140,9 @@ NORETURN void kernel_main(uint32_t magic, uint32_t info_phys)
         panic("balance-stress selftest requires SMP>=4");
 
     /*
-     * Single-core selftests (and the CPU0-only perf benchmark) keep APs on
-     * the phase 1a direct idle loop.  Normal multi-core boots and the SMP
-     * bridge start a scheduler, idle task and LAPIC timer on every AP before
-     * it reports online.
+     * 单核自测（以及仅测 CPU0 的 perf 基准）让 AP 停留在阶段 1a 的
+     * 直接 idle 循环中。正常多核启动与 SMP 桥接会在每个 AP 报告
+     * 上线前，为其启动调度器、idle 任务和 LAPIC 定时器。
      */
     bool single_cpu_selftest = phase1a_selftest || phase2_selftest ||
                                phase3_selftest || phase4_selftest ||
@@ -240,22 +239,22 @@ NORETURN void kernel_main(uint32_t magic, uint32_t info_phys)
     }
 
     if (phase1a_selftest) {
-        /* BSP runs the phase 1a acceptance checks once all APs are online. */
+        /* 所有 AP 上线后，BSP 运行阶段 1a 验收检查。 */
         selftest_phase1a();
 
         /*
-         * The PASS line is printed only after the loader contract checks
-         * above succeeded and the serial console produced the boot transcript.
+         * 只有在上述加载器约定检查通过、且串口 console 已经
+         * 输出启动记录之后，才打印 PASS 行。
          */
         console_write("TEST PASS: boot-serial\n");
         platform_exit(PLATFORM_EXIT_PASS);
     }
 
     /*
-     * Normal BSP idle path: CPU0's boot task becomes the scheduler's
-     * per-CPU idle task, the LAPIC timer starts, and the idle loop owns the
-     * CPU while no runnable task exists.  APs already have their own
-     * scheduler, AP idle task and LAPIC timer from cpu_ap_entry().
+     * 正常 BSP idle 路径：CPU0 的启动任务成为调度器的每核 idle
+     * 任务，LAPIC 定时器启动，在没有可运行任务时由 idle 循环
+     * 占有 CPU。AP 已经在 cpu_ap_entry() 中拥有各自的调度器、
+     * AP idle 任务和 LAPIC 定时器。
      */
     task_init_boot();
     sched_init(&task_boot);

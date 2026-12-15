@@ -1,18 +1,18 @@
 /*
- * Low-memory AP trampoline.
+ * AP 低地址 trampoline。
  *
- * The blob is copied to AP_TRAMPOLINE_PHYS and entered by SIPI in real
- * mode at CS:IP = (vector << 8):0.  It:
- *   1. sets up a temporary 16-bit stack at the top of the low page;
- *   2. loads its own temporary GDT from the copied blob;
- *   3. enters 32-bit protected mode, enables PAE, loads the kernel PML4,
- *      enables LME and paging;
- *   4. enters 64-bit long mode, loads the kernel GDT, switches to the
- *      per-CPU stack from the mailbox, and calls cpu_ap_entry(index).
+ * 该二进制块会被复制到 AP_TRAMPOLINE_PHYS，由 SIPI 在实模式下以
+ * CS:IP = (vector << 8):0 进入。它：
+ *   1. 在低地址页顶部建立临时 16 位栈；
+ *   2. 从复制过去的块中加载自己的临时 GDT；
+ *   3. 进入 32 位保护模式，启用 PAE，加载内核 PML4，
+ *      启用 LME 与分页；
+ *   4. 进入 64 位长模式，加载内核 GDT，切换到 mailbox 中的
+ *      每核栈，并调用 cpu_ap_entry(index)。
  *
- * References to kernel symbols are absolute (the blob's own labels are
- * only used through AP_TRAMPOLINE_PHYS-relative constants), so copying
- * the blob to 0x7000 is safe.  The trampoline must fit in 4 KiB.
+ * 对内核符号的引用都是绝对地址（块自身的标签只通过相对于
+ * AP_TRAMPOLINE_PHYS 的常量使用），因此把该块复制到 0x7000
+ * 是安全的。trampoline 必须能放进 4 KiB。
  */
 
 #include "arch/x86_64/ap_boot.h"
@@ -123,9 +123,9 @@ ap_long64:
 .balign 8
 ap_gdt:
     .quad 0x0000000000000000
-    .quad 0x00cf9b000000ffff /* 0x08: 32-bit code */
-    .quad 0x00af9b000000ffff /* 0x10: 64-bit code */
-    .quad 0x00cf93000000ffff /* 0x18: data */
+    .quad 0x00cf9b000000ffff /* 0x08：32 位代码 */
+    .quad 0x00af9b000000ffff /* 0x10：64 位代码 */
+    .quad 0x00cf93000000ffff /* 0x18：数据 */
 ap_gdt_end:
 
 ap_gdt_desc:

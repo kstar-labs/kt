@@ -242,13 +242,13 @@ static void rtms_controller_entry(void *arg)
     if (ctx->l == NULL || ctx->h == NULL || ctx->med == NULL)
         panic("rt-mutex-smp: task pool exhausted");
 
-    /* L locks the mutex on CPU1 and then sleeps on the gate while holding it. */
+    /* L 在 CPU1 上锁住 mutex，然后持有它睡在 gate 上。 */
     sched_enqueue(ctx->l);
     rtms_wait(&ctx->l_ready_wq, &ctx->l_ready, "L lock");
     if (ctx->mutex.owner != ctx->l)
         panic("rt-mutex-smp: L does not own mutex");
 
-    /* H on CPU2 blocks on the mutex and must raise L, which is blocked. */
+    /* CPU2 上的 H 阻塞在 mutex 上，必须提升已阻塞的 L。 */
     sched_enqueue(ctx->h);
     {
         uint32_t start = atomic_load_acquire_u32(&this_cpu()->timer_ticks);
@@ -263,7 +263,7 @@ static void rtms_controller_entry(void *arg)
     rtms_wait_pi(ctx->l, RTMS_H_PRIO);
     rtms_wait_blocked(ctx->l);
 
-    /* A lower RT hog on CPU1 must not prevent the inherited owner from running. */
+    /* CPU1 上优先级更低的 RT 忙循环任务不得阻止已继承优先级的持有者运行。 */
     sched_enqueue(ctx->med);
     rtms_wait_medium_started();
 

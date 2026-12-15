@@ -22,14 +22,14 @@ void arch_task_init_context(struct task *task)
     sp = (uint64_t *)task->stack_high;
 
     /*
-     * This order is the exact reverse of the pushes in
-     * arch_context_switch(), plus the return address that `ret` consumes:
-     *   r15, r14, r13, r12, rbx, rbp, return-address
+     * 该顺序与 arch_context_switch() 中的压栈顺序完全相反，
+     * 再加上 `ret` 会弹出的返回地址：
+     *   r15, r14, r13, r12, rbx, rbp, 返回地址
      */
-    *--sp = (uint64_t)(uintptr_t)task_entry_trampoline; /* return address */
+    *--sp = (uint64_t)(uintptr_t)task_entry_trampoline; /* 返回地址 */
     *--sp = 0U;                                        /* rbp */
     *--sp = 0U;                                        /* rbx */
-    *--sp = (uint64_t)(uintptr_t)task;                  /* r12: task pointer */
+    *--sp = (uint64_t)(uintptr_t)task;                  /* r12：任务指针 */
     *--sp = 0U;                                        /* r13 */
     *--sp = 0U;                                        /* r14 */
     *--sp = 0U;                                        /* r15 */

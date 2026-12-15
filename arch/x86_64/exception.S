@@ -1,10 +1,9 @@
 /*
- * x86_64 trap entry stubs and the shared IDT handler prologue.
+ * x86_64 trap 入口桩与共享 IDT 处理程序序言。
  *
- * Every vector has a stub.  Exceptions that push an error code use
- * ISR_ERR; all others push a dummy 0 first.  The shared entry then saves
- * GPRs in the order expected by struct trap_frame (include/trap.h), calls
- * trap_dispatch() and returns with IRETQ.
+ * 每个向量都有一个桩。会压入错误码的异常使用 ISR_ERR；其余异常
+ * 先压入一个占位 0。共享入口随后按 struct trap_frame（include/trap.h）
+ * 期望的顺序保存 GPR，调用 trap_dispatch()，并用 IRETQ 返回。
  */
 
 .section .text
@@ -13,8 +12,8 @@
 .extern trap_return_check
 
 /*
- * Error-code vectors: #DF(8), #TS(10), #NP(11), #SS(12), #GP(13),
- * #PF(14), #AC(17), #CP(21), #VC(29), #SX(30).
+ * 带错误码的向量：#DF(8)、#TS(10)、#NP(11)、#SS(12)、#GP(13)、
+ * #PF(14)、#AC(17)、#CP(21)、#VC(29)、#SX(30)。
  */
 .altmacro
 .macro gen_stub n
@@ -58,7 +57,7 @@ isr_stub_table:
 .globl isr_common
 .type isr_common, @function
 isr_common:
-    /* Push GPRs so the resulting layout matches struct trap_frame. */
+    /* 压入 GPR，使最终布局与 struct trap_frame 一致。 */
     pushq %rax
     pushq %rbx
     pushq %rcx
@@ -76,9 +75,9 @@ isr_common:
     pushq %r15
 
     /*
-     * The C handler expects a 16-byte aligned stack.  Save the untrimmed
-     * frame pointer in RBP (callee-saved), align down, call, then restore.
-     * The interrupted RBP itself is already saved in the trap frame.
+     * C 处理程序期望栈按 16 字节对齐。把对齐前的栈指针（帧指针）保存
+     * 到 RBP（callee-saved），向下对齐、调用，然后恢复。被中断的
+     * RBP 本身已经保存在 trap frame 中。
      */
     movq %rsp, %rbp
     andq $-16, %rsp
@@ -86,10 +85,10 @@ isr_common:
     call trap_dispatch
 
     /*
-     * Trap-return scheduling hook.  The timer ISR only sets need_resched;
-     * this runs after the handler returns and before the trap frame is
-     * unwound.  A context switch here leaves the trap frame on the task's
-     * stack and resumes at the instruction after this call.
+     * trap 返回时的调度挂钩。定时器 ISR 只设置 need_resched；
+     * 这里在处理程序返回后、trap frame 退栈前执行。此处若发生
+     * 上下文切换，trap frame 会留在任务的栈上，恢复时从本次
+     * 调用的下一条指令继续。
      */
     call trap_return_check
     movq %rbp, %rsp
@@ -110,7 +109,7 @@ isr_common:
     popq %rbx
     popq %rax
 
-    /* Drop the vector number and error code pushed by the stub/CPU. */
+    /* 丢弃桩/CPU 压入的向量号和错误码。 */
     addq $16, %rsp
     iretq
 

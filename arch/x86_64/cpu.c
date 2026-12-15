@@ -23,9 +23,9 @@ struct cpu cpus[MAX_CPUS];
 static uint32_t ap_scheduler_enabled;
 
 /*
- * APs use slots 1..CONFIG_SMP_CPUS-1; slot 0 is unused because the BSP
- * still runs on the boot stack.  The BSP's stack is the per-CPU stack for
- * CPU0 for now; task stacks arrive in phase 2.
+ * AP 使用槽位 1..CONFIG_SMP_CPUS-1；槽位 0 不使用，因为 BSP
+ * 仍运行在启动栈上。目前 BSP 的栈就是 CPU0 的每核栈；
+ * 任务栈将在阶段 2 引入。
  */
 static uint8_t ap_stacks[CONFIG_SMP_CPUS][AP_STACK_SIZE] ALIGNED(16);
 
@@ -78,14 +78,14 @@ void cpu_init_bsp(void)
     me->apic_id = lapic_id();
 
     /*
-     * Calibrate the TSC before the LAPIC timer.  The PIT is a global
-     * resource, so both calibrations happen once on the BSP before APs.
+     * 在 LAPIC 定时器之前标定 TSC。PIT 是全局资源，因此两次
+     * 标定都在 AP 启动前于 BSP 上各做一次。
      */
     time_init_bsp();
 
     /*
-     * TSC-deadline one-shot mode uses the absolute TSC and does not need
-     * LAPIC counter calibration.  Keep the periodic fallback calibrated.
+     * TSC-deadline one-shot 模式使用绝对 TSC，不需要标定 LAPIC
+     * 计数器。周期模式回退路径仍需保持已标定状态。
      */
     if (!hrtimer_available())
         lapic_timer_calibrate(TIMER_TICK_HZ);
@@ -114,7 +114,7 @@ NORETURN void cpu_ap_entry(uint32_t cpu_index)
     if (cpu_index == 0U || cpu_index >= CONFIG_SMP_CPUS)
         panic("invalid AP cpu index %u", cpu_index);
 
-    /* GS base first, then the shared IDT, then this CPU's LAPIC. */
+    /* 先设置 GS 基址，再加载共享 IDT，最后初始化本核 LAPIC。 */
     cpu_init_local(cpu_index);
     idt_load();
     lapic_init();

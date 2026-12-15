@@ -17,12 +17,12 @@
 #include "waitqueue.h"
 
 /*
- * Review coverage for rt_mutex details not exercised by the phase-8 tests:
- *   - trylock fails while another task owns the mutex;
- *   - waiters are handed off in effective-priority order, and each new
- *     owner inherits from the waiters that remain;
- *   - an RR owner raised above its base priority behaves as FIFO while
- *     boosted, keeps its RR slice, and returns to RR afterward.
+ * 补充审查覆盖：阶段 8 的测试未涉及的 rt_mutex 细节：
+ *   - 其他任务持有互斥体时，trylock 失败；
+ *   - 互斥体按有效优先级顺序移交给等待者，每个新持有者都会从仍然排队的
+ *     等待者那里继承优先级；
+ *   - 一个被提升到高于基础优先级的 RR 持有者，在提升期间按 FIFO 方式运行，
+ *     保留自己的 RR 时间片，并在提升结束后恢复为 RR。
  */
 #define RX_MULTI_HIGH_PRIO 80U
 #define RX_MULTI_MID_PRIO  60U

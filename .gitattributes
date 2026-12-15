@@ -1,2 +1,2 @@
-# Serial logs are captured verbatim (COM1 emits CR/LF); keep bytes untouched.
+# 串口日志按原样捕获（COM1 输出 CR/LF）；请保持字节不变。
 logs/*.log -text

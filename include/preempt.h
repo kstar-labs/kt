@@ -4,23 +4,21 @@
 #include "types.h"
 
 /*
- * Phase 5 preemption control.
+ * 阶段 5 的抢占控制。
  *
- * preempt_count lives in struct task (not per-CPU): it must follow the task
- * across switches.  While count > 0, timer IRQs still occur but trap-return
- * preemption is suppressed.  When the count reaches zero, preempt_enable()
- * consumes a pending need_resched if IF is already enabled; when an irqsave
- * lock is released, IF is restored afterwards and the pending timer IRQ is
- * consumed by the trap-return hook instead.
+ * preempt_count 位于 struct task 中（不是每 CPU）：它必须随任务跨切换保留。
+ * 当 count > 0 时，定时器 IRQ 仍会发生，但 trap 返回时的抢占被抑制。当 count
+ * 归零时，若 IF 已经使能，preempt_enable() 会消费待处理的 need_resched；当释放
+ * irqsave 锁时，IF 会在之后恢复，而待处理的定时器 IRQ 则由 trap 返回钩子消费。
  *
- * Before the scheduler has a current task (early boot), preempt_disable()
- * has no task to account against and is a no-op.
+ * 在调度器拥有 current 任务之前（早期启动阶段），preempt_disable() 没有任务
+ * 可供记录，因此是空操作。
  */
 void preempt_disable(void);
 void preempt_enable(void);
 
-/* True when the current CPU is not in IRQ context and the current task has
- * preempt_count == 0 (or no current task exists yet). */
+/* 当当前 CPU 不在 IRQ 上下文，且当前任务的 preempt_count == 0（或尚无 current
+ * 任务）时返回 true。 */
 bool preemptible(void);
 
 #endif /* TASK_LAB_PREEMPT_H */

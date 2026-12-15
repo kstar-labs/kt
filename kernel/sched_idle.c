@@ -5,8 +5,8 @@
 #include "task.h"
 
 /*
- * Idle class: the per-CPU idle task is never queued.  It is the final
- * fallback when no higher-priority class has a runnable task.
+ * idle 类：每个 CPU 的 idle 任务从不入队。它是没有更高优先级类
+ * 可运行任务时的最终兜底。
  */
 static void idle_enqueue(struct cpu *cpu, struct task *task)
 {

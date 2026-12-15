@@ -5,10 +5,9 @@
 #include "types.h"
 
 /*
- * Spinlock object.  IRQ flags are deliberately NOT part of the lock:
- * with irqsave they are saved in a caller-local variable, so matching one
- * CPU's unlock with another CPU's saved flags is impossible.  The lock word
- * is the only member.
+ * 自旋锁对象。IRQ 标志刻意不放在锁内：使用 irqsave 时，标志保存在调用者
+ * 的局部变量中，因此不可能把某个 CPU 的 unlock 与另一个 CPU 保存的标志错误
+ * 配对。锁字段是唯一成员。
  */
 typedef struct spinlock {
     uint32_t lock;

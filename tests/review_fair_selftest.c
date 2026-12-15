@@ -15,12 +15,10 @@
 #include "types.h"
 
 /*
- * Review coverage for fair scheduling behavior that the existing selftests
- * do not exercise:
- *   - changing a runnable task's weight while both hogs are alive changes
- *     the subsequent CPU share;
- *   - a newly enqueued task's vruntime is clamped to the CPU's runnable
- *     fair-vruntime floor instead of inheriting an old low value.
+ * 补充审查覆盖：现有自测未涉及的 fair 调度行为：
+ *   - 两个 hog 都存活时修改某个可运行任务的权重，会改变后续的 CPU 份额；
+ *   - 新入队任务的 vruntime 会被钳制到该 CPU 可运行 fair 任务的 vruntime
+ *     下限，而不是沿用旧的较低值。
  */
 #define RF_WINDOW_TICKS 120U
 #define RF_WARMUP_TICKS 20U

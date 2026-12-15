@@ -2,8 +2,8 @@
 #define TASK_LAB_ARG_H
 
 /*
- * <stdarg.h> is unavailable under -nostdinc.  These are the compiler's
- * builtins, which is exactly what the real stdarg.h wraps.
+ * -nostdinc 下无法使用 <stdarg.h>。这些是编译器的内建接口，真正的
+ * stdarg.h 包装的也正是它们。
  */
 typedef __builtin_va_list va_list;
 

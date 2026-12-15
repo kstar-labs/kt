@@ -14,8 +14,8 @@
 #include "types.h"
 
 /*
- * Unit-level review checks for pure helper functions.  These run on the BSP
- * before any scheduler/task setup is required.
+ * 针对纯辅助函数的单元级评审检查。这些检查在 BSP 上运行，
+ * 无需先进行任何调度器/任务设置。
  */
 struct ru_box {
     uint32_t guard_before;

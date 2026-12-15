@@ -1,23 +1,23 @@
 /*
- * x86_64 BSP bootstrap for QEMU's Multiboot1 loader.
+ * QEMU Multiboot1 加载器使用的 x86_64 BSP 引导代码。
  *
- * Boot protocol (Multiboot1, address fields enabled):
- *   - QEMU enters here in 32-bit protected mode with paging off.
- *   - The image is loaded at its physical link address, 0x00200000.
- *   - We build flat GDT + identity page tables, enter long mode, clear
- *     BSS, then call kernel_main(magic, info_phys).
+ * 引导协议（Multiboot1，启用地址字段）：
+ *   - QEMU 以 32 位保护模式进入此处，此时分页关闭。
+ *   - 镜像被加载到其物理链接地址 0x00200000。
+ *   - 我们建立平坦 GDT 与恒等页表，进入长模式，清零 BSS，
+ *     然后调用 kernel_main(magic, info_phys)。
  *
- * Invariants established before C runs:
- *   - identity mapping: 0..1 GiB RAM at 2 MiB pages (P|RW|PS),
- *     LAPIC and IOAPIC 2 MiB windows mapped uncached;
- *   - IF=0, DF=0 at entry; later init enables interrupts only after the
- *     IDT and per-CPU state are ready;
- *   - MSR/AVX/SIMD instructions are never used (built with -mno-sse etc.);
- *   - boot stack is 16 KiB and 16-byte aligned at the call site.
+ * 进入 C 代码前建立的不变量：
+ *   - 恒等映射：0..1 GiB RAM 使用 2 MiB 页（P|RW|PS），
+ *     LAPIC 与 IOAPIC 的 2 MiB 窗口映射为 uncached；
+ *   - 入口时 IF=0、DF=0；后续初始化只有在 IDT 与 per-CPU
+ *     状态就绪后才开启中断；
+ *   - 绝不使用 MSR/AVX/SIMD 指令（以 -mno-sse 等选项编译）；
+ *   - 启动栈为 16 KiB，在调用点处 16 字节对齐。
  */
 
 .set MB_MAGIC,      0x1BADB002
-.set MB_FLAGS,      0x00010002   /* bit1: memory info, bit16: address fields */
+.set MB_FLAGS,      0x00010002   /* bit1：内存信息，bit16：地址字段 */
 .set MB_CHECKSUM,   -(MB_MAGIC + MB_FLAGS)
 
 .set CR0_PE,        0x00000001
@@ -33,8 +33,8 @@
 .set EFER_LME,      0x00000100
 
 /*
- * .text.boot is the first section of the first LOAD segment, so the
- * Multiboot header sits at file offset 0 of the raw binary.
+ * .text.boot 是第一个 LOAD 段中的第一个节，因此 Multiboot 头
+ * 位于裸二进制的文件偏移 0。
  */
 .section .text.boot, "ax", @progbits
 .code32
@@ -44,11 +44,11 @@ multiboot_header:
     .long MB_MAGIC
     .long MB_FLAGS
     .long MB_CHECKSUM
-    .long multiboot_header     /* physical address of this header */
-    .long _skernel             /* physical load address */
-    .long _edata               /* physical end of loaded data */
-    .long _ebss                /* physical end of BSS */
-    .long _start               /* physical entry address */
+    .long multiboot_header     /* 本头的物理地址 */
+    .long _skernel             /* 物理加载地址 */
+    .long _edata               /* 已加载数据的物理末尾 */
+    .long _ebss                /* BSS 的物理末尾 */
+    .long _start               /* 物理入口地址 */
 
 .globl _start
 .type _start, @function
@@ -66,7 +66,7 @@ _start:
     movw %ax, %ss
     movl $boot_stack_top, %esp
 
-    /* PAE must be set before CR3 is loaded with a long-mode root table. */
+    /* 在向 CR3 加载长模式根页表之前，必须先设置 PAE。 */
     movl %cr4, %eax
     orl $CR4_PAE, %eax
     movl %eax, %cr4
@@ -74,7 +74,7 @@ _start:
     movl $boot_pml4, %eax
     movl %eax, %cr3
 
-    /* IA32_EFER.LME = 1; paging is not enabled until CR0.PG below. */
+    /* IA32_EFER.LME = 1；分页要到下面设置 CR0.PG 时才开启。 */
     movl $EFER_MSR, %ecx
     rdmsr
     orl $EFER_LME, %eax
@@ -85,7 +85,7 @@ _start:
     andl $~(CR0_EM | CR0_TS | CR0_CD | CR0_NW), %eax
     movl %eax, %cr0
 
-    /* 64-bit code segment selector 0x10.  Paging is now on. */
+    /* 64 位代码段选择子 0x10。此时分页已开启。 */
     ljmp $0x10, $boot64_entry
 
 .code64
@@ -97,22 +97,22 @@ boot64_entry:
     movw %ax, %gs
     movw %ax, %ss
 
-    /* The 32-bit GDTR base is fine for low identity execution, but a
-     * 64-bit GDTR is required before leaving this low mapping. */
+    /* 32 位 GDTR 基址在低地址恒等执行时够用，但离开这段
+     * 低地址映射之前必须换成 64 位 GDTR。 */
     lgdt boot_gdtr64(%rip)
 
-    /* Clear BSS.  The rep stosq touches no stack, so it is safe that the
-     * boot stack itself lives inside the cleared range. */
+    /* 清零 BSS。rep stosq 不触碰栈，因此启动栈本身位于
+     * 被清零范围内也是安全的。 */
     lea boot_stack_top(%rip), %rsp
     cld
     lea __bss_start(%rip), %rdi
     lea __bss_end(%rip), %rcx
     subq %rdi, %rcx
-    shrq $3, %rcx             /* rep stosq counts qwords, not bytes */
+    shrq $3, %rcx             /* rep stosq 按 qword 计数，而不是按字节 */
     xorl %eax, %eax
     rep stosq
 
-    /* Re-establish the stack after BSS was cleared and load the arguments. */
+    /* BSS 清零后重新建立栈，并加载参数。 */
     lea boot_stack_top(%rip), %rsp
     xorl %ebp, %ebp
     movl saved_magic(%rip), %edi
@@ -125,9 +125,8 @@ boot64_entry:
     jmp .Lhang
 
 /*
- * Boot data: writable, part of the loaded image (not BSS).
- * Addresses in the page tables rely on the identity mapping: physical
- * addresses are the link addresses.
+ * 引导数据：可写，属于已加载镜像的一部分（不是 BSS）。
+ * 页表中的地址依赖恒等映射：物理地址就是链接地址。
  */
 .section .data.boot, "aw", @progbits
 
@@ -139,10 +138,10 @@ saved_info:
 
 .balign 16
 boot_gdt:
-    .quad 0x0000000000000000   /* 0x00: null */
-    .quad 0x00cf9b000000ffff   /* 0x08: 32-bit code, flat */
-    .quad 0x00af9b000000ffff   /* 0x10: 64-bit code, flat */
-    .quad 0x00cf93000000ffff   /* 0x18: data, flat */
+    .quad 0x0000000000000000   /* 0x00：空描述符 */
+    .quad 0x00cf9b000000ffff   /* 0x08：32 位代码段，平坦 */
+    .quad 0x00af9b000000ffff   /* 0x10：64 位代码段，平坦 */
+    .quad 0x00cf93000000ffff   /* 0x18：数据段，平坦 */
 boot_gdt_end:
 
 boot_gdtr32:
@@ -156,12 +155,12 @@ boot_gdtr64:
     .quad boot_gdt
 
 /*
- * Page tables.
+ * 页表。
  *
- * PML4[0] -> PDPT[0] -> PD0: 0..1 GiB identity, 2 MiB WB pages.
- * PML4[0] -> PDPT[3] -> PD3: only the IOAPIC and LAPIC 2 MiB windows,
- * mapped uncached (PWT+PCD, PS).  RAM beyond 1 GiB is intentionally not
- * mapped yet; QEMU is started with 256 MiB.
+ * PML4[0] -> PDPT[0] -> PD0：0..1 GiB 恒等映射，2 MiB WB 页。
+ * PML4[0] -> PDPT[3] -> PD3：仅映射 IOAPIC 与 LAPIC 的 2 MiB
+ * 窗口，映射为 uncached（PWT+PCD，PS）。1 GiB 以上的 RAM 目前
+ * 刻意不做映射；QEMU 以 256 MiB 启动。
  */
 .balign 4096
 .globl boot_pml4
@@ -188,8 +187,8 @@ boot_pd0:
 .balign 4096
 boot_pd3:
     .zero 8 * 502
-    .quad 0xFEC00000 | 0x9B    /* IOAPIC window, uncached, PS */
-    .quad 0xFEE00000 | 0x9B    /* LAPIC window, uncached, PS */
+    .quad 0xFEC00000 | 0x9B    /* IOAPIC 窗口，uncached，PS */
+    .quad 0xFEE00000 | 0x9B    /* LAPIC 窗口，uncached，PS */
     .zero 8 * 8
 
 .section .bss, "aw", @nobits

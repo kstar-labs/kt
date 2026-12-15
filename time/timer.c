@@ -14,12 +14,12 @@
 #include "types.h"
 
 /*
- * Per-CPU timer start.
+ * 每 CPU 定时器启动。
  *
- * When the TSC is calibrated and CPUID advertises TSC-deadline, the LAPIC
- * runs in one-shot mode and the next event is min(next 1 kHz tick, earliest
- * high-res task deadline).  Otherwise it keeps the original periodic 1 kHz
- * timer; high-res task sleeps then round up to ticks.
+ * 当 TSC 已完成标定且 CPUID 报告支持 TSC-deadline 时，LAPIC 以 one-shot
+ * 模式运行，下一次事件取 min(下一个 1 kHz tick, 最早的高精度任务
+ * deadline)。否则保留原来的周期 1 kHz 定时器；此时高精度任务的睡眠时间
+ * 会向上取整到 tick。
  */
 void timer_start(void)
 {
@@ -57,9 +57,8 @@ bool timer_oneshot_enabled(void)
 }
 
 /*
- * Called with the local rq_lock held and IF=0.  Reading the hrtimer queue
- * requires that lock; programming the local LAPIC timer requires only that
- * interrupts are disabled.
+ * 调用时需持有本地 rq_lock 且 IF=0。读取 hrtimer 队列需要该锁；
+ * 配置本地 LAPIC 定时器只要求中断已关闭。
  */
 void timer_rearm_locked(void)
 {
@@ -80,7 +79,7 @@ void timer_rearm_locked(void)
     if (hi != 0U && hi < next)
         next = hi;
 
-    /* Never write an already-expired absolute deadline. */
+    /* 绝不写入已经过期的绝对 deadline。 */
     if (next <= now)
         next = now + 1000ULL;
 
@@ -89,9 +88,9 @@ void timer_rearm_locked(void)
 }
 
 /*
- * Timer ISR entry.  It is called with IF=0 from trap_handle and never calls
- * the scheduler; it accounts a due tick, expires hrtimer sleepers, and raises
- * need_resched only when sched_tick()/a wake event asks for it.
+ * timer ISR 入口。由 trap_handle 在 IF=0 下调用，且从不调用调度器；
+ * 它负责记录到期的 tick、让 hrtimer 睡眠任务到期，并且只在 sched_tick()
+ * 或某次唤醒事件提出要求时置位 need_resched。
  */
 void timer_interrupt(void)
 {
@@ -110,15 +109,15 @@ void timer_interrupt(void)
     if (tick_due) {
         if (cpu->timer_oneshot != 0U) {
             cpu->timer_next_tick_ns += TIMER_TICK_PERIOD_NS;
-            /* Long IRQ-off: do not replay a burst of missed ticks. */
+            /* 长时间关中断后：不要补跑一串错过的 tick。 */
             if (isr_now_ns >= cpu->timer_next_tick_ns)
                 cpu->timer_next_tick_ns = isr_now_ns + TIMER_TICK_PERIOD_NS;
         }
 
         atomic_fetch_add_u32(&cpu->timer_ticks, 1U);
         latency_tick(isr_now_ns);
-        task_sleep_tick(); /* expire tick-timeout sleepers; no schedule */
-        if (sched_tick())  /* class accounting; no schedule */
+        task_sleep_tick(); /* 让 tick 超时的睡眠任务到期；不调度 */
+        if (sched_tick())  /* 调度类记账；不调度 */
             atomic_store_release_u32(&cpu->need_resched, 1U);
     }
 
@@ -126,8 +125,8 @@ void timer_interrupt(void)
         uint64_t flags = arch_irq_save();
 
         /*
-         * Expire high-res sleepers with the local rq_lock held.  Waking a
-         * task sets need_resched through sched_wake_locked().
+         * 在持有本地 rq_lock 时让高精度睡眠任务到期。唤醒任务会通过
+         * sched_wake_locked() 设置 need_resched。
          */
         spin_lock(&cpu->rq_lock);
         hrtimer_expire_locked(cpu, isr_now_ns);

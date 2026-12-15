@@ -7,15 +7,14 @@
 #include "types.h"
 
 /*
- * x86_64 time-hardware support: TSC frequency detection and boot busy delays.
+ * x86_64 时间硬件支持：TSC 频率探测与启动期忙等延迟。
  *
- * TSC frequency detection, modeled on avatar-next's x86_64 timebase fix.
- * QEMU 8.x with -cpu host reports CPUID.15H/16H as zero, so the PIT route is
- * the normal QEMU path.  This probe uses only PIT channel-2 ports (0x43/0x42)
- * and latches the counter; it does NOT poll port 0x61, which is a southbridge
- * port and reads 0xff on machines without a PIT gate/OUT implementation.  The
- * busy-delay fallback later in this file is a separate use of PIT channel 2
- * and does poll that port.
+ * TSC 频率探测，参考 avatar-next 的 x86_64 时间基准修复。
+ * QEMU 8.x 配合 -cpu host 时 CPUID.15H/16H 报 0，因此 PIT 路径是
+ * QEMU 上的常规路径。该探测只使用 PIT 通道 2 端口（0x43/0x42）
+ * 并锁存计数器；它不会轮询端口 0x61 —— 那是南桥端口，在没有
+ * PIT gate/OUT 实现的机器上会读到 0xff。本文件后面的忙等延迟
+ * 回退路径是 PIT 通道 2 的另一处用法，并且会轮询该端口。
  */
 #define PIT_CMD_PORT 0x43U
 #define PIT_CH2_PORT 0x42U
@@ -153,22 +152,21 @@ bool arch_time_tsc_deadline_supported(void)
 }
 
 /*
- * Boot-time busy delays.  They are separate from the interrupt-based timer:
- * AP startup and LAPIC calibration need a short wait before the scheduler or
- * a task context exists.  Once the TSC timebase is calibrated, delay by TSC;
- * if it is unavailable, fall back to one-shot PIT channel 2 and poll the
- * channel-2 OUT bit (port 0x61).  The TSC-frequency probe above deliberately
- * does not use this port-0x61 path.
+ * 启动期忙等延迟。它独立于基于中断的定时器：
+ * AP 启动与 LAPIC 标定需要在调度器或任务上下文存在之前做短暂等待。
+ * TSC 时基完成标定后按 TSC 延迟；若不可用，则回退到 PIT 通道 2
+ * one-shot，并轮询通道 2 的 OUT 位（端口 0x61）。上面的 TSC 频率
+ * 探测刻意不使用这条端口 0x61 路径。
  */
 static void pit_wait_count(uint32_t count)
 {
     uint8_t port61 = inb(PIT_PORT61);
 
-    outb(PIT_PORT61, (uint8_t)(port61 & ~0x03U)); /* gate low, speaker off */
+    outb(PIT_PORT61, (uint8_t)(port61 & ~0x03U)); /* 门控拉低，关闭扬声器 */
     outb(PIT_CMD_PORT, PIT_CMD_CH2_MODE0);
     outb(PIT_CH2_PORT, (uint8_t)count);
     outb(PIT_CH2_PORT, (uint8_t)(count >> 8));
-    outb(PIT_PORT61, (uint8_t)((port61 & ~0x02U) | 0x01U)); /* gate high */
+    outb(PIT_PORT61, (uint8_t)((port61 & ~0x02U) | 0x01U)); /* 门控拉高 */
 
     while ((inb(PIT_PORT61) & PIT_PORT61_OUT) == 0U)
         arch_cpu_relax();

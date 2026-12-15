@@ -4,10 +4,9 @@
 #include "types.h"
 
 /*
- * Scheduling policy and RT priority constants (phase 8).
- * RT priority is 1..99, larger is higher.  NORMAL uses fair weight/vruntime;
- * a NORMAL task temporarily becomes effective-RT when rt_mutex inheritance
- * gives it a pi.priority.
+ * 调度策略和 RT 优先级常量（阶段 8）。
+ * RT 优先级范围为 1..99，数值越大优先级越高。NORMAL 使用 fair 权重/vruntime；
+ * 当 rt_mutex 优先级继承赋予任务 pi.priority 时，NORMAL 任务会临时成为有效 RT。
  */
 enum task_sched_policy {
     TASK_SCHED_NORMAL = 0,

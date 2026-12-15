@@ -7,14 +7,13 @@ struct cpu;
 struct task;
 
 /*
- * High-resolution sleep/event support for the TSC-deadline LAPIC timer.
+ * 面向 TSC-deadline LAPIC 定时器的高精度睡眠/事件支持。
  *
- * A task that calls task_sleep_until_ns() is linked on cpu.hrtimerq while
- * BLOCKED; the local timer ISR expires due deadlines under rq_lock and wakes
- * them.  The queue is independent of the tick-timeout sleepq.  An armed
- * high-res sleep task is not migrated until it is woken (its deadline lives
- * in the source CPU's queue), which matches the pinned execution model used
- * by the cyclictest-style measurements.
+ * 调用 task_sleep_until_ns() 的任务在 BLOCKED 期间链接到 cpu.hrtimerq；本地
+ * 定时器 ISR 在 rq_lock 下处理到期的截止时间并唤醒相应任务。该队列独立于
+ * tick 超时使用的 sleepq。已进入高精度睡眠的任务在被唤醒前不会迁移（其截止
+ * 时间保存在源 CPU 队列中），这与 cyclictest 风格测量所用的 pinned 执行模型
+ * 一致。
  */
 uint64_t hrtimer_next_deadline_ns_locked(struct cpu *cpu);
 bool hrtimer_expire_locked(struct cpu *cpu, uint64_t isr_now_ns);

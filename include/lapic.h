@@ -4,35 +4,35 @@
 #include "types.h"
 
 /*
- * Local APIC in xAPIC (MMIO) mode.
+ * xAPIC（MMIO）模式下的 Local APIC。
  *
- * lapic_init() must be called on each CPU after its IDT is loaded and
- * before interrupts are enabled.  It enables the APIC, masks the LVT
- * sources, and sets the spurious vector.  lapic_timer_start() explicitly
- * unmasks and starts the timer when the phase 4 timer is enabled.
+ * 每个 CPU 都必须在加载 IDT 之后、开中断之前调用 lapic_init()。
+ * 它启用 APIC、屏蔽 LVT 各源，并设置 spurious 向量。阶段 4 启用
+ * 定时器时，由 lapic_timer_start() 显式解除屏蔽并启动定时器。
  */
 void lapic_init(void);
 uint32_t lapic_id(void);
 bool lapic_timer_masked(void);
 
 /*
- * Calibrate the LAPIC timer once on the BSP, before APs are started.  The
- * measured ticks/interrupt value is shared by all CPUs (same LAPIC timer
- * frequency); APs must not use the PIT concurrently with BSP startup.
+ * 只在 BSP 上、AP 启动之前标定一次 LAPIC timer。测得的
+ * ticks/interrupt 值由所有 CPU 共用（LAPIC timer 频率相同）；
+ * AP 不得在 BSP 启动期间同时使用 PIT。
  */
 void lapic_timer_calibrate(uint32_t hz);
 
 /*
- * Start this CPU's LAPIC timer in periodic mode at `hz` using the calibrated
- * ticks/interrupt.  Requires IF=0 and a prior BSP calibration; leaves the
- * timer unmasked.
+ * 使用标定出的 ticks/interrupt 值，让本 CPU 的 LAPIC timer 以 `hz`
+ * 周期模式启动。要求 IF=0 且此前已完成 BSP 标定；结束后定时器
+ * 保持未屏蔽状态。
  */
 void lapic_timer_start(uint8_t vector, uint32_t hz);
 
 /*
- * TSC-deadline one-shot mode.  Start clears the current deadline and puts
- * the LVT timer in TSC-deadline mode; arm writes an absolute TSC deadline.
- * Requires IF=0 and CPUID.01H:ECX.TSC_Deadline support.
+ * TSC-deadline one-shot 模式。lapic_timer_start_oneshot() 清除当前
+ * deadline，并把 LVT timer 置为 TSC-deadline 模式；
+ * lapic_timer_arm_tsc() 写入绝对的 TSC deadline。
+ * 要求 IF=0，并支持 CPUID.01H:ECX.TSC_Deadline。
  */
 void lapic_timer_start_oneshot(uint8_t vector);
 void lapic_timer_arm_tsc(uint64_t deadline_tsc);

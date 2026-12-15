@@ -64,8 +64,8 @@ void lapic_init(void)
     if (base != LAPIC_EXPECTED_BASE)
         panic("unsupported LAPIC base 0x%lx", base);
 
-    /* Mask every LVT source before enabling the APIC.  The timer, legacy
-     * PIC delivery (LINT0/LINT1) and APIC error are not part of phase 1a. */
+    /* 在启用 APIC 前屏蔽所有 LVT 源。定时器、传统 PIC 投递
+     * （LINT0/LINT1）与 APIC 错误不属于阶段 1a。 */
     lapic_write(LAPIC_LVT_TIMER, LAPIC_LVT_MASKED);
     lapic_write(LAPIC_LVT_LINT0, LAPIC_LVT_MASKED);
     lapic_write(LAPIC_LVT_LINT1, LAPIC_LVT_MASKED);
@@ -100,7 +100,7 @@ void lapic_timer_calibrate(uint32_t hz)
     lapic_write(LAPIC_TIMER_DCR, LAPIC_TIMER_DIV_16);
     lapic_write(LAPIC_LVT_TIMER, LAPIC_LVT_MASKED);
 
-    /* Calibrate against the PIT: measure the 32-bit counter over 10 ms. */
+    /* 以 PIT 为基准标定：测量 10 ms 内 32 位计数器的变化。 */
     lapic_write(LAPIC_TIMER_ICR, 0xFFFFFFFFU);
     arch_delay_ms(10U);
     elapsed = 0xFFFFFFFFU - lapic_read(LAPIC_TIMER_CCR);
@@ -180,12 +180,12 @@ void lapic_send_ipi(uint32_t apic_id, uint8_t vector)
 
 void lapic_send_init(uint32_t apic_id)
 {
-    /* Delivery mode INIT (101), level assert, physical destination. */
+    /* 投递模式 INIT (101)，电平断言，物理目标。 */
     lapic_send_icr(apic_id, 0x00004500U);
 }
 
 void lapic_send_sipi(uint32_t apic_id, uint8_t vector)
 {
-    /* Delivery mode SIPI (110), physical destination. */
+    /* 投递模式 SIPI (110)，物理目标。 */
     lapic_send_icr(apic_id, 0x00004600U | (uint32_t)vector);
 }

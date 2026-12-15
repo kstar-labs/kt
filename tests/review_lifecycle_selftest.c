@@ -15,13 +15,11 @@
 #include "waitqueue.h"
 
 /*
- * Review coverage for lifecycle concurrency and settlement:
- *   - several CPUs create and join children simultaneously through the
- *     singleton task pool;
- *   - two joiners race to claim the same fully dead target;
- *   - a negative exit status survives task_exit()/task_join();
- *   - the static pool reports exhaustion and becomes usable again after
- *     the joined slots are returned.
+ * 补充审查覆盖：任务生命周期的并发与收尾：
+ *   - 多颗 CPU 通过全局任务池同时创建并 join 子任务；
+ *   - 两个 joiner 竞争认领同一个已完全进入 DEAD 状态的目标；
+ *   - 负退出状态经过 task_exit()/task_join() 后仍然保留；
+ *   - 静态任务池会报告耗尽，并在被 join 的槽位归还后重新可用。
  */
 #define RL_ROUNDS 16U
 #define RL_WAIT_TICKS 1000U

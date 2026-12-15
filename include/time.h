@@ -4,37 +4,36 @@
 #include "types.h"
 
 /*
- * High-resolution timebase, phase 8 preparation.
+ * 高精度时间基准，阶段 8 的前期准备。
  *
- * The BSP detects the invariant TSC frequency once (CPUID.15H/16H first,
- * PIT channel 2 measurement as the QEMU fallback) and publishes it to all
- * CPUs.  time_now_ns() is monotonic per TSC and safe from task/IRQ context;
- * no locks are taken.  If the TSC cannot be calibrated the high-resolution
- * path is unavailable and coarse tick-based fallback is used.
+ * BSP 只检测一次不变 TSC 频率（优先使用 CPUID.15H/16H，QEMU 回退方案为
+ * 测量 PIT 通道 2），并将其发布给所有 CPU。time_now_ns() 按 TSC 单调递增，
+ * 可在任务上下文和 IRQ 上下文中安全调用；不会获取任何锁。若无法标定 TSC，
+ * 则高精度路径不可用，改用基于 tick 的粗粒度回退。
  */
 #define TIME_NS_PER_SEC 1000000000ULL
 #define TIME_TSC_MIN_HZ 50000000ULL
 #define TIME_TSC_MAX_HZ 10000000000ULL
 
-/* BSP-only: calibrate the TSC once before APs and timer calibration. */
+/* 仅限 BSP：在启动 AP 和定时器标定之前标定一次 TSC。 */
 void time_init_bsp(void);
 
-/* True when the TSC frequency was calibrated and timestamps are high-res. */
+/* 当 TSC 频率已标定且时间戳为高精度时返回 true。 */
 bool time_highres_available(void);
 
-/* Raw TSC / calibrated frequency and conversions. */
+/* 原始 TSC / 已标定频率及换算。 */
 uint64_t time_now_tsc(void);
 uint64_t time_tsc_frequency(void);
 uint64_t time_tsc_to_ns(uint64_t tsc);
 uint64_t time_ns_to_tsc(uint64_t ns);
 
-/* Monotonic nanoseconds; coarse BSP tick fallback when the TSC is absent. */
+/* 单调纳秒时间；TSC 不存在时回退到 BSP 的粗粒度 tick。 */
 uint64_t time_now_ns(void);
 
-/* "cpuid", "pit" or "none" (diagnostics only). */
+/* "cpuid"、"pit" 或 "none"（仅用于诊断）。 */
 const char *time_source(void);
 
-/* CPUID.01H:ECX.TSC_Deadline (the LAPIC TSC-deadline one-shot capability). */
+/* CPUID.01H:ECX.TSC_Deadline（LAPIC TSC-deadline one-shot 能力）。 */
 bool time_tsc_deadline_supported(void);
 
 #endif /* TASK_LAB_TIME_H */

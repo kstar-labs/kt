@@ -4,11 +4,10 @@
 #include "types.h"
 
 /*
- * Busy-wait boot delays.  These are not the timer interrupt subsystem:
- * startup needs INIT-SIPI spacing and LAPIC calibration needs a short wait.
- * The implementation uses the TSC once the timebase is calibrated and falls
- * back to PIT channel 2 before that.  The PIT fallback drives the PIT
- * directly, so APs must not call these functions.
+ * 启动期的忙等延迟。它们不属于定时器中断子系统：
+ * 启动流程需要 INIT-SIPI 间隔，LAPIC 标定也需要短暂等待。
+ * 时间基准标定之后，实现使用 TSC，在此之前则回退到 PIT channel 2。
+ * PIT 回退路径会直接驱动 PIT，因此 AP 不得调用这些函数。
  */
 void arch_delay_us(uint32_t us);
 void arch_delay_ms(uint32_t ms);

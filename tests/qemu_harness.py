@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Run the kernel under QEMU/KVM and decide PASS/FAIL from serial + exit code.
+"""在 QEMU/KVM 下运行内核，并根据串口输出和退出码判定 PASS/FAIL。
 
-The kernel terminates a selftest through QEMU's isa-debug-exit device:
-writing V to port 0xf4 makes QEMU exit with status (V << 1) | 1.  Therefore
-a passing selftest (V == 0) must produce QEMU status 1, and a failure
-(V == 1) produces status 3.  A timeout, a triple fault or a panic is FAIL.
+内核通过 QEMU 的 isa-debug-exit 设备终止自测：
+向端口 0xf4 写入 V 会使 QEMU 以状态 (V << 1) | 1 退出。因此，
+通过的自测（V == 0）必须产生 QEMU 状态 1，失败（V == 1）
+产生状态 3。超时、三重故障或 panic 均为 FAIL。
 """
 
 import argparse

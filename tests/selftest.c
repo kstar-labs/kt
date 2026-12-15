@@ -17,7 +17,7 @@ void selftest_phase1a(void)
     if (bsp != &cpus[0])
         panic("selftest must run on the BSP");
 
-    /* Every CPU must have published its own per-CPU block. */
+    /* 每个 CPU 都必须已发布各自的 per-CPU 块。 */
     for (uint32_t i = 0; i < CONFIG_SMP_CPUS; i++) {
         if (atomic_load_acquire_u32(&cpus[i].online) != 1U)
             panic("cpu %u is not online", i);
@@ -27,22 +27,22 @@ void selftest_phase1a(void)
     console_write("TEST PASS: smp-online\n");
     console_write("TEST PASS: per-cpu\n");
 
-    /* APs must have reached the idle loop before IPI delivery is tested. */
+    /* 在测试 IPI 投递之前，AP 必须已经进入 idle 循环。 */
     for (uint32_t i = 1; i < CONFIG_SMP_CPUS; i++) {
         if (!wait_u32_at_least(&cpus[i].idle_count, 1U,
                                SELFTEST_TIMEOUT_MS))
             panic("cpu %u did not enter idle", i);
     }
 
-    /* Basic IDT test: INT3 must enter and return through the trap frame. */
+    /* 基本 IDT 测试：INT3 必须经由 trap frame 进入并返回。 */
     trap_breakpoint_test();
     if (atomic_load_acquire_u32(&bsp->breakpoint_count) != 1U)
         panic("breakpoint handler did not run");
     console_write("TEST PASS: interrupts\n");
 
     /*
-     * BSP hlt test: with IF=0, send a fixed self-IPI, then execute
-     * STI;HLT.  The pending IPI must wake the CPU and be counted.
+     * BSP hlt 测试：在 IF=0 时发送一个固定 self-IPI，然后执行
+     * STI;HLT。挂起的 IPI 必须唤醒该 CPU 并被计数。
      */
     {
         uint32_t target = atomic_load_acquire_u32(&bsp->ipi_count) + 1U;
@@ -54,7 +54,7 @@ void selftest_phase1a(void)
             panic("cpu 0 self-IPI not received");
     }
 
-    /* BSP -> AP fixed IPIs; each AP must count and return to idle. */
+    /* BSP -> AP 固定 IPI；每个 AP 都必须计数并返回 idle。 */
     for (uint32_t i = 1; i < CONFIG_SMP_CPUS; i++) {
         uint32_t target =
             atomic_load_acquire_u32(&cpus[i].ipi_count) + 1U;

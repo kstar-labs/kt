@@ -4,13 +4,11 @@
 #include "types.h"
 
 /*
- * Multiboot1 information structure (the boot loader passes a physical
- * pointer to it in EBX).  All pointers are physical addresses; this kernel
- * runs identity-mapped, so they can be used directly.
+ * Multiboot1 信息结构（bootloader 在 EBX 中传入它的物理地址）。
+ * 所有指针都是物理地址；本内核以恒等映射运行，因此可以直接使用。
  *
- * This mirrors the Multiboot1 spec layout.  Extend/consume fields only when
- * the matching feature is actually used; do not silently rely on
- * unspecified fields.
+ * 这里与 Multiboot1 规范的布局保持一致。只有在实际使用对应特性时
+ * 才扩展或读取字段；不要悄悄依赖未指定的字段。
  */
 #define MULTIBOOT_BOOTLOADER_MAGIC 0x2BADB002U
 
@@ -24,8 +22,8 @@
 
 struct multiboot_info {
     uint32_t flags;
-    uint32_t mem_lower;       /* KiB below 1 MiB */
-    uint32_t mem_upper;       /* KiB above 1 MiB */
+    uint32_t mem_lower;       /* 1 MiB 以下的 KiB 数 */
+    uint32_t mem_upper;       /* 1 MiB 以上的 KiB 数 */
     uint32_t boot_device;
     uint32_t cmdline;
     uint32_t mods_count;

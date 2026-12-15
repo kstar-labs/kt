@@ -224,7 +224,7 @@ static void rt_rr_a_entry(void *arg)
         cur->sched.rt_priority != RT_PRIO_RR)
         panic("rt-order: RR A class/policy wrong");
 
-    /* RR uses rr_order[0] for A and rr_order[1] for B. */
+    /* RR 用 rr_order[0] 记录 A，用 rr_order[1] 记录 B。 */
     rt_order_ctx.rr_order[0] = 1U;
 
     fair_before = rt_order_ctx.fair_loops;
@@ -313,7 +313,7 @@ static void rt_order_controller_entry(void *arg)
     if (fair_start == 0U)
         panic("rt-order: fair hog never ran");
 
-    /* 1. Higher RT priority runs first and RC tasks observe no fair progress. */
+    /* 1. 更高的 RT 优先级先运行，且 RC 任务观察不到 fair 任务的进展。 */
     sched_enqueue(ctx->prio_lo);
     sched_enqueue(ctx->prio_hi);
     rt_order_wait(&ctx->prio_wq, &ctx->prio_done_flag, "priority");
@@ -325,7 +325,7 @@ static void rt_order_controller_entry(void *arg)
     console_write("TEST PASS: rt-priority\n");
     rt_order_cleanup();
 
-    /* 2. FIFO task is not rotated by ticks while an equal-priority peer waits. */
+    /* 2. 当同优先级的对等任务在等待时，FIFO 任务不会因 tick 被轮转。 */
     sched_enqueue(ctx->fifo_a);
     sched_enqueue(ctx->fifo_b);
     rt_order_wait(&ctx->fifo_wq, &ctx->fifo_done_flag, "fifo");
@@ -345,7 +345,7 @@ static void rt_order_controller_entry(void *arg)
     console_write("TEST PASS: rt-fifo\n");
     rt_order_cleanup();
 
-    /* 3. Two RR tasks at the same priority share the CPU by quantum. */
+    /* 3. 两个同优先级的 RR 任务按时间片共享 CPU。 */
     sched_enqueue(ctx->rr_a);
     sched_enqueue(ctx->rr_b);
     rt_order_wait(&ctx->rr_wq, &ctx->rr_done_flag, "rr");

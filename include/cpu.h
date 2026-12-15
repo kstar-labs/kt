@@ -15,13 +15,12 @@
 #endif
 
 /*
- * Per-CPU control block.
+ * 每 CPU 控制块。
  *
- * `self` MUST be the first member: this_cpu() reads the pointer stored at
- * GS:0, and IA32_GS_BASE points at this object.  The fields that are read
- * by other CPUs go through include/atomic.h; per-CPU state itself must
- * never be replaced by a global variable.  IA32_GS_BASE must be initialized
- * before any code that uses this_cpu(), including the console spinlock.
+ * `self` 必须是第一个成员：this_cpu() 读取存储在 GS:0 的指针，而
+ * IA32_GS_BASE 指向该对象。被其他 CPU 读取的字段通过 include/atomic.h 访问；
+ * 每 CPU 状态本身绝不能改用全局变量保存。必须在任何使用 this_cpu() 的代码
+ * （包括 console 自旋锁）之前初始化 IA32_GS_BASE。
  */
 #define MAX_CPUS 8U
 
@@ -41,27 +40,25 @@ struct cpu {
     uint32_t apic_id;
 
     /*
-     * Phase 3/6/7a/7c scheduler state.  current/idle are per-CPU task pointers;
-     * runq is the fair-class run queue (list of task.links.run) ordered by
-     * vruntime and holds READY non-idle tasks.  Other scheduler classes may
-     * add their own queues; task.sched.on_rq is the generic membership flag.  The
-     * idle task is never enqueued.  rq_lock protects class queues,
-     * current/idle, task state transitions owned by this CPU and the
-     * per-CPU sleep queue; sleepq contains BLOCKED tasks with active tick
-     * timeouts (task.links.sleep).  finish_task is the previous task whose
-     * context switch has not yet been signed off by the next task; it is
-     * why READY migration must check task.cpu.switching_out.  All of this is
-     * initialized by sched_init().
+     * 阶段 3/6/7a/7c 的调度器状态。current/idle 是每 CPU 的任务指针；
+     * runq 是 fair 类运行队列（由 task.links.run 组成的链表），按 vruntime
+     * 排序，存放 READY 的非 idle 任务。其他调度类可以增加自己的队列；
+     * task.sched.on_rq 是通用的入队标志。idle 任务永不入队。rq_lock 保护
+     * 各调度类队列、current/idle、由本 CPU 负责的任务状态转换以及每 CPU 睡眠
+     * 队列；sleepq 存放带有活动 tick 超时的 BLOCKED 任务（task.links.sleep）。
+     * finish_task 是前一个尚未被下一个任务签收上下文切换的任务；这也是 READY
+     * 迁移必须检查 task.cpu.switching_out 的原因。上述内容全部由 sched_init()
+     * 初始化。
      */
     spinlock_t rq_lock;
     struct task *current;
     struct task *idle_task;
-    struct task *finish_task; /* previous task not yet signed off */
-    list_t runq;             /* fair run queue (vruntime ordered) */
-    list_t rt_queue[SCHED_RT_PRIO_LEVELS]; /* phase 8: RT FIFO/RR queues */
+    struct task *finish_task; /* 尚未签收的前一个任务 */
+    list_t runq;             /* fair 运行队列（按 vruntime 排序） */
+    list_t rt_queue[SCHED_RT_PRIO_LEVELS]; /* 阶段 8：RT FIFO/RR 队列 */
     uint64_t rt_bitmap[(SCHED_RT_PRIO_LEVELS + 63U) / 64U];
     list_t sleepq;
-    list_t hrtimerq;         /* BLOCKED tasks with high-res ns deadlines */
+    list_t hrtimerq;         /* 带有高精度纳秒截止时间的 BLOCKED 任务 */
 
     uint32_t online;
     uint32_t self_ok;
@@ -71,12 +68,10 @@ struct cpu {
     uint32_t breakpoint_count;
 
     /*
-     * Phase 4 timer/trap scheduling.  irq_depth counts active trap
-     * dispatch (so the scheduler can reject calls from IRQ context);
-     * timer_ticks is incremented by the timer ISR; the ISR sets
-     * need_resched only when the current class tick hook/event asks, which
-     * the trap-return path consumes.  trap_sched_count counts scheduling
-     * decisions made by that return path.
+     * 阶段 4 的定时器/trap 调度。irq_depth 统计活跃的 trap 分发层数（这样
+     * 调度器可以拒绝来自 IRQ 上下文的调用）；timer_ticks 由定时器 ISR 递增；
+     * ISR 仅在当前调度类 tick 钩子/事件要求时置位 need_resched，随后由 trap
+     * 返回路径消费。trap_sched_count 统计该返回路径做出的调度决策数。
      */
     uint32_t irq_depth;
     uint32_t need_resched;
@@ -84,36 +79,36 @@ struct cpu {
     uint32_t trap_sched_count;
     uint32_t resched_ipi_count;
 
-    /* Phase 8a high-resolution timer state. */
-    uint64_t timer_next_tick_ns;   /* absolute next 1kHz tick deadline */
-    uint64_t timer_armed_deadline_ns; /* last programmed abs deadline */
-    uint32_t timer_oneshot;        /* 1: LAPIC TSC-deadline one-shot mode */
+    /* 阶段 8a 的高精度定时器状态。 */
+    uint64_t timer_next_tick_ns;   /* 下一个 1kHz tick 的绝对截止时间 */
+    uint64_t timer_armed_deadline_ns; /* 最近一次编程的绝对截止时间 */
+    uint32_t timer_oneshot;        /* 1：LAPIC TSC-deadline one-shot 模式 */
 
-    struct latency_stats latency;  /* always-on wake/tick/timerlat stats */
+    struct latency_stats latency;  /* 常开的唤醒/tick/timerlat 统计 */
 };
 
 extern struct cpu cpus[MAX_CPUS];
 
-/* Establish GS-based per-CPU addressing for the calling CPU. */
+/* 为调用 CPU 建立基于 GS 的每 CPU 寻址。 */
 void cpu_init_local(uint32_t cpu_index);
 
-/* Finish BSP setup after the IDT is loaded (LAPIC, APIC ID, online). */
+/* IDT 加载完成后完成 BSP 初始化（LAPIC、APIC ID、online 标志）。 */
 void cpu_init_bsp(void);
 
 /*
- * Select whether APs initialize a scheduler + idle task + LAPIC timer.
- * The flag must be set before smp_start_secondaries().  Single-core
- * selftests leave it disabled so APs keep the phase 1a direct idle loop.
+ * 选择 AP 是否初始化调度器 + idle 任务 + LAPIC 定时器。该标志必须在
+ * smp_start_secondaries() 之前设置。单核自测保持禁用，使 AP 沿用阶段 1a 的
+ * 直接 idle 循环。
  */
 void smp_set_ap_scheduler(bool enable);
 
-/* Bring up cpus[1..CONFIG_SMP_CPUS-1] and wait for each to report online. */
+/* 启动 cpus[1..CONFIG_SMP_CPUS-1] 并等待每个 CPU 报告 online。 */
 void smp_start_secondaries(void);
 
-/* AP C entry, called by the low-memory trampoline with the AP's index. */
+/* AP 的 C 入口，由低地址 trampoline 以 AP 索引调用。 */
 NORETURN void cpu_ap_entry(uint32_t cpu_index);
 
-/* Never returns: enable interrupts and wait in the per-CPU idle loop. */
+/* 永不返回：开启中断并在每 CPU idle 循环中等待。 */
 NORETURN void cpu_idle_loop(void);
 
 #endif /* TASK_LAB_CPU_H */

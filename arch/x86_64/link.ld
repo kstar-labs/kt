@@ -1,10 +1,9 @@
 /*
- * x86_64 identity-mapped kernel layout.
+ * x86_64 恒等映射内核布局。
  *
- * The Multiboot1 header (in .text.boot) supplies these physical addresses
- * to QEMU, so the ELF virtual addresses and physical addresses are equal.
- * _skernel must be the first byte of the raw binary; boot.S relies on that
- * for the header scan and for the identity page-table entries.
+ * Multiboot1 头（位于 .text.boot）向 QEMU 提供这些物理地址，
+ * 因此 ELF 虚拟地址与物理地址相等。_skernel 必须是裸二进制的
+ * 第一个字节；boot.S 的头部扫描与恒等页表项都依赖这一点。
  */
 
 OUTPUT_FORMAT(elf64-x86-64)
@@ -36,7 +35,7 @@ SECTIONS
         KEEP(*(.data.boot))
         *(.data .data.*)
         . = ALIGN(4096);
-        _edata = .;            /* end of file-backed image */
+        _edata = .;            /* 文件映像数据的末尾 */
     }
 
     .bss : ALIGN(4096)
@@ -46,7 +45,7 @@ SECTIONS
         *(COMMON)
         . = ALIGN(8);
         __bss_end = .;
-        _ebss = .;             /* end of zeroed memory */
+        _ebss = .;             /* 清零内存的末尾 */
     }
 
     _ekernel = .;
@@ -57,6 +56,6 @@ SECTIONS
         *(.eh_frame .eh_frame_hdr)
     }
 }
-/* The AP trampoline is copied into one 4 KiB low-memory page. */
+/* AP trampoline 会被复制到一个 4 KiB 的低地址内存页中。 */
 ASSERT(ap_trampoline_end - ap_trampoline_start <= 4096,
        "AP trampoline must fit in the 4 KiB low-memory page")

@@ -17,12 +17,12 @@
 #include "types.h"
 
 /*
- * Review coverage for the TSC timebase and the high-resolution timer path:
- *   - ns <-> TSC conversion and monotonicity;
- *   - three absolute hrtimer sleeps expire in deadline order, never early;
- *   - an armed hi-res sleep can be cancelled by an external wake and the
- *     task can immediately arm a fresh sleep;
- *   - already-due/immediate sleeps do not arm the timer.
+ * 补充审查覆盖：TSC 时间基准与高精度定时器路径：
+ *   - ns 与 TSC 之间的转换及单调性；
+ *   - 三个基于绝对时间的 hrtimer 睡眠按 deadline 顺序到期，且从不提前；
+ *   - 已启动的高精度睡眠可被外部唤醒取消，随后任务能立即重新安排一次
+ *     睡眠；
+ *   - 已经到期或立即返回的睡眠不会启动 hrtimer。
  */
 #define RV_GROUP 3U
 #define RV_WAIT_TICKS 150U

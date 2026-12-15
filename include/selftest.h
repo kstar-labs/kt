@@ -4,8 +4,8 @@
 #include "types.h"
 
 /*
- * Stage acceptance checks.  They print explicit TEST PASS lines and panic on
- * any failed check.  Phase 3's test ends in worker task context.
+ * 各阶段验收检查。它们打印明确的 TEST PASS 行，并在任一检查失败时触发 panic。
+ * 阶段 3 的测试结束于 worker 任务上下文。
  */
 void selftest_phase1a(void);
 void selftest_phase2(void);

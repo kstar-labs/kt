@@ -121,7 +121,7 @@ static void life_controller_entry(void *arg)
         panic("task-exit: idle join succeeded");
     console_write("TEST PASS: task-join-invalid\n");
 
-    /* A task entry that returns exits with status 0. */
+    /* 任务入口函数返回时，以状态 0 退出。 */
     life.return_ran = 0U;
     task = life_spawn(life_return_entry, (void *)&life.return_ran,
                       "life-return");
@@ -132,7 +132,7 @@ static void life_controller_entry(void *arg)
         panic("task-exit: double join succeeded");
     console_write("TEST PASS: task-exit-entry-return\n");
 
-    /* An explicit task_exit(status) carries the status to the joiner. */
+    /* 显式调用 task_exit(status) 会把状态带给 joiner。 */
     life.status_ran = 0U;
     task = life_spawn(life_status_entry, (void *)&life.status_ran,
                       "life-status");
@@ -142,9 +142,8 @@ static void life_controller_entry(void *arg)
     console_write("TEST PASS: task-exit-status\n");
 
     /*
-     * Block in task_join while the target sleeps and then exits.  The join
-     * must not return before the target's switch-out sign-off, and the exit
-     * status must be the one passed to task_exit().
+     * 让 task_join 阻塞，直到目标先睡眠后退出。join 不得在目标完成切出
+     * 签收之前返回，且退出状态必须是传给 task_exit() 的那个值。
      */
     life.delayed_started = 0U;
     life.delayed_finished = 0U;
@@ -160,8 +159,8 @@ static void life_controller_entry(void *arg)
     console_write("TEST PASS: task-join-blocking\n");
 
     /*
-     * Let a target die before joining.  DEAD alone is not enough: wait for
-     * the scheduler's switch-out sign-off, then reap the zombie.
+     * 让目标在 join 之前先退出。仅有 DEAD 还不够：必须等待调度器完成
+     * 切出签收，然后才能回收 zombie。
      */
     life.instant_ran = 0U;
     task = life_spawn(life_return_entry, (void *)&life.instant_ran,
@@ -176,9 +175,9 @@ static void life_controller_entry(void *arg)
     console_write("TEST PASS: task-exit-zombie\n");
 
     /*
-     * More rounds than the static pool has slots.  Every round must reclaim
-     * the previous slot before the next create; a missed reap fails here.
-     * This is also the SMP stress path (worker on CPU1, controller on CPU0).
+     * 轮数多于静态池的槽位数。每一轮都必须在下一次创建之前回收到上一个
+     * 槽位；只要漏掉一次回收，这里就会失败。
+     * 这同时也是 SMP 压力路径（worker 在 CPU1，controller 在 CPU0）。
      */
     for (uint32_t i = 0U; i < LIFE_REUSE_ROUNDS; i++) {
         task = life_spawn(life_reuse_entry, NULL, "life-reuse");

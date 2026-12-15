@@ -6,127 +6,120 @@
 #include "types.h"
 
 /*
- * Kernel task and context-switch primitives.
+ * 内核任务与上下文切换原语。
  *
- * Phase 2 introduced the static task/stack pools and manual two-task
- * switching.  Phase 3 adds per-CPU run queues and the cooperative scheduler
- * (see sched.h); task_switch_raw() is the scheduler's low-level switch,
- * while task_switch() remains the state-checked manual helper used by the
- * phase 2 selftest.
+ * 阶段 2 引入了静态任务池/栈池和手工双任务切换。阶段 3 增加了每 CPU 运行
+ * 队列和协作式调度器（见 sched.h）；task_switch_raw() 是调度器的底层切换
+ * 函数，而 task_switch() 仍是阶段 2 自测使用的带状态检查的手工辅助函数。
  *
- * Phase 4 adds timer preemption; phase 5 adds per-task preempt_count (see
- * preempt.h/spinlock.h); phase 6 adds BLOCKED tasks, wait nodes and
- * sleep-timeout state; phase 7a adds a scheduler-class pointer, fair weight /
- * vruntime accounting, per-task run ticks and READY/BLOCKED
- * task_set_affinity() support.  Phase 7c adds pinned/unpinned migration and
- * CPU_AFFINITY_ANY.  A task owns a kernel stack and a saved stack pointer.
- * Mutable state is grouped into cpu/sched/pi/wait/timing/links/exit
- * sub-structs; the context-switch stack pointers and identity fields stay
- * top-level.  The task lifecycle adds TASK_STATE_DEAD: task_exit() switches
- * away, and task_join() waits for the switch-out sign-off before reusing the
- * fixed stack/slot.  Task entry may return; task_bootstrap() then exits with
- * status 0.
- * `sp` MUST be the first field: arch/x86_64/switch.S stores the outgoing
- * context at offset 0.  The switch itself saves/restores the x86_64
- * callee-saved GPRs (rbx, rbp, r12-r15) and RSP; it runs with IF=0, so the
- * caller must save/restore interrupt flags at its API boundary.  New tasks
- * start with IF enabled.  RFLAGS, FPU/SIMD and FS/GS are not switched.
+ * 阶段 4 增加了定时器抢占；阶段 5 增加了每任务的 preempt_count（见
+ * preempt.h/spinlock.h）；阶段 6 增加了 BLOCKED 任务、等待节点和睡眠超时
+ * 状态；阶段 7a 增加了调度类指针、fair 权重/vruntime 记账、每任务运行 tick
+ * 数，以及 READY/BLOCKED 状态下对 task_set_affinity() 的支持。阶段 7c
+ * 增加了 pinned/unpinned 任务迁移和 CPU_AFFINITY_ANY。任务拥有一个内核栈
+ * 和一个保存的栈指针。可变状态分组在 cpu/sched/pi/wait/timing/links/exit
+ * 子结构中；上下文切换用的栈指针和身份字段仍留在顶层。任务生命周期新增
+ * TASK_STATE_DEAD：task_exit() 切换离开，task_join() 则等待换出签收后
+ * 再复用固定的栈/槽位。任务入口可以返回；此时 task_bootstrap() 会以状态 0
+ * 退出。
+ * `sp` 必须是第一个字段：arch/x86_64/switch.S 将换出任务的上下文保存
+ * 在偏移 0 处。切换本身会保存/恢复 x86_64 的 callee-saved GPR
+ * （rbx、rbp、r12-r15）和 RSP；切换过程中 IF=0，因此调用者必须在其 API
+ * 边界保存/恢复中断标志。新任务以 IF 使能状态启动。RFLAGS、FPU/SIMD 和
+ * FS/GS 不参与切换。
  */
 struct wait_queue;
 struct sched_class;
 struct rt_mutex;
 
 /*
- * "Any CPU" / unpinned sentinel accepted by task_set_affinity().  A task
- * never stores this value in cpu.affinity: the field always names the CPU
- * where the task is currently queued/running/blocked, while cpu.pinned says
- * whether the scheduler may move it.
+ * task_set_affinity() 接受的“任意 CPU”/未绑定哨兵值。任务的 cpu.affinity
+ * 字段永远不会存储该值：该字段始终是任务当前排队、运行或阻塞所在的 CPU，
+ * 而 cpu.pinned 表示调度器是否可以迁移该任务。
  */
 #define CPU_AFFINITY_ANY ((uint32_t)0xFFFFFFFFU)
 
 enum task_state {
-    TASK_STATE_NEW = 0, /* free slot in the static pool / unstarted task */
-    TASK_STATE_READY,   /* runnable; normally queued on its CPU run queue */
-    TASK_STATE_RUNNING, /* currently running on its affinity CPU */
-    TASK_STATE_BLOCKED, /* sleeping; not on CPU and not on a run queue */
-    TASK_STATE_DEAD     /* exited zombie; waiting for task_join() to reap */
+    TASK_STATE_NEW = 0, /* 静态池中的空闲槽位 / 尚未启动的任务 */
+    TASK_STATE_READY,   /* 可运行；通常位于所属 CPU 的运行队列中 */
+    TASK_STATE_RUNNING, /* 当前正在其亲和 CPU 上运行 */
+    TASK_STATE_BLOCKED, /* 睡眠中；不在 CPU 上，也不在运行队列中 */
+    TASK_STATE_DEAD     /* 已退出的僵尸任务；等待 task_join() 回收 */
 };
 
-/* CPU placement and context-switch handshake state. */
+/* CPU 放置与上下文切换握手状态。 */
 struct task_cpu_state {
-    uint32_t affinity;       /* current CPU; never CPU_AFFINITY_ANY */
-    bool pinned;             /* false: fair placement may migrate it */
-    bool on_cpu;             /* currently the affinity CPU's current task */
-    bool wake_pending;       /* woken while still on_cpu in BLOCKED state */
-    bool switching_out;      /* switch-out not yet signed off */
+    uint32_t affinity;       /* 当前 CPU；绝不会是 CPU_AFFINITY_ANY */
+    bool pinned;             /* false：fair 放置逻辑可以迁移该任务 */
+    bool on_cpu;             /* 当前是亲和 CPU 的 current 任务 */
+    bool wake_pending;       /* 在仍处于 BLOCKED 且 on_cpu 时被唤醒 */
+    bool switching_out;      /* 换出尚未签收 */
 };
 
-/* Scheduler-class membership and fair/RT accounting. */
+/* 调度类归属以及 fair/RT 记账。 */
 struct task_sched_state {
-    const struct sched_class *class; /* RT/fair/idle policy object */
-    uint32_t weight;         /* fair-class relative weight */
-    uint64_t vruntime;       /* fair-class virtual runtime */
-    uint64_t runtime_ticks;  /* ticks charged while running, for stats */
-    uint8_t policy;          /* NORMAL/FIFO/RR base policy */
-    uint8_t rt_priority;     /* base RT priority 1..99 (0 for NORMAL) */
-    uint8_t rt_slice;        /* RR remaining ticks */
-    bool on_rq;              /* linked in its class queue on cpu.affinity */
-    bool yield_requested;    /* sched_yield asked for a tail requeue */
-    bool rt_requeue_head;    /* internal: current RT task requeue at head */
+    const struct sched_class *class; /* RT/fair/idle 策略对象 */
+    uint32_t weight;         /* fair 类的相对权重 */
+    uint64_t vruntime;       /* fair 类的虚拟运行时间 */
+    uint64_t runtime_ticks;  /* 运行时累计的 tick 数，供统计使用 */
+    uint8_t policy;          /* NORMAL/FIFO/RR 基础策略 */
+    uint8_t rt_priority;     /* RT 基础优先级 1..99（NORMAL 为 0） */
+    uint8_t rt_slice;        /* RR 剩余 tick 数 */
+    bool on_rq;              /* 已链接到其 cpu.affinity 对应 CPU 的类队列中 */
+    bool yield_requested;    /* sched_yield 要求重新排到队尾 */
+    bool rt_requeue_head;    /* 内部使用：当前 RT 任务重新插回队首 */
 };
 
-/* rt_mutex ownership/blocking graph. */
+/* rt_mutex 所有权/阻塞关系图。 */
 struct task_pi_state {
-    struct rt_mutex *blocked_on; /* mutex this task waits on, if any */
-    list_t held_locks;           /* rt_mutex.held_node list owned by task */
-    uint8_t priority;            /* temporary inherited RT priority 0..99 */
-    uint8_t waiter_prio;         /* priority published while rt_mutex-waiting */
-    uint32_t waiting;            /* atomic mirror of blocked_on!=NULL */
+    struct rt_mutex *blocked_on; /* 该任务正在等待的 mutex，若存在 */
+    list_t held_locks;           /* 该任务持有的 rt_mutex.held_node 链表 */
+    uint8_t priority;            /* 临时继承的 RT 优先级 0..99 */
+    uint8_t waiter_prio;         /* 等待 rt_mutex 期间公布的优先级 */
+    uint32_t waiting;            /* blocked_on!=NULL 的原子镜像 */
 };
 
-/* Generic wait/sleep state. */
+/* 通用等待/睡眠状态。 */
 struct task_wait_state {
-    struct wait_queue *queue;    /* owning wait queue, or NULL */
-    uint32_t deadline_ticks;     /* absolute tick deadline when timed */
-    bool timed;                  /* timeout is active */
+    struct wait_queue *queue;    /* 所属等待队列，或 NULL */
+    uint32_t deadline_ticks;     /* 带超时时的绝对 tick 截止时间 */
+    bool timed;                  /* 超时正在生效 */
 };
 
-/* High-resolution sleep deadline and latency-observation timestamps. */
+/* 高精度睡眠截止时间和延迟观测时间戳。 */
 struct task_timing_state {
-    uint64_t wake_ns;             /* wake timestamp for observation */
-    uint64_t hrtimer_deadline_ns; /* absolute hi-res deadline; 0 = none */
-    uint64_t timer_irq_latency_ns; /* deadline -> timer ISR latency */
+    uint64_t wake_ns;             /* 用于观测的唤醒时间戳 */
+    uint64_t hrtimer_deadline_ns; /* 绝对高精度截止时间；0 = 无 */
+    uint64_t timer_irq_latency_ns; /* 截止时间 -> 定时器 ISR 延迟 */
 };
 
-/* Queue membership links.  A task may have run/wait/sleep/hrtimer links
- * unlinked or linked according to its current blocking state; the switch and
- * wait-queue protocols decide which sets are valid. */
+/* 队列成员关系链接。根据当前阻塞状态，任务的 run/wait/sleep/hrtimer 链接
+ * 可能已链接或未链接；切换和等待队列协议决定哪些链接集合有效。 */
 struct task_link_state {
-    list_node_t run;       /* class run queue */
-    list_node_t sleep;     /* CPU sleep queue (tick timeout) */
-    list_node_t wait;      /* wait queue / mutex / rt_mutex wait list */
-    list_node_t hrtimer;   /* CPU hrtimer queue (hi-res sleep) */
+    list_node_t run;       /* 调度类运行队列 */
+    list_node_t sleep;     /* CPU 睡眠队列（tick 超时） */
+    list_node_t wait;      /* 等待队列 / mutex / rt_mutex 等待链表 */
+    list_node_t hrtimer;   /* CPU hrtimer 队列（高精度睡眠） */
 };
 
 /*
- * Exit/join handshake.  task_exit() publishes exit.status then marks the task
- * DEAD.  exit.done is set only after sched_finish_switch() signs off the
- * switch-out, i.e. after the task has really left its stack; joiners wait for
- * that event before reusing the slot.  exit.claimed is owned by one joiner
- * and protected by the task pool lock.
+ * 退出/回收握手。task_exit() 先发布 exit.status，再标记任务为 DEAD。
+ * 只有 sched_finish_switch() 签收换出之后（即任务确实已离开自身栈之后），
+ * exit.done 才会置位；回收者在复用槽位前会等待这一事件。exit.claimed 归
+ * 单个回收者所有，并由任务池锁保护。
  */
 struct task_exit_state {
-    int status;             /* exit code passed to task_exit() */
-    bool done;              /* switch-out signed off; slot is fully off CPU */
-    bool claimed;           /* a joiner owns this zombie until reaping */
+    int status;             /* 传给 task_exit() 的退出码 */
+    bool done;              /* 换出已签收；槽位已完全离开 CPU */
+    bool claimed;           /* 回收者在完成回收前独占该僵尸任务 */
 };
 
 struct task {
-    uint64_t sp;             /* saved RSP; MUST stay at offset 0 */
-    uintptr_t stack_low;     /* lowest address, holds the stack canary */
-    uintptr_t stack_high;    /* one past the highest stack byte */
+    uint64_t sp;             /* 保存的 RSP；必须保持在偏移 0 */
+    uintptr_t stack_low;     /* 最低地址，存放栈 canary */
+    uintptr_t stack_high;    /* 栈最高字节的下一地址 */
     enum task_state state;
-    uint32_t preempt_count;  /* >0 disables passive preemption; per-task */
+    uint32_t preempt_count;  /* 大于 0 时禁止被动抢占；每任务一份 */
 
     struct task_cpu_state cpu;
     struct task_sched_state sched;
@@ -136,14 +129,14 @@ struct task {
     struct task_link_state links;
     struct task_exit_state exit;
 
-    /* Identity and entry metadata. */
-    void (*entry)(void *);   /* task entry; returning exits with status 0 */
+    /* 身份与入口元数据。 */
+    void (*entry)(void *);   /* 任务入口；返回时以状态 0 退出 */
     void *arg;
     uint32_t id;
     const char *name;
 };
 
-/* Effective RT classification used by the scheduler and rt_mutex. */
+/* 调度器和 rt_mutex 使用的有效 RT 判定。 */
 static inline bool task_sched_is_rt(const struct task *task)
 {
     return task != NULL &&
@@ -177,9 +170,9 @@ static inline uint8_t task_effective_rt_prio(const struct task *task)
 }
 
 /*
- * A base RR task remains round-robin unless inheritance actually raised its
- * effective priority above its base.  A NORMAL task with a pi boost is
- * effective-RT and behaves as FIFO; a base FIFO task is always FIFO.
+ * 基础策略为 RR 的任务仍保持轮转，除非优先级继承确实将其有效优先级提升到
+ * 基础优先级之上。带有 pi 提升的 NORMAL 任务属于有效 RT，按 FIFO 行为运行；
+ * 基础策略为 FIFO 的任务始终是 FIFO。
  */
 static inline bool task_rt_is_rr_effective(const struct task *task)
 {
@@ -188,35 +181,31 @@ static inline bool task_rt_is_rr_effective(const struct task *task)
 }
 
 /*
- * CPU0's boot context.  Phase 2 uses it as the task that switches away from
- * the boot stack; phase 3 makes it CPU0's per-CPU idle task (current and
- * idle_task pointers).  Its stack_low/stack_high are the boot stack bounds.
+ * CPU0 的启动上下文。阶段 2 将其作为从启动栈切换离开的任务；阶段 3 将其
+ * 设为 CPU0 的每 CPU idle 任务（current 和 idle_task 指针）。其
+ * stack_low/stack_high 为启动栈边界。
  */
 extern struct task task_boot;
 
 /*
- * Initialize the boot/idle task descriptor.  Must be called before
- * sched_init(&task_boot) or any manual task_switch() that uses task_boot.
+ * 初始化启动/idle 任务描述符。必须在 sched_init(&task_boot) 或任何使用
+ * task_boot 的手工 task_switch() 之前调用。
  */
 void task_init_boot(void);
 
 /*
- * Create a task from the static pool and prepare its initial stack frame.
- * Returns NULL when the pool is exhausted; a NULL entry is a programming
- * error and panics.  The new task starts in TASK_STATE_READY with its
- * links.run unlinked; the scheduler must enqueue it before it can run.
- * Pool allocation/reaping is serialized by a global lock; a slot held by an
- * unreaped DEAD task is not available to the allocator.
+ * 从静态任务池创建任务并准备其初始栈帧。池耗尽时返回 NULL；entry 为 NULL
+ * 属于编程错误，会触发 panic。新任务以 TASK_STATE_READY 启动，links.run
+ * 未链接；调度器必须先将其入队，它才能运行。池的分配/回收由全局锁串行化；
+ * 仍被未回收 DEAD 任务占用的槽位不会分配给分配器。
  */
 struct task *task_create(void (*entry)(void *), void *arg, const char *name);
 
 /*
- * Create a task pinned to cpu.  The CPU must be online and have a
- * scheduler when the task is eventually enqueued; creation itself only
- * initializes the descriptor.  task_create() pins to the calling CPU.
- * task_create_unpinned() creates a fair task that the scheduler may migrate
- * through wake placement / idle pull.  Enqueue still chooses the initial
- * CPU for an unpinned task.
+ * 创建绑定到 cpu 的任务。任务最终入队时，该 CPU 必须在线并且已有调度器；
+ * 创建本身只初始化描述符。task_create() 会绑定到调用它的 CPU。
+ * task_create_unpinned() 创建一个 fair 任务，调度器可以通过唤醒放置/idle
+ * pull 迁移它。对未绑定任务来说，入队时仍会为其选择初始 CPU。
  */
 struct task *task_create_on(uint32_t cpu, void (*entry)(void *), void *arg,
                             const char *name);
@@ -224,10 +213,9 @@ struct task *task_create_unpinned(void (*entry)(void *), void *arg,
                                   const char *name);
 
 /*
- * Create a pinned RT task with base policy TASK_SCHED_FIFO or TASK_SCHED_RR
- * and priority 1..99.  RT tasks are intentionally created pinned: phase 8
- * does not implement RT load balancing.  The scheduler's effective class is
- * decided by task_sched_is_rt()/task_effective_rt_prio().
+ * 创建基础策略为 TASK_SCHED_FIFO 或 TASK_SCHED_RR、优先级为 1..99 的绑定
+ * RT 任务。RT 任务刻意创建为绑定状态：阶段 8 不实现 RT 负载均衡。调度器采用
+ * 的有效调度类由 task_sched_is_rt()/task_effective_rt_prio() 决定。
  */
 struct task *task_create_rt_on(uint32_t cpu, enum task_sched_policy policy,
                                uint8_t priority, void (*entry)(void *),
@@ -237,168 +225,150 @@ struct task *task_create_rt(enum task_sched_policy policy, uint8_t priority,
                             const char *name);
 
 /*
- * Initialize the static idle task used by an AP (cpu >= 1).  The AP calls
- * this before sched_init(); the idle task uses the supplied AP stack bounds
- * and is never placed on a run queue.  CPU0 uses task_boot instead.
+ * 初始化 AP（cpu >= 1）使用的静态 idle 任务。AP 在 sched_init() 之前调用此
+ * 函数；该 idle 任务使用传入的 AP 栈边界，且永远不会进入运行队列。CPU0 使用
+ * task_boot。
  */
 struct task *task_init_ap_idle(uint32_t cpu, uintptr_t stack_low,
                                uintptr_t stack_high);
 
 /*
- * Terminate the current task with exit status.  Never returns.  The task
- * switches away in TASK_STATE_DEAD and remains a zombie until task_join()
- * reaps its slot.  Returning from a task entry is equivalent to
- * task_exit(0).
+ * 以指定退出状态终止当前任务。永不返回。任务以 TASK_STATE_DEAD 状态切换离开，
+ * 并保持僵尸状态，直到 task_join() 回收其槽位。从任务入口返回等价于
+ * task_exit(0)。
  *
- * The caller must be a normal RUNNING, non-idle task with IF enabled and
- * preempt_count == 0.  It must have released ordinary mutexes and wait
- * objects; spinlocks/irqsave sections are detected by the context checks and
- * a still-held rt_mutex is rejected.  No held-lock release is automatic.
+ * 调用者必须是普通、非 idle 的 RUNNING 任务，且 IF 已使能、preempt_count == 0。
+ * 它必须已经释放普通 mutex 和等待对象；上下文检查会识别自旋锁/irqsave 区段，
+ * 仍持有的 rt_mutex 会被拒绝。不会自动释放任何仍持有的锁。
  */
 NORETURN void task_exit(int status);
 
 /*
- * Wait for a task to exit and reclaim its static slot.  The target must be a
- * live (READY/RUNNING/BLOCKED) or zombie task from the static task pool, and
- * must not be the caller or an idle task.  The caller must be a normal RUNNING
- * task (task context); it blocks without a timeout while waiting.
+ * 等待任务退出并回收其静态槽位。目标必须是静态任务池中的活动任务
+ * （READY/RUNNING/BLOCKED）或僵尸任务，且不能是调用者自身或 idle 任务。
+ * 调用者必须是普通的 RUNNING 任务（任务上下文）；等待期间会无超时地阻塞。
  *
- * Only one joiner may claim a target.  On success the exit status is stored
- * in *status when non-NULL and the slot is returned to TASK_STATE_NEW; the
- * pointer is invalid after this call until a later task_create() returns the
- * same slot.  Returns false for an invalid/free/already-claimed target.  A
- * task that exits without a joiner remains a DEAD zombie and its slot is not
- * reused.
+ * 同一目标只能由一个回收者认领。成功时，若 *status 非 NULL 则写入退出状态，
+ * 并将槽位恢复为 TASK_STATE_NEW；本次调用之后该指针失效，直到后续
+ * task_create() 返回同一槽位。目标无效、空闲或已被认领时返回 false。任务
+ * 退出时若没有回收者，会保持 DEAD 僵尸状态，其槽位不会被复用。
  */
 bool task_join(struct task *task, int *status);
 
 /*
- * Scheduler callback after a DEAD task's switch-out has been signed off by
- * the next task.  Sets task.exit.done under the join wait-queue lock and
- * wakes joiners.  The caller must not invoke this before the task has really
- * left the CPU (sched_finish_switch() is the sign-off point).
+ * 下一个任务签收 DEAD 任务的换出后，由调度器调用的回调。在 join 等待队列锁
+ * 下置位 task.exit.done 并唤醒回收者。在该任务真正离开 CPU 之前，调用者不得
+ * 调用此函数（签收点是 sched_finish_switch()）。
  */
 void task_exit_ready(struct task *task);
 
 /*
- * Change a fair task's CPU affinity / pin policy.
+ * 修改 fair 任务的 CPU 亲和性/绑定策略。
  *
- * cpu is either a concrete CPU id or CPU_AFFINITY_ANY:
- *   - CPU_AFFINITY_ANY unpins the task.  It is allowed on a RUNNING/on_cpu
- *     task because nothing moves immediately; if the task is READY and
- *     queued, idle CPUs are kicked to pull it.  A later wake/idle pull may
- *     move it.
- *   - A concrete CPU pins the task.  Re-pinning to its current CPU is
- *     allowed on a RUNNING/on_cpu task; migrating to a different CPU is not.
- *   - READY and already queued: claim both CPU rq_locks in ascending CPU
- *     order, dequeue from the source class queue and enqueue on target;
- *   - READY and not queued: update affinity; a later enqueue uses target;
- *   - BLOCKED and off-CPU: update affinity, move its active timeout from the
- *     source CPU sleepq to target, and rebase the absolute deadline into the
- *     target CPU's tick domain; the future wake runs on target.
- * Idle tasks, NEW/DEAD tasks, invalid CPU ids, offline CPUs and CPUs without
- * an initialized scheduler return false.  A READY/BLOCKED task whose context switch has not
- * been signed off yet (task.cpu.switching_out) also returns false rather than
- * racing the switch; this window is short and the caller may retry after the
- * task is fully off-CPU.  The caller must not hold an rq_lock.  This is a
- * pin-policy/READY/BLOCKED migration helper; migrating a currently running
- * task to another CPU still requires stop/remote coordination and is
- * deliberately not supported here.
+ * cpu 是具体的 CPU ID 或 CPU_AFFINITY_ANY：
+ *   - CPU_AFFINITY_ANY 解除任务绑定。对 RUNNING/on_cpu 任务也允许使用，因为
+ *     此时不会立即迁移；若任务处于 READY 且已入队，会通知 idle CPU 来拉取。
+ *     后续的唤醒/idle pull 可以迁移该任务。
+ *   - 具体 CPU 会将任务绑定到该 CPU。对 RUNNING/on_cpu 任务，允许重新绑定到
+ *     其当前 CPU，但不允许迁移到其他 CPU。
+ *   - READY 且已入队：按 CPU 编号升序获取两把 rq_lock，从源调度类队列出队，
+ *     再入队到目标 CPU；
+ *   - READY 且未入队：更新亲和性，后续入队使用目标 CPU；
+ *   - BLOCKED 且 off-CPU：更新亲和性，把其活动超时从源 CPU sleepq 移到目标
+ *     CPU，并将绝对截止时间重基到目标 CPU 的 tick 域；后续唤醒在目标 CPU 上
+ *     进行。
+ * idle 任务、NEW/DEAD 任务、无效 CPU ID、离线 CPU 以及尚未初始化调度器的 CPU
+ * 均返回 false。若 READY/BLOCKED 任务的上下文切换尚未签收
+ * （task.cpu.switching_out），也会返回 false，而不会与切换竞争；该窗口很短，
+ * 调用者可在任务完全离开 CPU 后重试。调用者不得持有 rq_lock。此函数是绑定
+ * 策略/READY/BLOCKED 迁移辅助函数；把当前正在运行的任务迁移到其他 CPU 仍需
+ * 停止/远端协调，因此这里刻意不支持。
  */
 bool task_set_affinity(struct task *task, uint32_t cpu);
 
 /*
- * Set a fair task's relative weight (SCHED_WEIGHT_MIN..SCHED_WEIGHT_MAX).
- * Weight only affects future tick accounting; the task is not requeued.
- * Returns false for non-fair, NEW/DEAD tasks or an offline/uninitialized
- * target CPU.
- * The caller must not hold an rq_lock.  Invalid weight values panic.
+ * 设置 fair 任务的相对权重（SCHED_WEIGHT_MIN..SCHED_WEIGHT_MAX）。权重只影响
+ * 后续的 tick 记账；任务不会重新入队。任务不属于 fair 类、处于 NEW/DEAD 状态，
+ * 或目标 CPU 离线/未初始化时返回 false。调用者不得持有 rq_lock。无效权重值会
+ * 触发 panic。
  */
 bool task_set_weight(struct task *task, uint32_t weight);
 
 /*
- * Low-level context switch used by the scheduler.
+ * 调度器使用的底层上下文切换。
  *
- * The caller owns task states and run-queue membership; this function only
- * checks the pointer/IF preconditions and switches the saved RSP/registers.
- * Returns when another task switches back to prev.
+ * 调用者负责维护任务状态和运行队列成员关系；此函数只检查指针/IF 前置条件，
+ * 并切换保存的 RSP/寄存器。当另一个任务切换回 prev 时，该函数才会返回。
  */
 void task_switch_raw(struct task *prev, struct task *next);
 
 /*
- * Manual state-checked context switch from prev to next.
+ * 从 prev 切换到 next 的手工、带状态检查的上下文切换。
  *
- * Contract:
- *   - interrupts must be disabled (IF=0);
- *   - prev must be TASK_STATE_RUNNING, next must be TASK_STATE_READY;
- *   - the call returns only after another task switches back to prev.
+ * 约定：
+ *   - 必须关闭中断（IF=0）；
+ *   - prev 必须是 TASK_STATE_RUNNING，next 必须是 TASK_STATE_READY；
+ *   - 只有另一个任务切换回 prev 后，此调用才返回。
  *
- * Phase 3's scheduler uses task_switch_raw() instead.
+ * 阶段 3 的调度器改用 task_switch_raw()。
  */
 void task_switch(struct task *prev, struct task *next);
 
-/* True when the 64-bit stack canary at stack_low is intact. */
+/* 当 stack_low 处的 64 位栈 canary 完好时返回 true。 */
 bool task_check_canary(const struct task *task);
 
 /*
- * Phase 6 blocking and sleep contract.
+ * 阶段 6 的阻塞与睡眠约定。
  *
- * task_assert_can_block() panics unless the current context is a normal
- * RUNNING task, not in IRQ context, with preempt_count == 0 and IF enabled.
- * Blocking primitives must call it at entry.
+ * 除非当前上下文是普通的 RUNNING 任务、不在 IRQ 上下文、preempt_count == 0
+ * 且 IF 已使能，否则 task_assert_can_block() 会触发 panic。阻塞原语必须在入口
+ * 调用它。
  */
 void task_assert_can_block(const char *who);
 
 /*
- * Prepare the current task to block while the caller's wait-queue/mutex
- * condition lock is held.  wait_list is the caller's waiter list (task
- * links.wait); wq is the owning wait_queue for generic waits, or NULL for a
- * mutex.  This sets state=BLOCKED, records optional timeout data and adds
- * the task to the local CPU's sleep queue when timed; the caller releases
- * its condition lock and then calls task_block().  Lock order is
- * condition-lock -> local rq_lock.
+ * 在调用者持有等待队列/mutex 条件锁的情况下，把当前任务准备为阻塞状态。
+ * wait_list 是调用者的等待者链表（任务 links.wait）；wq 是通用等待所属的
+ * wait_queue，mutex 等待传入 NULL。此函数设置 state=BLOCKED，记录可选的超时
+ * 数据，并在带超时时把任务加入本地 CPU 的睡眠队列；调用者随后释放条件锁，
+ * 再调用 task_block()。加锁顺序为 condition-lock -> 本地 rq_lock。
  */
 void task_prepare_block(list_t *wait_list, struct wait_queue *wq, bool timed,
                         uint32_t deadline);
 
 /*
- * Schedule the current task away.  The caller must have prepared the task
- * under the wait-queue / mutex lock: state == TASK_STATE_BLOCKED, and any
- * links.wait has been inserted.  This function only performs the scheduling
- * step after that lock has been dropped.  It returns when the task is woken.
- * If the task was already scheduled/woken before this call, it returns
- * without sleeping.  A wake recorded while the task is still on_cpu is stored
- * in cpu.wake_pending and is resolved by the scheduler.
+ * 把当前任务调度走。调用者必须已在等待队列/mutex 锁下完成准备：
+ * state == TASK_STATE_BLOCKED，且 links.wait 已插入（如有）。此函数只在该锁
+ * 释放后执行调度步骤。任务被唤醒时返回。若任务在本次调用前已被调度/唤醒，
+ * 则直接返回而不睡眠。任务仍处于 on_cpu 时记录的唤醒会存入 cpu.wake_pending，
+ * 由调度器处理。
  */
 void task_block(void);
 
 /*
- * Low-level wakeup of a BLOCKED task.  The caller must already have removed
- * any links.wait from its queue and updated the protected condition.  Safe
- * from task and IRQ context; never schedules.  A task whose cpu.on_cpu is
- * still set gets cpu.wake_pending and is handled by its own
- * task_block/scheduler path instead of being put on the run queue twice.
+ * 唤醒 BLOCKED 任务的底层函数。调用者必须已经从队列中移除其 links.wait（如有），
+ * 并更新受保护的等待条件。可在任务上下文和 IRQ 上下文中安全调用；永不调度。
+ * 若任务的 cpu.on_cpu 仍置位，则记录 cpu.wake_pending，由该任务自身的
+ * task_block/调度器路径处理，避免重复加入运行队列。
  */
 void task_unblock(struct task *task);
 
 /*
- * Sleep the current task for at least ticks timer ticks.  ticks == 0 returns
- * immediately.  Woken tasks return normally; callers that need to know why
- * they woke should use a wait queue and recheck their condition.
+ * 让当前任务至少睡眠 ticks 个定时器 tick。ticks == 0 时立即返回。被唤醒的任务
+ * 会正常返回；需要知道唤醒原因时，调用者应使用等待队列并重新检查条件。
  */
 void task_sleep_ticks(uint32_t ticks);
 
 /*
- * High-resolution absolute sleep.  Blocks until time_now_ns() reaches
- * deadline_ns (must use the calibrated TSC/timebase; falls back to tick
- * sleep when the one-shot timer is unavailable).  Callers that need exact
- * timer IRQ latency can inspect task.timing.timer_irq_latency_ns after return.
- * While BLOCKED with an active hrtimer deadline, a task is not migrated;
- * the deadline lives on the current CPU's hrtimer queue.
+ * 高精度绝对睡眠。阻塞直到 time_now_ns() 达到 deadline_ns（必须使用已标定的
+ * TSC/时间基准；one-shot 定时器不可用时回退到 tick 睡眠）。需要精确定时器 IRQ
+ * 延迟的调用者可在返回后检查 task.timing.timer_irq_latency_ns。任务在带有
+ * 活动 hrtimer 截止时间的 BLOCKED 状态下不会被迁移；截止时间保存在当前 CPU 的
+ * hrtimer 队列中。
  */
 void task_sleep_until_ns(uint64_t deadline_ns);
 
-/* Called once per timer tick on each CPU to expire that CPU's sleep queue. */
+/* 每个 CPU 在每个定时器 tick 调用一次，用于处理该 CPU 睡眠队列中到期的超时。 */
 void task_sleep_tick(void);
 
 #endif /* TASK_LAB_TASK_H */

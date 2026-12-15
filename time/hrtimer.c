@@ -10,10 +10,9 @@
 #include "types.h"
 
 /*
- * Per-CPU high-resolution deadline queue.  It is protected by cpu->rq_lock
- * and uses task.links.hrtimer.  The timer ISR calls hrtimer_expire_locked()
- * with that lock held; ordinary wakeups call hrtimer_cancel_locked() through
- * sched_wake_locked().
+ * 每 CPU 的高精度 deadline 队列。它由 cpu->rq_lock 保护，并使用
+ * task.links.hrtimer。timer ISR 在持有该锁时调用 hrtimer_expire_locked()；
+ * 普通唤醒则通过 sched_wake_locked() 调用 hrtimer_cancel_locked()。
  */
 uint64_t hrtimer_next_deadline_ns_locked(struct cpu *cpu)
 {

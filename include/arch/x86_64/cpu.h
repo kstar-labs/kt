@@ -7,9 +7,9 @@
 struct cpu;
 
 /*
- * Per-CPU base: IA32_GS_BASE points at the current struct cpu.  The first
- * field of that struct is a self-pointer (see include/cpu.h), so this_cpu()
- * can recover the pointer with a single GS-relative load.
+ * per-CPU 基址：IA32_GS_BASE 指向当前的 struct cpu。该结构体的第一个
+ * 字段是指向自身的指针（见 include/cpu.h），因此 this_cpu() 只需一次
+ * GS 相对加载就能恢复该指针。
  */
 static inline void arch_set_gs_base(uintptr_t base)
 {
@@ -42,7 +42,7 @@ static inline bool arch_irq_enabled(void)
     return (flags & (1ULL << 9)) != 0;
 }
 
-/* Save RFLAGS and disable IF atomically for a scheduler/console critical section. */
+/* 为调度器/console 临界区原子地保存 RFLAGS 并关闭 IF。 */
 static inline uint64_t arch_irq_save(void)
 {
     uint64_t flags;
@@ -51,7 +51,7 @@ static inline uint64_t arch_irq_save(void)
     return flags;
 }
 
-/* Restore the RFLAGS value returned by arch_irq_save(). */
+/* 恢复 arch_irq_save() 返回的 RFLAGS 值。 */
 static inline void arch_irq_restore(uint64_t flags)
 {
     __asm__ volatile("pushq %0; popfq" ::"r"(flags) : "memory", "cc");
@@ -62,8 +62,8 @@ static inline void arch_cpu_relax(void)
     __asm__ volatile("pause" ::: "memory");
 }
 
-/* Halt with interrupts enabled.  The STI shadow makes the "sti; hlt" pair
- * safe when an interrupt is already pending. */
+/* 在开中断状态下停机。STI shadow 保证中断已经挂起时 "sti; hlt" 组合
+ * 仍然安全。 */
 static inline void arch_irq_enable_and_halt(void)
 {
     __asm__ volatile("sti; hlt" ::: "memory");
@@ -77,7 +77,7 @@ static inline uint64_t arch_read_cr2(void)
     return value;
 }
 
-/* Unserialized timestamp counter read (low overhead, monotonic on x86_64). */
+/* 未序列化的时间戳计数器读取（开销低，在 x86_64 上单调递增）。 */
 static inline uint64_t arch_read_tsc(void)
 {
     uint32_t low;
@@ -87,7 +87,7 @@ static inline uint64_t arch_read_tsc(void)
     return ((uint64_t)high << 32) | (uint64_t)low;
 }
 
-/* Trigger a software breakpoint in the current CPU.  Used by the IDT selftest. */
+/* 在当前 CPU 上触发软件断点。供 IDT selftest 使用。 */
 static inline void arch_breakpoint(void)
 {
     __asm__ volatile("int3");

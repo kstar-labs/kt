@@ -4,8 +4,8 @@
 #include "types.h"
 
 /*
- * Small cross-CPU synchronization helpers.  Plain per-CPU state needs no
- * atomics; fields published between CPUs (online, self_ok, counters) do.
+ * 小型的跨 CPU 同步辅助接口。普通的 per-CPU 状态不需要原子操作；
+ * 在 CPU 之间发布的字段（online、self_ok、计数器）则需要。
  */
 static inline void atomic_store_release_u32(uint32_t *ptr, uint32_t value)
 {

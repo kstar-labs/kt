@@ -103,9 +103,9 @@ static void blocked_worker_entry(void *arg)
     struct affinity_test_ctx *ctx = arg;
 
     /*
-     * It starts pinned to CPU1 and blocks with a tick timeout.  The
-     * controller moves its affinity to CPU0 while it is BLOCKED; the timeout
-     * must then wake it on CPU0 after its sleepq entry/deadline was moved.
+     * 该任务初始固定在 CPU1（pinned），并以 tick 超时进入阻塞。控制任务
+     * 在它处于 BLOCKED 时将其亲和性迁移到 CPU0；随后必须在 sleepq 项和
+     * deadline 都被搬移后，于 CPU0 上被超时唤醒。
      */
     affinity_check_current_cpu(1U);
     if (wait_queue_wait(&ctx->timeout_wq, never_ready, ctx,
@@ -151,9 +151,9 @@ static void affinity_controller_entry(void *arg)
         panic("affinity: controller is not fair");
 
     /*
-     * Running-task migration is not supported until the stop/remote
-     * coordination work of 7c; the API must reject it without changing
-     * affinity.  Invalid CPU ids are rejected likewise.
+     * 在阶段 7c 的 stop/remote 协调工作完成前，尚不支持迁移正在运行的
+     * 任务；该 API 必须拒绝这种请求且不改动亲和性。非法 CPU ID 也同样
+     * 会被拒绝。
      */
     if (task_set_affinity(cur, 1U))
         panic("affinity: running task was migrated");
@@ -166,9 +166,9 @@ static void affinity_controller_entry(void *arg)
     console_write("TEST PASS: affinity-running-reject\n");
 
     /*
-     * READY migration: put a worker on CPU0's fair queue, then move it to
-     * CPU1 before it can run.  The affinity change must use CPU1's rq_lock
-     * and send a reschedule IPI; the worker checks it actually runs on CPU1.
+     * READY 迁移：先把 worker 放入 CPU0 的 fair 队列，再在它运行前迁到
+     * CPU1。亲和性变更必须使用 CPU1 的 rq_lock，并发送 reschedule IPI；
+     * worker 会检查自己确实运行在 CPU1 上。
      */
     flags = arch_irq_save();
     ctx->ready_worker = task_create_on(0U, ready_worker_entry, ctx,
@@ -199,9 +199,9 @@ static void affinity_controller_entry(void *arg)
     console_write("TEST PASS: affinity-ready\n");
 
     /*
-     * BLOCKED migration: worker starts on CPU1 and blocks with a tick
-     * timeout.  Move it to CPU0 while it is off-CPU; the timeout must move
-     * to CPU0's sleepq (deadline rebased to CPU0 ticks) and wake it there.
+     * BLOCKED 迁移：worker 从 CPU1 启动，并以 tick 超时阻塞。在它处于
+     * off-CPU 状态时将其迁移到 CPU0；超时必须随之搬到 CPU0 的 sleepq
+     * （deadline 重基到 CPU0 的 tick 域），并让它在 CPU0 上被唤醒。
      */
     ctx->blocked_worker = task_create_on(1U, blocked_worker_entry, ctx,
                                          "aff-blocked");
@@ -213,8 +213,8 @@ static void affinity_controller_entry(void *arg)
         panic("affinity: blocked worker has no active timeout");
 
     /*
-     * Remember the remaining timeout in CPU1's tick domain, then verify the
-     * moved deadline is rebased into CPU0's (deliberately offset) domain.
+     * 记录 CPU1 tick 域中剩余的 timeout，然后验证搬迁后的 deadline 已
+     * 重基到 CPU0（刻意设置了偏移）的 tick 域中。
      */
     flags = arch_irq_save();
     spin_lock(&cpus[1].rq_lock);
@@ -283,9 +283,9 @@ NORETURN void selftest_affinity(void)
         panic("affinity selftest requires a quiescent setup");
 
     /*
-     * Let AP timers run for a while before CPU0's timer starts.  This gives
-     * the per-CPU timer_ticks domains a measurable offset so the BLOCKED
-     * migration test can detect a missed deadline rebase.
+     * 让 AP 的 timer 先运行一段时间，再启动 CPU0 的 timer。这样各 CPU 的
+     * timer_ticks 域之间会产生可测量的偏移，使 BLOCKED 迁移测试能够发现
+     * 遗漏的 deadline 重基。
      */
     arch_delay_ms(100U);
 

@@ -1,9 +1,9 @@
 /*
  * SPDX-License-Identifier: MIT
  *
- * Doubly linked list, ported from Avatar OS include/list.h for task-lab.
- * All operations are header-only static inline functions; the list does not
- * allocate memory and is not internally synchronized.
+ * 双向链表，从 Avatar OS 的 include/list.h 移植到 task-lab。
+ * 所有操作都是头文件内的 static inline 函数；链表不分配内存，
+ * 内部也不做同步。
  */
 #ifndef TASK_LAB_LIST_H
 #define TASK_LAB_LIST_H

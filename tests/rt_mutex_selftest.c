@@ -144,7 +144,7 @@ static void rtm_cleanup(void)
     task_sleep_ticks(2U);
 }
 
-/* ---- ordinary mutex: the fair owner is not boosted ---- */
+/* ---- 普通 mutex：fair 持有者不会被提升 ---- */
 
 static void rtm_ord_l_entry(void *arg)
 {
@@ -189,7 +189,7 @@ static void rtm_ord_med_entry(void *arg)
     rtm_park();
 }
 
-/* ---- rt_mutex: a fair owner inherits an RT waiter's priority ---- */
+/* ---- rt_mutex：fair 持有者继承 RT 等待者的优先级 ---- */
 
 static void rtm_pi_l_entry(void *arg)
 {
@@ -231,7 +231,7 @@ static void rtm_pi_med_entry(void *arg)
         rtm_ctx.pi_medium_loops++;
 }
 
-/* ---- two-level PI chain ---- */
+/* ---- 两级 PI 链 ---- */
 
 static void rtm_chain_l_entry(void *arg)
 {
@@ -462,7 +462,7 @@ static void rtm_controller_entry(void *arg)
     if (rt_mutex_unlock(&ctx->probe_m) == false)
         panic("rt-mutex: unlock of owned probe failed");
 
-    /* 1. Ordinary mutex must not boost the fair owner. */
+    /* 1. 普通 mutex 不得提升 fair 持有者。 */
     sched_enqueue(ctx->ord_l);
     rtm_wait(&ctx->ord_l_wq, &ctx->ord_l_ready, "ordinary L lock");
     if (ctx->ordinary_m.owner != ctx->ord_l)
@@ -475,7 +475,7 @@ static void rtm_controller_entry(void *arg)
     check_ordinary(ctx);
     rtm_cleanup();
 
-    /* 2. rt_mutex boosts the fair owner above the RT medium task. */
+    /* 2. rt_mutex 将 fair 持有者提升到高于 RT 中等优先级任务。 */
     sched_enqueue(ctx->pi_l);
     rtm_wait(&ctx->pi_l_wq, &ctx->pi_l_ready, "PI L lock");
     if (ctx->pi_m.owner != ctx->pi_l)
@@ -486,7 +486,7 @@ static void rtm_controller_entry(void *arg)
     check_pi(ctx);
     rtm_cleanup();
 
-    /* 3. H -> M -> L: both owners inherit through two rt_mutex edges. */
+    /* 3. H -> M -> L：两个持有者沿两条 rt_mutex 边依次继承。 */
     sched_enqueue(ctx->chain_l);
     rtm_wait(&ctx->chain_l_wq, &ctx->chain_l_ready, "chain L lock");
     sched_enqueue(ctx->chain_m);

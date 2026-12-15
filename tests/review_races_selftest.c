@@ -15,11 +15,11 @@
 #include "waitqueue.h"
 
 /*
- * Review stress for the two scheduler wake/placement paths that used to
- * silently lose an operation when affinity changed concurrently:
- *   - sched_enqueue() on a READY-not-queued task while another CPU keeps
- *     changing its affinity/pin policy;
- *   - sched_unblock() waking a BLOCKED waiter while another CPU migrates it.
+ * 针对两条调度器唤醒/放置路径的补充审查压力测试；这两条路径过去在
+ * 亲和性并发变更时会静默丢失操作：
+ *   - 对处于 READY 但尚未入队状态的任务调用 sched_enqueue()，同时另一颗
+ *     CPU 持续修改其亲和性/pin 策略；
+ *   - sched_unblock() 唤醒一个 BLOCKED 等待者，同时另一颗 CPU 正在迁移它。
  */
 #define RZ_ENQ_TASKS 8U
 #define RZ_ENQ_PEER_ITERS 50000U

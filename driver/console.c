@@ -7,9 +7,9 @@
 #include "types.h"
 
 /*
- * Console serialization: one complete output call holds a global irqsave
- * spinlock.  The raw helpers below do not take the lock, so public functions
- * never recurse into it.  The lock is not reentrant.
+ * console 串行化：一次完整的输出调用持有全局 irqsave 自旋锁。
+ * 下面的 raw 辅助函数不持锁，因此公共函数不会递归获取该锁。
+ * 该锁不可重入。
  */
 static spinlock_t console_spinlock = SPINLOCK_INIT;
 
@@ -137,10 +137,10 @@ static void console_vprintf_raw(const char *fmt, va_list ap)
             break;
         }
         /*
-         * The C types below are the SysV x86_64 variadic ABI types selected
-         * by the printf length modifier (int / long / long long / size_t).
-         * They are not interchangeable with fixed-width typedefs: va_arg
-         * must use the exact promoted argument type.
+         * 下面的 C 类型是由 printf 长度修饰符选出的 SysV x86_64
+         * 变参 ABI 类型（int / long / long long / size_t）。它们
+         * 不能与定宽 typedef 互换：va_arg 必须使用经默认提升后的
+         * 精确参数类型。
          */
         case 'd': {
             int64_t value;
@@ -172,7 +172,7 @@ static void console_vprintf_raw(const char *fmt, va_list ap)
             break;
         }
         default:
-            /* Unsupported conversion: print it literally so it is visible. */
+            /* 不支持的转换：按字面打印出来以便可见。 */
             console_putc_raw('%');
             console_putc_raw(*p);
             break;

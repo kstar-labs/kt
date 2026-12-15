@@ -15,7 +15,7 @@
 #include "trap.h"
 #include "types.h"
 
-/* Phase 8 class priority: RT > fair > idle. */
+/* 阶段 8 的调度类优先级：RT > fair > idle。 */
 static const struct sched_class *const sched_classes[] = {
     &sched_class_rt,
     &sched_class_fair,
@@ -98,11 +98,10 @@ static void sched_unlock_cpu_pair(struct sched_cpu_pair_lock *lock)
 }
 
 /*
- * Lock the run queue owning @task.  Affinity changes take the source (and
- * target) rq_lock, so a caller that is not holding the PI lock must validate
- * the affinity again after taking the lock.  This helper retries until the
- * CPU it locked is still the task's recorded CPU.  Interrupts are left
- * disabled on success; *flags owns the restore state.
+ * 锁定 @task 所属的运行队列。亲和性变更会获取源 CPU（以及目标 CPU）的
+ * rq_lock，因此未持有 PI 锁的调用方必须在取得该锁后重新校验亲和性。
+ * 该辅助函数会重试，直到它锁定的 CPU 仍是任务记录的 CPU。成功时中断
+ * 保持关闭；*flags 保存恢复所需的状态。
  */
 static struct cpu *sched_lock_task_cpu(struct task *task, uint64_t *flags)
 {
@@ -126,11 +125,10 @@ static struct cpu *sched_lock_task_cpu(struct task *task, uint64_t *flags)
 }
 
 /*
- * Affinity rules that cannot be inferred from the initial unlocked checks
- * alone.  Must be called with the task's source rq_lock held (or both CPUs'
- * locks for a move).  pi.waiting is the release/acquire mirror of blocked_on
- * so scheduler code can validate rt_mutex waiters without taking the PI lock
- * while holding rq_lock.
+ * 仅凭最初的无锁检查无法推断的亲和性规则。调用时必须持有任务源 CPU 的
+ * rq_lock（迁移时则要同时持有两个 CPU 的锁）。pi.waiting 是 blocked_on
+ * 的 release/acquire 镜像，使调度器代码在持有 rq_lock 时无需获取 PI 锁，
+ * 也能校验 rt_mutex 等待者。
  */
 static bool sched_affinity_guard_blocked_locked(const struct task *task)
 {
@@ -142,10 +140,9 @@ static bool sched_affinity_guard_blocked_locked(const struct task *task)
 }
 
 /*
- * Load metrics for unpinned fair-task placement.  Both the currently running
- * fair task and queued fair tasks count; a CPU running a fair task is not
- * idle even when its fair queue is empty.  The small static task limit makes
- * a scan cheap enough for this phase.
+ * 用于未 pinned 的 fair 任务放置的负载指标。正在运行的 fair 任务和队列
+ * 中的 fair 任务都计入；即使 fair 队列为空，运行 fair 任务的 CPU 也不算
+ * idle。较小的静态任务上限使扫描成本对本阶段而言足够低。
  */
 static void sched_fair_load_locked(struct cpu *cpu, uint32_t *nr,
                                    uint64_t *weight_sum)
@@ -175,7 +172,7 @@ static void sched_fair_load_locked(struct cpu *cpu, uint32_t *nr,
     *weight_sum = sum;
 }
 
-/* Select the highest-vruntime unpinned READY fair task in a class queue. */
+/* 从类队列中选择 vruntime 最高、未 pinned 的 READY fair 任务。 */
 static struct task *sched_find_unpinned_victim_locked(struct cpu *cpu)
 {
     list_node_t *node = list_last(&cpu->runq);
@@ -194,8 +191,8 @@ static struct task *sched_find_unpinned_victim_locked(struct cpu *cpu)
 }
 
 /*
- * Choose the least-loaded online CPU for a new/woken unpinned task.  Load is
- * (weight sum, nr_running); ties keep the lower CPU index for determinism.
+ * 为新任务或刚被唤醒的未 pinned 任务选择负载最低的在线 CPU。负载由
+ * （权重和，nr_running）衡量；并列时选择较小 CPU 索引以保证确定性。
  */
 static uint32_t sched_choose_cpu_unpinned(void)
 {
@@ -254,7 +251,7 @@ static void sched_kick_cpu(struct cpu *cpu)
     lapic_send_ipi(cpu->apic_id, (uint8_t)TRAP_VECTOR_RESCHED);
 }
 
-/* Ask the local CPU to take a reschedule trap after its current critical section. */
+/* 让本地 CPU 在当前临界区结束后接受一次重调度 trap。 */
 static void sched_kick_self(void)
 {
     struct cpu *cpu = this_cpu();
@@ -265,10 +262,10 @@ static void sched_kick_self(void)
 }
 
 /*
- * Would a READY task of this CPU preempt the currently running task?
- * This is the RT wakeup rule: an effective RT task interrupts fair/boosted
- * work immediately, and a higher RT priority interrupts a lower RT priority.
- * Fair wakes still wait for a tick/trap-return scheduling point.
+ * 本 CPU 上的 READY 任务会抢占当前正在运行的任务吗？
+ * 这里采用 RT 唤醒规则：有效 RT 任务会立即打断 fair 任务或被提升的任务，
+ * 更高 RT 优先级会抢占更低 RT 优先级。fair 任务的唤醒仍须等待 tick 或
+ * trap 返回的调度点。
  */
 static bool sched_ready_preempts_current_locked(struct cpu *cpu,
                                                 struct task *task)
@@ -283,12 +280,11 @@ static bool sched_ready_preempts_current_locked(struct cpu *cpu,
         return false;
 
     /*
-     * sched_schedule() clears on_cpu/switching_out under rq_lock before it
-     * publishes cpu->current = next after releasing the lock.  A concurrent
-     * PI boost can observe the outgoing task as current in that window.
-     * Treat that stale current conservatively as preemptible by an RT task;
-     * missing the kick here could starve a newly boosted owner behind a
-     * lower-priority next task.
+     * sched_schedule() 会在 rq_lock 下清除 on_cpu/switching_out 状态，
+     * 然后在释放锁之后才发布 cpu->current = next。并发发生的 PI 提升可能
+     * 在这个窗口内仍将即将切出的任务视为 current。这里保守地把这个过期的
+     * current 当作可被 RT 任务抢占；如果此处漏发 IPI，刚刚被提升的持有者
+     * 可能排在一个优先级更低的 next 任务之后而饿死。
      */
     if (!cur->cpu.on_cpu || cur->cpu.switching_out)
         return true;
@@ -297,7 +293,7 @@ static bool sched_ready_preempts_current_locked(struct cpu *cpu,
     return task_effective_rt_prio(task) > task_effective_rt_prio(cur);
 }
 
-/* Any class's local run queue has a READY task? */
+/* 任一调度类的本地运行队列中是否有 READY 任务？ */
 static bool sched_local_has_work_locked(struct cpu *cpu)
 {
     if (!list_is_empty(&cpu->runq))
@@ -309,7 +305,7 @@ static bool sched_local_has_work_locked(struct cpu *cpu)
     return false;
 }
 
-/* Wake idle CPUs so their idle-pull path can inspect newly unpinned work. */
+/* 唤醒 idle CPU，使其 idle-pull 路径可以检查刚取消 pin 的任务。 */
 static void sched_kick_idle_cpus(void)
 {
     for (uint32_t i = 0U; i < CONFIG_SMP_CPUS; i++) {
@@ -411,10 +407,9 @@ void sched_finish_switch(void)
     spin_unlock(&cpu->rq_lock);
 
     /*
-     * A DEAD task's stack/slot may only be reused after this sign-off.  The
-     * next task is now executing, so publish exit.done and wake joiners.
-     * No other lock is held here: rq_lock was released above and the join
-     * wait-queue lock is the outer condition lock (condition -> rq order).
+     * DEAD 任务的栈/槽位只能在此签收之后复用。此时 next 任务已经在执行，
+     * 因此发布 exit.done 并唤醒 join 等待者。这里不持有其他锁：rq_lock 已在
+     * 上面释放，而 join 等待队列锁是外层的条件锁（锁序为 condition -> rq）。
      */
     if (dead)
         task_exit_ready(prev);
@@ -444,11 +439,10 @@ void sched_enqueue(struct task *task)
         panic("sched_enqueue: task %u is already queued", task->id);
 
     /*
-     * A READY-not-queued task can be reconfigured concurrently by
-     * task_set_affinity()/sched_set_pi_boost() (for example when a task was
-     * just created and its pointer is shared).  Hold both the task's
-     * recorded source rq and the selected target rq across the final
-     * validation, then retry if the source/affinity or pin/RT policy moved.
+     * 处于 READY 但尚未入队的任务，可能被并发的 task_set_affinity()/
+     * sched_set_pi_boost() 重新配置（例如任务刚创建、其指针已被共享）。
+     * 在最终校验期间同时持有该任务记录的源 rq 和选定的目标 rq；如果源
+     * CPU/亲和性或 pin/RT 策略发生变化，则重试。
      */
     for (;;) {
         source_cpu = task->cpu.affinity;
@@ -557,10 +551,9 @@ void sched_unblock(struct task *task)
               task->cpu.affinity);
 
     /*
-     * The waiter has already been removed from its wait structure by the
-     * caller.  If a concurrent task_set_affinity() changes its CPU while we
-     * are selecting a wake target, we must retry rather than return: the
-     * pending wake cannot be reconstructed by the wait queue afterwards.
+     * 调用方已经从等待结构中移除了该等待者。如果在选择唤醒目标期间，
+     * 并发的 task_set_affinity() 改变了它的 CPU，我们必须重试而不能返回：
+     * 之后等待队列无法重建这次待处理的唤醒。
      */
     for (;;) {
         source_cpu = task->cpu.affinity;
@@ -613,8 +606,8 @@ void sched_unblock(struct task *task)
             target_cpu = source->cpu_index;
     } else {
         /*
-         * An unpinned off-CPU task is being woken now, so its timeout can be
-         * dropped rather than rebased.  Its next run is on the selected CPU.
+         * 未 pinned 且已离开 CPU 的任务正在被唤醒，因此可以直接丢弃它的
+         * 超时设置，而不必换算基准。它下次将运行在选定的 CPU 上。
          */
         sched_detach_sleep_locked(source, task);
         task->cpu.affinity = target_cpu;
@@ -687,8 +680,8 @@ void sched_set_pi_boost(struct task *task, uint8_t priority)
               task->sched.on_rq && !task->cpu.on_cpu;
 
     /*
-     * Dequeue before changing pi.priority so the old priority queue is
-     * still known; then update the class/priority and re-enqueue.
+     * 先出队再修改 pi.priority，这样旧优先级队列仍然可确定；随后更新
+     * 调度类/优先级并重新入队。
      */
     if (requeue)
         sched_class_dequeue_locked(cpu, task);
@@ -723,10 +716,10 @@ void sched_set_pi_boost(struct task *task, uint8_t priority)
 }
 
 /*
- * Timer tick accounting.  Runs in timer IRQ context and never schedules;
- * it returns true when the current class wants a reschedule decision (fair
- * accounting, RR slice expiry, or idle).  The caller only raises
- * need_resched when this returns true or another event set it.
+ * timer tick 记账。运行于 timer IRQ 上下文，且从不调度；当当前调度类
+ * 需要进行重调度判断时返回 true（fair 记账、RR 时间片耗尽或 idle）。
+ * 调用方只有在它返回 true 或其他事件已设置 need_resched 时，才会置位
+ * need_resched。
  */
 bool sched_tick(void)
 {
@@ -901,7 +894,7 @@ bool task_set_affinity(struct task *task, uint32_t cpu)
     if (task->state == TASK_STATE_DEAD || task->state == TASK_STATE_NEW)
         return false;
     if (task_sched_is_rt(task) || rt_mutex_task_is_waiting(task))
-        return false; /* no RT migration or rt_mutex waiter migration */
+        return false; /* 不做 RT 迁移，也不迁移 rt_mutex 等待者 */
 
     if (unpin) {
         flags = arch_irq_save();
@@ -976,9 +969,8 @@ bool task_set_affinity(struct task *task, uint32_t cpu)
                       task->id);
 
             /*
-             * timer_ticks are per-CPU and their origins are not synchronized.
-             * Preserve the remaining wall time by rebasing the absolute
-             * deadline into the target CPU's tick domain.
+             * timer_ticks 是每 CPU 的，且各 CPU 的起点并不同步。将绝对
+             * deadline 换算到目标 CPU 的 tick 域，以保留剩余的墙钟时间。
              */
             source_now = atomic_load_acquire_u32(&source->timer_ticks);
             if (!timer_tick_reached(source_now, task->wait.deadline_ticks))
@@ -1073,9 +1065,9 @@ void sched_schedule(void)
         }
     } else if (prev->state == TASK_STATE_DEAD) {
         /*
-         * task_exit() must never make a dead task runnable again.  Its
-         * stack and slot stay reserved until the next task's
-         * sched_finish_switch() publishes exit.done.
+         * task_exit() 绝不能让已死亡的任务重新变为可运行。它的栈和槽位
+         * 会一直保留，直到下一个任务在 sched_finish_switch() 中发布
+         * exit.done。
          */
         prev->sched.yield_requested = false;
         prev->sched.rt_requeue_head = false;
@@ -1118,12 +1110,11 @@ void sched_schedule(void)
     next->cpu.wake_pending = false;
     spin_unlock(&cpu->rq_lock);
     /*
-     * spin_unlock() calls preempt_enable() for the old current task, so the
-     * current pointer must still be `prev` until the lock is released.
-     * Newly selected tasks are already RUNNING/on_cpu, so remote wakers will
-     * not try to modify them during this tiny window.  A PI boost of another
-     * READY task can still observe the stale pointer; the preemption helper
-     * handles the switching-out current conservatively.
+     * spin_unlock() 会为旧的 current 任务调用 preempt_enable()，因此释放锁
+     * 之前 current 指针必须仍然是 `prev`。新选中的任务已经处于
+     * RUNNING/on_cpu，所以远端唤醒者在这个极短窗口内不会尝试修改它们。
+     * 但另一个 READY 任务的 PI 提升仍可能观察到这个过期指针；抢占辅助
+     * 函数会保守地处理正在切出的 current。
      */
     cpu->current = next;
     task_switch_raw(prev, next);

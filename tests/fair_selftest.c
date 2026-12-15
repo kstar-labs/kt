@@ -61,8 +61,8 @@ static void fair_controller_entry(void *arg)
         panic("fair: idle task is not in the idle class");
 
     /*
-     * Enqueue all workers without an intervening tick so their first run
-     * counters and the measurement window start from the same point.
+     * 在中间不产生 tick 的情况下入队全部 worker，使它们首次运行时的计数
+     * 与测量窗口从同一时间点开始。
      */
     flags = arch_irq_save();
     for (uint32_t i = 0U; i < FAIR_TEST_WORKERS; i++) {
@@ -78,7 +78,7 @@ static void fair_controller_entry(void *arg)
             panic("fair: new task %u is not fair", i);
         ctx->workers[i] = task;
 
-        /* A and C are weight 1, B is weight 2. */
+        /* A 和 C 的权重为 1，B 的权重为 2。 */
         if (!task_set_weight(task, i == 1U ? 2048U : 1024U))
             panic("fair: task_set_weight failed");
         if (task->sched.weight != (i == 1U ? 2048U : 1024U))
@@ -93,7 +93,7 @@ static void fair_controller_entry(void *arg)
     if (end - start < FAIR_WINDOW_TICKS)
         panic("fair: fixed tick window too short: %u", end - start);
 
-    /* Read the per-task run-time counters consistently under rq_lock. */
+    /* 在 rq_lock 下读取各任务的运行时间计数，保证快照一致。 */
     flags = arch_irq_save();
     spin_lock(&cpu->rq_lock);
     a = ctx->workers[0]->sched.runtime_ticks;
@@ -110,10 +110,10 @@ static void fair_controller_entry(void *arg)
               (unsigned long long)c);
 
     /*
-     * Weights are A:C = 1:1 and B = 2.  Over a 200-tick window a 0.7..1.3
-     * band for the equal-weight pair and a 1.7..2.3 band for B/A tolerate
-     * tick granularity and the controller's wakeup delay while still
-     * rejecting FIFO/equal-weight execution and starvation.
+     * A 与 C 权重相等，B 的权重是它们的两倍。在 200 tick 的窗口内，等权
+     * 任务对的比值采用 0.7..1.3 的区间、B/A 采用 1.7..2.3 的区间，
+     * 以容忍 tick 粒度和控制任务的唤醒延迟，同时仍能排除 FIFO/等权执行
+     * 与饥饿。
      */
     if (b * 100U < a * 170U || b * 100U > a * 230U)
         panic("fair: weight ratio wrong a=%llu b=%llu",
@@ -151,8 +151,8 @@ NORETURN void selftest_fair(void)
         panic("fair selftest: timer/IF setup is wrong");
 
     /*
-     * With no fair task, the scheduler must fall through to the idle class
-     * and keep the current idle task without switching.
+     * 没有 fair 任务时，调度器必须回退到 idle 类，并保持当前 idle 任务
+     * 不变，不进行切换。
      */
     sched_schedule();
     if (sched_current() != &task_boot ||

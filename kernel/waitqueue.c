@@ -41,9 +41,8 @@ bool wait_queue_wait(wait_queue_t *wq, wait_condition_fn cond, void *arg,
         spin_lock_irqsave(&wq->lock, &flags);
 
         /*
-         * A timeout wakeup leaves the waiter node in place (the tick path
-         * never takes wait-queue locks); a signal wakeup removes it.  Remove
-         * any leftover unconditionally before checking the condition again.
+         * 超时唤醒会保留等待者节点（tick 路径从不获取等待队列锁）；信号
+         * 唤醒则会移除它。在再次检查条件之前，无条件清理任何残留节点。
          */
         if (list_contains(&wq->waiters, &cur->links.wait))
             list_delete(&wq->waiters, &cur->links.wait);
@@ -68,13 +67,12 @@ bool wait_queue_wait(wait_queue_t *wq, wait_condition_fn cond, void *arg,
         task_block();
 
         /*
-         * A blocked timed waiter may be moved to another CPU (explicit
-         * task_set_affinity() or wake placement).  task_set_affinity()
-         * rebases the sleepq deadline into the target CPU's tick domain, but
-         * this loop also owns a local absolute deadline.  Convert that local
-         * value before rechecking the condition or going back to sleep;
-         * otherwise a false wake leaves the new CPU's sleepq holding an
-         * absolute deadline from the old CPU's tick domain.
+         * 被阻塞的定时等待者可能被迁移到另一个 CPU（显式调用
+         * task_set_affinity() 或唤醒时的放置选择）。task_set_affinity() 会
+         * 把 sleepq 的 deadline 换算到目标 CPU 的 tick 域，但本循环也持有
+         * 一个局部绝对 deadline。在重新检查条件或再次睡眠之前，必须先换算
+         * 这个局部值；否则一次虚假唤醒会让新 CPU 的 sleepq 继续持有一个
+         * 来自旧 CPU tick 域的绝对 deadline。
          */
         if (timed) {
             struct cpu *new_cpu = this_cpu();

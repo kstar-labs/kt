@@ -18,12 +18,12 @@
 #include "waitqueue.h"
 
 /*
- * Review coverage for the affinity/PI guard contract.
+ * 补充审查覆盖：亲和性/PI 保护约定。
  *
- * task_set_affinity() must reject base RT tasks, effective-RT owners, tasks
- * blocked on an rt_mutex, tasks with an active hi-res sleep, idle tasks, and
- * NEW/DEAD tasks.  These are the static cases around the lock-order and
- * state-mirror validation that protects against concurrent PI changes.
+ * task_set_affinity() 必须拒绝基础 RT 任务、因 PI 提升而成为有效 RT 的锁
+ * 持有者、因 rt_mutex 阻塞的任务、已启动高精度睡眠的任务、idle 任务，
+ * 以及 NEW/DEAD 任务。这些静态用例覆盖锁序与状态镜像校验，用于防范
+ * 并发的 PI 变更。
  */
 #define RA_WORKER_CPU 1U
 #define RA_TIMEOUT_TICKS 500U
@@ -297,13 +297,13 @@ static void ra_controller_entry(void *arg)
     atomic_store_release_u32(&ctx->gate_ready, 0U);
     atomic_store_release_u32(&ctx->owner_owns, 0U);
 
-    /* Idle tasks are never affinity targets. */
+    /* idle 任务永远不能作为亲和性调整的目标。 */
     ra_require_rejected(&task_boot, "idle");
     if (task_set_weight(&task_boot, 2048U))
         panic("idle: weight was accepted");
     console_write("TEST PASS: review-affinity-idle-reject\n");
 
-    /* A base RT task is pinned regardless of its current state. */
+    /* 基础 RT 任务无论当前处于何种状态都保持 pinned。 */
     task = task_create_rt_on(RA_WORKER_CPU, TASK_SCHED_FIFO, 50U,
                              ra_simple_exit_entry, ctx, "ra-rt");
     if (task == NULL)
@@ -315,7 +315,7 @@ static void ra_controller_entry(void *arg)
     ra_join_ok(task, "base RT");
     console_write("TEST PASS: review-affinity-rt-reject\n");
 
-    /* A fair task blocked on an rt_mutex is also not migratable. */
+    /* 因 rt_mutex 而阻塞的 fair 任务同样不可迁移。 */
     rt_mutex_lock(&ctx->held_mutex);
     task = task_create_on(RA_WORKER_CPU, ra_rtmutex_waiter_entry, ctx,
                           "ra-rtmutex-waiter");
@@ -335,9 +335,9 @@ static void ra_controller_entry(void *arg)
     console_write("TEST PASS: review-affinity-rtmutex-waiter-reject\n");
 
     /*
-     * A fair owner blocked on an ordinary wait queue becomes effective RT
-     * when an RT waiter blocks on its rt_mutex.  The owner must then reject
-     * affinity changes even though it is not itself an rt_mutex waiter.
+     * 当 RT 等待者阻塞在某个 fair 持有者的 rt_mutex 上时，如果该持有者
+     * 正阻塞在普通等待队列上，它就会被提升为有效 RT。即使持有者自身并不是
+     * rt_mutex 的等待者，也必须拒绝亲和性变更。
      */
     task = task_create_on(RA_WORKER_CPU, ra_owner_entry, ctx, "ra-pi-owner");
     if (task == NULL)
@@ -363,7 +363,7 @@ static void ra_controller_entry(void *arg)
     ra_join_ok(waiter, "PI waiter");
     console_write("TEST PASS: review-affinity-pi-owner-reject\n");
 
-    /* An armed hi-res sleep task cannot be moved while its deadline is live. */
+    /* 已启动高精度睡眠的任务在其 deadline 生效期间不可迁移。 */
     task = task_create_on(RA_WORKER_CPU, ra_hrtimer_entry, ctx,
                           "ra-hrtimer");
     if (task == NULL)
@@ -376,7 +376,7 @@ static void ra_controller_entry(void *arg)
     ra_join_ok(task, "hrtimer");
     console_write("TEST PASS: review-affinity-hrtimer-reject\n");
 
-    /* DEAD and reaped/NEW slots reject both affinity and weight changes. */
+    /* DEAD 任务以及已回收后处于 NEW 的槽位，都会拒绝亲和性和权重变更。 */
     task = task_create_on(RA_WORKER_CPU, ra_simple_exit_entry, ctx,
                           "ra-dead");
     if (task == NULL)

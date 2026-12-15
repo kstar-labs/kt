@@ -1,13 +1,13 @@
 /*
- * Deterministic callee-saved-register test for the context switch.
+ * 上下文切换的确定性 callee-saved 寄存器测试。
  *
  * uint64_t arch_test_callee_saved(struct task *prev, struct task *next,
  *                                  uint64_t pattern);
  *
- * Loads distinct pattern-derived values into rbx, rbp, r12-r15, calls
- * task_switch(prev, next), and, after the switch returns, reports which of
- * those registers changed.  The helper itself follows the SysV ABI: it saves
- * and restores the caller's callee-saved registers around the patterns.
+ * 将 pattern 派生的不同值装入 rbx、rbp、r12-r15，调用
+ * task_switch(prev, next)，切换返回后报告这些寄存器中哪些发生了
+ * 变化。该辅助函数自身遵循 SysV ABI：它在设置这些模式值的前后
+ * 保存并恢复调用者的 callee-saved 寄存器。
  */
 
 .section .text
@@ -17,7 +17,7 @@
 .globl arch_test_callee_saved
 .type arch_test_callee_saved, @function
 arch_test_callee_saved:
-    /* Save the caller's callee-saved registers. */
+    /* 保存调用者的 callee-saved 寄存器。 */
     pushq %rbx
     pushq %rbp
     pushq %r12
@@ -26,18 +26,18 @@ arch_test_callee_saved:
     pushq %r15
 
     /*
-     * Save prev/next/pattern.  After these pushes the stack is 16-byte
-     * aligned for the call below:
+     * 保存 prev/next/pattern。完成这些压栈后，栈对下面的调用是
+     * 16 字节对齐的：
      *   [rsp+0]  pattern
      *   [rsp+8]  next
      *   [rsp+16] prev
-     *   [rsp+24] saved r15 ... [rsp+64] saved rbx
+     *   [rsp+24] 已保存的 r15 ... [rsp+64] 已保存的 rbx
      */
     pushq %rdi
     pushq %rsi
     pushq %rdx
 
-    /* Install distinct values derived from pattern. */
+    /* 装入由 pattern 派生的不同值。 */
     movq %rdx, %rbx
     movq %rdx, %rbp
     xorq $0x11111111, %rbp
@@ -54,7 +54,7 @@ arch_test_callee_saved:
     movq 8(%rsp), %rsi
     call task_switch
 
-    /* Compare the callee-saved values with their expected patterns. */
+    /* 将 callee-saved 的值与各自期望的模式比较。 */
     movq 0(%rsp), %rdx
     xorl %eax, %eax
 
@@ -92,7 +92,7 @@ arch_test_callee_saved:
     je 6f
     orq $32, %rax
 6:
-    /* Discard pattern/next/prev, then restore the caller's registers. */
+    /* 丢弃 pattern/next/prev，然后恢复调用者的寄存器。 */
     addq $24, %rsp
     popq %r15
     popq %r14

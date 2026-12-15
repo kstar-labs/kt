@@ -30,7 +30,7 @@ void mutex_lock(mutex_t *mutex)
     for (;;) {
         spin_lock_irqsave(&mutex->lock, &flags);
 
-        /* A wakeup path normally removes the node; clean up defensively. */
+        /* 唤醒路径通常会移除该节点；这里做防御性清理。 */
         if (list_contains(&mutex->waiters, &cur->links.wait))
             list_delete(&mutex->waiters, &cur->links.wait);
         cur->wait.queue = NULL;

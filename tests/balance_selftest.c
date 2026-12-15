@@ -238,8 +238,8 @@ static void spread_worker_entry(void *arg)
     struct task *cur = sched_current();
 
     /*
-     * Stay runnable until the controller has finished the initial placement
-     * batch; this keeps each target CPU's load visible to later placements.
+     * 在控制任务完成初始放置批次前保持可运行；这样后续放置仍能看到各
+     * 目标 CPU 的负载。
      */
     while (ctx->spread_go == 0U) {
         balance_check_current();
@@ -355,7 +355,7 @@ static void balance_controller_entry(void *arg)
     if (cpu->cpu_index != 0U || cur != ctx->controller || !cur->cpu.pinned)
         panic("balance: controller is on the wrong cpu/state");
 
-    /* Pin-policy changes on a RUNNING task must not move it. */
+    /* 对 RUNNING 任务的 pin 策略变更不得迁移该任务。 */
     if (!task_set_affinity(cur, CPU_AFFINITY_ANY) || cur->cpu.pinned ||
         cur->cpu.affinity != 0U)
         panic("balance: running unpin policy change failed");
@@ -363,7 +363,7 @@ static void balance_controller_entry(void *arg)
         cur->cpu.affinity != 0U)
         panic("balance: running re-pin policy change failed");
 
-    /* Phase 1: unpinned task creation placement, all four CPUs used. */
+    /* 阶段 1：unpinned 任务的创建放置，四颗 CPU 均被使用。 */
     flags = arch_irq_save();
     for (uint32_t i = 0U; i < BALANCE_SPREAD_WORKERS; i++) {
         struct task *task;
@@ -394,7 +394,7 @@ static void balance_controller_entry(void *arg)
     }
     console_write("TEST PASS: balance-spread\n");
 
-    /* Phase 2: pinned load on CPU2/CPU3, then wake placement off CPU3. */
+    /* 阶段 2：在 CPU2/CPU3 上施加 pinned 负载，然后验证唤醒放置避开 CPU3。 */
     for (uint32_t i = 0U; i < BALANCE_HOGS; i++) {
         ctx->hog_args[i].ctx = ctx;
         ctx->hog_args[i].expected_cpu = BALANCE_HOG_CPU;
@@ -439,7 +439,7 @@ static void balance_controller_entry(void *arg)
               BALANCE_WAKE_CPU);
     console_write("TEST PASS: balance-wake-placement\n");
 
-    /* Phase 3: CPU1 becomes idle while CPU0 has two unpinned READY tasks. */
+    /* 阶段 3：CPU1 进入空闲，而 CPU0 上有两个 unpinned 的 READY 任务。 */
     ctx->blocker = task_create_on(BALANCE_BLOCKER_CPU, blocker_entry, ctx,
                                   "bal-blocker");
     if (ctx->blocker == NULL)

@@ -7,11 +7,11 @@
 #include "panic.h"
 #include "types.h"
 
-/* Filled once on the BSP; read by every CPU afterwards. */
+/* 在 BSP 上填充一次；此后每个 CPU 都读取它。 */
 static uint64_t time_tsc_hz;
 static const char *time_tsc_source = "none";
 
-/* Architecture hooks in arch/x86_64/time.c. */
+/* 位于 arch/x86_64/time.c 的架构钩子。 */
 uint64_t arch_time_detect_tsc_hz(const char **source);
 bool arch_time_tsc_deadline_supported(void);
 
@@ -83,9 +83,9 @@ uint64_t time_now_ns(void)
         return time_tsc_to_ns(arch_read_tsc());
 
     /*
-     * Coarse fallback: CPU0's 1 kHz tick is a single, monotonic clock origin.
-     * It is only for boot/fallback diagnostics, never for high-res latency
-     * claims.  Per-CPU timer origins are otherwise deliberately independent.
+     * 粗粒度回退：CPU0 的 1 kHz tick 是单一且单调的时钟原点。它仅用于
+     * 启动/回退诊断，绝不能作为高精度延迟结论的依据。除此之外，每 CPU 的
+     * timer 原点有意保持独立。
      */
     return (uint64_t)atomic_load_acquire_u32(&cpus[0].timer_ticks) *
            1000000ULL;

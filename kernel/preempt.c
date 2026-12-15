@@ -40,9 +40,9 @@ void preempt_enable(void)
         return;
 
     /*
-     * Close the window between the need_resched check and the switch.
-     * sched_schedule() is entered with interrupts disabled and restores
-     * its own zero flags on return; we restore the caller's IF after it.
+     * 关闭 need_resched 检查与切换之间的窗口。
+     * sched_schedule() 在关中断状态下进入，返回时恢复它自己保存的关中断状态；
+     * 随后由我们恢复调用方的 IF。
      */
     flags = arch_irq_save();
     if (atomic_load_acquire_u32(&cpu->need_resched) != 0U)

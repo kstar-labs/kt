@@ -5,20 +5,19 @@
 #include "types.h"
 
 /*
- * Console output goes to COM1 (QEMU -serial).
+ * console 输出发往 COM1（QEMU -serial）。
  *
- * Format support is deliberately small:
+ * 格式支持有意保持精简：
  *   %%  %c  %s  %d  %u  %x  %p
- * Integer conversions accept the length modifiers l, ll and z.
- * Width, precision and flags are not implemented; using them is a bug.
+ * 整数转换接受长度修饰符 l、ll 和 z。
+ * 不支持宽度、精度和标志；使用它们就是 bug。
  *
- * Output is synchronous (busy-wait on the UART).  Public output functions
- * take an internal global irqsave spinlock (local IF disable plus
- * preempt_disable) for the duration of one call, so a timer cannot preempt a
- * task in the middle of a message.  The lock is not reentrant: interrupt
- * handlers must not print, and callers must not nest one public console
- * function inside another.  Per-CPU GS must be initialized before the first
- * public output (the lock's preempt accounting uses this_cpu()).
+ * 输出是同步的（在 UART 上忙等）。公共输出函数在一次调用期间持有
+ * 内部的全局 irqsave spinlock（本地关 IF 加 preempt_disable），因此
+ * 定时器无法在消息输出到一半时抢占任务。该锁不可重入：中断处理
+ * 程序不得打印，调用方也不得在一个公共 console 函数内部嵌套另一个。
+ * 第一次公共输出之前必须先初始化 per-CPU GS（锁的抢占计数会用到
+ * this_cpu()）。
  */
 void console_init(void);
 void console_putc(char c);
