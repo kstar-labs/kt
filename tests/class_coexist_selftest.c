@@ -19,11 +19,17 @@
 /*
  * 调度类共存测试。
  *
- * 控制器是 RT99。它同时创建并排队一个 fair 任务、一个 RT FIFO 80 任务和
- * 一个 RT RR 60 任务，确认 fair 类队列与 RT 类的两个优先级队列可以同时存在。
- * 控制器睡眠后，这三个任务必须按 RT 优先级从高到低、最后 fair 的顺序运行并
- * 阻塞；所有任务阻塞后，CPU0 的 idle 任务（idle 类）应当接管 CPU。随后控制器
- * 释放并 join 它们。
+ * CPU0 的协调者先在本 CPU 上做一轮本地测试，然后依次为每个 AP 创建
+ * 一个 RT99 控制任务；该控制任务在自己的 CPU 上完成同样的本地测试后
+ * 退出并被协调者 join。这样每个 CPU 都覆盖：
+ *   - 同时排队 fair、RT FIFO 80、RT RR 60 三个任务；
+ *   - fair 类队列与 RT 类的两个优先级队列同时非空；
+ *   - 实际运行顺序为 RT FIFO 80、RT RR 60、最后 fair；
+ *   - 所有非 idle 任务阻塞后，该 CPU 的 boot/AP idle 任务接管 CPU。
+ *
+ * 任务池是全局共享的，因此 AP 测试按 CPU 串行执行，避免同时为所有 CPU
+ * 创建三倍的工作任务而耗尽 MAX_TASKS；控制任务和 worker 在每个 CPU
+ * 测试结束后都会被 join 回收。
  */
 #define SC_RT_HIGH_PRIO    80U
 #define SC_RT_LOW_PRIO     60U
@@ -38,13 +44,14 @@ struct sc_ctx {
     uint32_t release;
     uint32_t order_seq;
     uint32_t order[SC_ORDER_SLOTS];
+    uint32_t cpu_index;
     struct task *controller;
     struct task *fair_task;
     struct task *fifo_task;
     struct task *rr_task;
 };
 
-static struct sc_ctx sc;
+static struct sc_ctx scs[MAX_CPUS];
 
 static bool sc_release_ready(void *arg)
 {
@@ -76,7 +83,7 @@ static void sc_fair_entry(void *arg)
 {
     struct sc_ctx *ctx = arg;
 
-    if (this_cpu()->cpu_index != 0U ||
+    if (this_cpu()->cpu_index != ctx->cpu_index ||
         sched_current()->sched.class != &sched_class_fair)
         panic("sched-classes: fair task class/cpu wrong");
     sc_record_and_park(ctx, SC_FAIR_ID);
@@ -86,7 +93,7 @@ static void sc_fifo_entry(void *arg)
 {
     struct sc_ctx *ctx = arg;
 
-    if (this_cpu()->cpu_index != 0U ||
+    if (this_cpu()->cpu_index != ctx->cpu_index ||
         sched_current()->sched.class != &sched_class_rt ||
         sched_current()->sched.policy != TASK_SCHED_FIFO ||
         sched_current()->sched.rt_priority != SC_RT_HIGH_PRIO)
@@ -98,7 +105,7 @@ static void sc_rr_entry(void *arg)
 {
     struct sc_ctx *ctx = arg;
 
-    if (this_cpu()->cpu_index != 0U ||
+    if (this_cpu()->cpu_index != ctx->cpu_index ||
         sched_current()->sched.class != &sched_class_rt ||
         sched_current()->sched.policy != TASK_SCHED_RR ||
         sched_current()->sched.rt_priority != SC_RT_LOW_PRIO)
@@ -112,10 +119,9 @@ static bool sc_rt_priority_queued(const struct cpu *cpu, uint32_t prio)
             (1ULL << (prio % 64U))) != 0U;
 }
 
-static void sc_controller_entry(void *arg)
+static void sc_run_local(struct sc_ctx *ctx)
 {
-    struct sc_ctx *ctx = arg;
-    struct cpu *cpu = this_cpu();
+    struct cpu *cpu = &cpus[ctx->cpu_index];
     struct task *controller = sched_current();
     uint64_t flags;
     uint32_t idle_before;
@@ -127,7 +133,7 @@ static void sc_controller_entry(void *arg)
     struct task *workers[SC_ORDER_SLOTS];
     int status;
 
-    if (cpu->cpu_index != 0U || controller != ctx->controller)
+    if (this_cpu() != cpu || controller != ctx->controller)
         panic("sched-classes: controller is on the wrong cpu/task");
     if (controller->sched.class != &sched_class_rt)
         panic("sched-classes: controller is not an RT task");
@@ -141,12 +147,14 @@ static void sc_controller_entry(void *arg)
     for (uint32_t i = 0U; i < SC_ORDER_SLOTS; i++)
         ctx->order[i] = 0U;
 
-    ctx->fair_task = task_create_on(0U, sc_fair_entry, ctx, "sc-fair");
-    ctx->fifo_task = task_create_rt_on(0U, TASK_SCHED_FIFO,
+    ctx->fair_task = task_create_on(ctx->cpu_index, sc_fair_entry, ctx,
+                                    "sc-fair");
+    ctx->fifo_task = task_create_rt_on(ctx->cpu_index, TASK_SCHED_FIFO,
                                        SC_RT_HIGH_PRIO, sc_fifo_entry, ctx,
                                        "sc-fifo");
-    ctx->rr_task = task_create_rt_on(0U, TASK_SCHED_RR, SC_RT_LOW_PRIO,
-                                     sc_rr_entry, ctx, "sc-rr");
+    ctx->rr_task = task_create_rt_on(ctx->cpu_index, TASK_SCHED_RR,
+                                     SC_RT_LOW_PRIO, sc_rr_entry, ctx,
+                                     "sc-rr");
     if (ctx->fair_task == NULL || ctx->fifo_task == NULL ||
         ctx->rr_task == NULL)
         panic("sched-classes: task pool exhausted");
@@ -196,17 +204,20 @@ static void sc_controller_entry(void *arg)
     order1 = atomic_load_acquire_u32(&ctx->order[1]);
     order2 = atomic_load_acquire_u32(&ctx->order[2]);
     if (order_seq != SC_ORDER_SLOTS)
-        panic("sched-classes: only %u tasks ran", order_seq);
+        panic("sched-classes: cpu %u only ran %u tasks", ctx->cpu_index,
+              order_seq);
     if (order0 != SC_RT_HIGH_ID || order1 != SC_RT_LOW_ID ||
         order2 != SC_FAIR_ID)
-        panic("sched-classes: run order %u,%u,%u", order0, order1, order2);
+        panic("sched-classes: cpu %u run order %u,%u,%u", ctx->cpu_index,
+              order0, order1, order2);
     console_write("TEST PASS: class-order\n");
 
     if (idle_after <= idle_before)
-        panic("sched-classes: idle task did not run (before=%u after=%u)",
-              idle_before, idle_after);
-    console_printf("sched-classes: order=%u,%u,%u idle_delta=%u\n",
-                   order0, order1, order2, idle_after - idle_before);
+        panic("sched-classes: cpu %u idle did not run (before=%u after=%u)",
+              ctx->cpu_index, idle_before, idle_after);
+    console_printf("sched-classes: cpu=%u order=%u,%u,%u idle_delta=%u\n",
+                   ctx->cpu_index, order0, order1, order2,
+                   idle_after - idle_before);
     console_write("TEST PASS: class-idle\n");
 
     wait_queue_signal_all(&ctx->release_wq, sc_set_release, ctx);
@@ -216,8 +227,59 @@ static void sc_controller_entry(void *arg)
     for (uint32_t i = 0U; i < SC_ORDER_SLOTS; i++) {
         status = -1;
         if (!task_join(workers[i], &status) || status != 0)
-            panic("sched-classes: join failed at %u status=%d", i, status);
+            panic("sched-classes: cpu %u join failed at %u status=%d",
+                  ctx->cpu_index, i, status);
     }
+}
+
+static void sc_cpu_controller_entry(void *arg)
+{
+    struct sc_ctx *ctx = arg;
+
+    if (this_cpu()->cpu_index != ctx->cpu_index)
+        panic("sched-classes: controller for cpu %u ran on cpu %u",
+              ctx->cpu_index, this_cpu()->cpu_index);
+    sc_run_local(ctx);
+    task_exit(0);
+}
+
+static void sc_coordinator_entry(void *arg)
+{
+    struct sc_ctx *ctx = arg;
+    uint32_t cpus_done = 1U;
+
+    if (this_cpu()->cpu_index != 0U || ctx != &scs[0])
+        panic("sched-classes: coordinator is on the wrong cpu/context");
+    for (uint32_t cpu_index = 0U; cpu_index < CONFIG_SMP_CPUS; cpu_index++) {
+        if (atomic_load_acquire_u32(&cpus[cpu_index].online) != 1U ||
+            cpus[cpu_index].idle_task == NULL ||
+            cpus[cpu_index].idle_task->sched.class != &sched_class_idle)
+            panic("sched-classes: cpu %u idle task is not ready", cpu_index);
+    }
+
+    sc_run_local(ctx);
+
+    for (uint32_t cpu_index = 1U; cpu_index < CONFIG_SMP_CPUS;
+         cpu_index++) {
+        struct sc_ctx *ap_ctx = &scs[cpu_index];
+        int status = -1;
+
+        ap_ctx->cpu_index = cpu_index;
+        ap_ctx->controller = task_create_rt_on(
+            cpu_index, TASK_SCHED_FIFO, SCHED_RT_PRIO_MAX,
+            sc_cpu_controller_entry, ap_ctx, "sc-cpu-main");
+        if (ap_ctx->controller == NULL)
+            panic("sched-classes: cpu %u controller allocation failed",
+                  cpu_index);
+        sched_enqueue(ap_ctx->controller);
+        if (!task_join(ap_ctx->controller, &status) || status != 0)
+            panic("sched-classes: cpu %u test failed status=%d", cpu_index,
+                  status);
+        cpus_done++;
+    }
+
+    console_printf("sched-classes: cpus=%u/%u order=1,2,3\n", cpus_done,
+                   CONFIG_SMP_CPUS);
     console_write("TEST PASS: sched-classes\n");
     platform_exit(PLATFORM_EXIT_PASS);
 }
@@ -226,8 +288,6 @@ NORETURN void selftest_class_coexist(void)
 {
     struct task *controller;
 
-    if (CONFIG_SMP_CPUS != 1U)
-        panic("sched-classes selftest requires SMP=1");
     if (arch_irq_enabled())
         panic("sched-classes selftest requires a quiescent setup");
 
@@ -237,12 +297,13 @@ NORETURN void selftest_class_coexist(void)
     if (arch_irq_enabled() || lapic_timer_masked())
         panic("sched-classes: timer/IF setup is wrong");
 
+    scs[0].cpu_index = 0U;
     controller = task_create_rt_on(0U, TASK_SCHED_FIFO, SCHED_RT_PRIO_MAX,
-                                   sc_controller_entry, &sc,
+                                   sc_coordinator_entry, &scs[0],
                                    "sched-classes-main");
     if (controller == NULL)
         panic("sched-classes selftest: task pool exhausted");
-    sc.controller = controller;
+    scs[0].controller = controller;
     sched_enqueue(controller);
     sched_schedule();
     cpu_idle_loop();

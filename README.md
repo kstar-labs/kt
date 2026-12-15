@@ -504,7 +504,7 @@ make test-phase6           # 阶段 6 block/wait/mutex（必须 SMP=1）
 make test-smp SMP=4        # SMP bridge（SMP>=2；也可 2/8）
 make test-smp-matrix       # 默认 SMP=2,4 依次跑 SMP bridge
 make test-fair             # 阶段 7a fair 权重/vruntime（必须 SMP=1）
-make test-class-coexist    # fair/RT 调度类共存（含 RT FIFO/RR）与 idle 回退（SMP=1）
+make test-class-coexist    # fair/RT 调度类共存（含 RT FIFO/RR）与 idle 回退（任意 SMP）
 make test-affinity SMP=2   # READY/BLOCKED task_set_affinity（必须 SMP>=2）
 make test-phase7a          # fair + affinity 两个验收
 make test-balance SMP=4    # 7c：unpinned 放置/唤醒/idle pull（必须 SMP=4）
@@ -649,17 +649,21 @@ normal 模式下每个 AP 也会初始化 scheduler/idle/timer，随后所有核
 - 动态行 `fair: window=N a=... b=... c=...`；QEMU 退出码 1；无 `PANIC:`。
 
 `make test-class-coexist` 通过 `selftest=class-coexist` 验证调度类创建与共存，
-要求 `SMP=1`。当前 API 的创建能力是：`task_create*()` 创建 fair 任务，
+支持 `SMP=1/2/4/8`。当前 API 的创建能力是：`task_create*()` 创建 fair 任务，
 `task_create_rt*()` 创建 RT FIFO/RR 任务；idle 类是每 CPU 的 boot/AP idle
-任务，不是通用创建 API 可以动态创建的任务。该测试在 SMP=1 下检查：
+任务，不是通用创建 API 可以动态创建的任务。测试先在 CPU0 上完成一轮本地测试，
+再依次为每个 AP 创建一个 RT99 控制任务；每个 AP 在自己的 CPU 上完成同样的
+本地测试后退出并被 CPU0 join。AP 测试串行执行，避免同时创建所有 CPU 的任务
+而耗尽静态任务池。每个 CPU 检查：
 
 - 同一 CPU 上同时排队一个 fair、一个 RT FIFO 80、一个 RT RR 60 任务，确认
   三者的 `sched.class` 与 RT 策略/优先级正确，且 fair runq 与 RT bitmap 同时非空；
 - 控制器释放 CPU 后，运行顺序必须是 RT FIFO 80、RT RR 60、最后 fair；
-- 所有非 idle 任务阻塞后，CPU0 的 boot idle 任务（idle 类）确实运行；
-- 标记：`TEST PASS: class-create`、`class-coexist`、`class-order`、`class-idle`、
-  `sched-classes`；动态行
-  `sched-classes: order=1,2,3 idle_delta=N`。
+- 所有非 idle 任务阻塞后，该 CPU 的 boot/AP idle 任务（idle 类）确实运行；
+- 标记：`TEST PASS: class-create`、`class-coexist`、`class-order`、`class-idle`
+  在每个 CPU 上输出一次，最后输出 `TEST PASS: sched-classes`；每个 CPU 的
+  动态行为 `sched-classes: cpu=N order=1,2,3 idle_delta=N`，最后汇总结论为
+  `sched-classes: cpus=N/N order=1,2,3`。
 
 `make test-affinity` 通过 `selftest=affinity` 触发 READY/BLOCKED affinity 验收，
 要求 `SMP>=2`（本次验证 SMP=2/4/8）。要求：

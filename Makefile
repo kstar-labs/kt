@@ -10,7 +10,7 @@
 #   make test-phase6      运行阻塞/等待队列/互斥锁自测（SMP=1）
 #   make test-smp         运行多 CPU 亲和性/自旋锁/IPI/互斥锁测试
 #   make test-smp-matrix  对 SMP_MATRIX 运行 test-smp（默认 2 4）
-#   make test-class-coexist 运行 fair/RT/idle 调度类共存测试（SMP=1）
+#   make test-class-coexist 在全部在线 CPU 上运行 fair/RT/idle 调度类共存测试
 #   make test-fair        运行 fair 类权重/vruntime 自测（SMP=1）
 #   make test-affinity    运行 READY/BLOCKED 亲和性迁移测试（SMP>=2）
 #   make test-phase7a     运行 test-fair 与 test-affinity
@@ -274,9 +274,8 @@ test-smp-matrix:
 		$(MAKE) --no-print-directory test-smp SMP=$$n; \
 	done
 
-# 调度类共存：同一 CPU 同时排队 fair、RT FIFO、RT RR 任务，验证类顺序与 idle 回退。
+# 调度类共存：逐 CPU 排队 fair、RT FIFO、RT RR 任务，验证类队列、运行顺序与 idle 回退。
 test-class-coexist: $(KERNEL_BIN)
-	@test "$(SMP)" = "1" || { echo "test-class-coexist requires SMP=1"; exit 1; }
 	python3 tests/qemu_harness.py \
 		--qemu "$(QEMU)" \
 		--kernel "$(KERNEL_BIN)" \
@@ -285,13 +284,14 @@ test-class-coexist: $(KERNEL_BIN)
 		--append "selftest=class-coexist" \
 		--log "$(BUILD_DIR)/test-class-coexist.log" \
 		--expect "boot: BSP reached C" \
-		--expect "smp: online=1/1" \
+		--expect "smp: online=$(SMP)/$(SMP)" \
 		--expect "TEST PASS: class-create" \
 		--expect "TEST PASS: class-coexist" \
 		--expect "TEST PASS: class-order" \
 		--expect "TEST PASS: class-idle" \
 		--expect "TEST PASS: sched-classes" \
-		--expect-regex '^sched-classes: order=1,2,3 idle_delta=[1-9][0-9]*' \
+		--expect-regex '^sched-classes: cpu=0 order=1,2,3 idle_delta=[1-9][0-9]*' \
+		--expect-regex '^sched-classes: cpus=$(SMP)/$(SMP) order=1,2,3' \
 		--expect-cpu-lines
 
 # 阶段 7a 公平调度器：权重、vruntime 与 idle 类回退。
