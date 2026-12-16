@@ -15,7 +15,7 @@
 #include "types.h"
 
 #define TASK_STACK_SIZE   16384U
-#define MAX_TASKS         64U
+#define MAX_TASKS         16U
 #define TASK_STACK_CANARY 0x5A5A5A5A5A5A5A5AULL
 
 STATIC_ASSERT(offsetof(struct task, sp) == 0, "arch_context_switch stores prev->sp at offset 0");
