@@ -125,7 +125,7 @@ Avatar OS task 专项学习项目：用 **x86_64 + QEMU/KVM** 做一个 kernel-o
   迁移，这三个函数都在短暂关中断下读取或更新任务计数；`preempt_enable()` 在
   计数归零且调用方 IF 开启时，保持关中断消费 `need_resched` 并调度，再恢复
   调用方 IF；
-- `include/spinlock.h` 引入 `spinlock_t`（实现位于 `kernel/spinlock.c`），锁对象只有 lock word：
+- `include/spinlock.h` 引入 `spinlock_t`（实现位于 `kernel/locking/spinlock.c`），锁对象只有 lock word：
   - `spin_lock()`：`preempt_disable()` + 原子获取，不关中断；
   - `spin_unlock()`：释放 + `preempt_enable()`；
   - `spin_lock_irqsave()`：保存 flags 到调用点局部变量、关本地 IF、获取锁；
@@ -162,7 +162,7 @@ Avatar OS task 专项学习项目：用 **x86_64 + QEMU/KVM** 做一个 kernel-o
   - `task_unblock()` 可在任务/IRQ 上下文调用，只做唤醒/入队，不调度；返回
     true 表示本次调用新增了一次唤醒，目标已经 READY/RUNNING 或已有
     wake_pending 时返回 false；
-- `include/waitqueue.h` / `kernel/waitqueue.c`：
+- `include/waitqueue.h` / `kernel/locking/waitqueue.c`：
   - `wait_queue_t` 自带 spinlock 和 waiter 链表；
   - `wait_queue_wait(wq, cond, arg, timeout_ticks)` 在同一把队列锁下检查条件、
     入队并置 BLOCKED，返回条件成立或超时；
@@ -182,7 +182,7 @@ Avatar OS task 专项学习项目：用 **x86_64 + QEMU/KVM** 做一个 kernel-o
 - 阻塞断言：`task_assert_can_block()` 拒绝 IRQ context、持锁
   (`preempt_count != 0`)、idle task、非 RUNNING 状态和 IF=0：所有阻塞原语在
   入口调用它；
-- `include/mutex.h` / `kernel/mutex.c`：
+- `include/mutex.h` / `kernel/locking/mutex.c`：
   - 非递归、非 PI 的睡眠 mutex，内部 spinlock 保护 owner + FIFO waiter 链表；
   - owner 检查、入队、置 BLOCKED 在同一锁下；解锁清 owner 并唤醒一个 waiter；
   - 同一任务递归加锁、非 owner 解锁显式 panic；
@@ -879,7 +879,9 @@ include/                 公共契约头（cpu/sched/sched_class/sched_prio/rt_m
 arch/x86_64/             启动、异常入口、AP trampoline、LAPIC、TSC/PIT 与忙等延迟、task switch、链接脚本、CPU bring-up
 driver/                  串口与 console 驱动
 init/                    内核入口与 cmdline/selftest 分派
-kernel/                  task、sched/sched_*、spinlock、preempt，以及 waitqueue/mutex/mutex_rt
+kernel/                  task.c
+kernel/sched/            调度状态机、调度类、抢占控制与内部接口
+kernel/locking/          spinlock、waitqueue、mutex、mutex_rt
 lib/                     string/mem 与 panic
 time/                    时间基准、tick timer、hrtimer、延迟观测
 tests/                   selftest 任务（task/sched/preempt/lock/wait/smp/class_coexist/fair/affinity/balance/stress/perf/rt_order/rt_wake/rt_mutex/rt_mutex_smp/task_exit/review_*）与 QEMU harness
@@ -891,11 +893,13 @@ logs/                    里程碑原始测试日志快照
 
 ## 当前约定
 
-- 源码布局：`kernel/` 只保留 task、sched（含 preempt）和锁/等待队列；sched 中
-  `sched.c` 是调度状态机核心，`sched_balance.c` 负责 CPU 放置、亲和性迁移与
-  idle pull，`sched_rt/fair/idle.c` 是调度类；console 在
-  `driver/`，时间子系统在 `time/`，入口在 `init/`，panic 在 `lib/`，CPU bring-up
-  在 `arch/x86_64/`。`docs/` 中的历史记录保留当时的旧路径。
+- 源码布局：`kernel/task.c` 保留任务生命周期与阻塞/睡眠基础；`kernel/sched/`
+  放调度状态机、调度类与抢占控制（`sched.c` 是状态机核心，`sched_balance.c`
+  负责 CPU 放置、亲和性迁移与 idle pull，`sched_rt/fair/idle.c` 是调度类，
+  `preempt.c` 是抢占控制）；`kernel/locking/` 放 `spinlock`、`waitqueue`、
+  `mutex`、`mutex_rt`。console 在 `driver/`，时间子系统在 `time/`，入口在
+  `init/`，panic 在 `lib/`，CPU bring-up 在 `arch/x86_64/`。`docs/` 中的
+  历史记录保留当时的旧路径。
 - 只支持 x86_64，Ring 0，无用户态；所有内存都是静态的，暂不引入分配器。
 - 编译关闭 red zone、SSE/MMX/x87，避免内核隐式依赖 FPU/SIMD 上下文。
 - 手写汇编只在 `arch/x86_64/`；通用 C 代码不写 inline asm。

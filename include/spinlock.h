@@ -8,8 +8,8 @@
  * 的局部变量中，因此不可能把某个 CPU 的 unlock 与另一个 CPU 保存的标志错误
  * 配对。锁字段是唯一成员。
  *
- * 实现位于 kernel/spinlock.c：锁字是带 acquire/release 顺序的 0/1 原子交换，
- * spin_lock/spin_unlock 同时维护调用任务的 preempt_count。
+ * 实现位于 kernel/locking/spinlock.c：锁字是带 acquire/release 顺序的 0/1
+ * 原子交换，spin_lock/spin_unlock 同时维护调用任务的 preempt_count。
  */
 typedef struct spinlock {
     uint32_t lock;

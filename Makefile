@@ -87,16 +87,16 @@ C_SRCS   := \
 	time/latency.c \
 	time/timer.c \
 	kernel/task.c \
-	kernel/sched.c \
-	kernel/sched_balance.c \
-	kernel/sched_rt.c \
-	kernel/sched_fair.c \
-	kernel/sched_idle.c \
-	kernel/preempt.c \
-	kernel/spinlock.c \
-	kernel/waitqueue.c \
-	kernel/mutex.c \
-	kernel/mutex_rt.c \
+	kernel/sched/sched.c \
+	kernel/sched/sched_balance.c \
+	kernel/sched/sched_rt.c \
+	kernel/sched/sched_fair.c \
+	kernel/sched/sched_idle.c \
+	kernel/sched/preempt.c \
+	kernel/locking/spinlock.c \
+	kernel/locking/waitqueue.c \
+	kernel/locking/mutex.c \
+	kernel/locking/mutex_rt.c \
 	tests/selftest.c \
 	tests/task_selftest.c \
 	tests/sched_selftest.c \
