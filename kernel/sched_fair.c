@@ -59,8 +59,7 @@ static void fair_enqueue(struct cpu *cpu, struct task *task)
     if (task->state != TASK_STATE_READY)
         panic("fair_enqueue: task %u is not READY", task->id);
     if (task->cpu.affinity != cpu->cpu_index)
-        panic("fair_enqueue: task %u affinity %u, cpu %u", task->id,
-              task->cpu.affinity, cpu->cpu_index);
+        panic("fair_enqueue: task %u affinity %u, cpu %u", task->id, task->cpu.affinity, cpu->cpu_index);
 
     /*
      * 不要携带无界的睡眠补偿：被唤醒/新建的任务进入时，其 vruntime 不得
@@ -72,8 +71,7 @@ static void fair_enqueue(struct cpu *cpu, struct task *task)
         task->sched.vruntime = floor;
 
     /* 稳定顺序：vruntime 相同的任务排在更早到达者之后。 */
-    for (node = list_first(&cpu->runq); node != NULL;
-         node = list_node_next(node)) {
+    for (node = list_first(&cpu->runq); node != NULL; node = list_node_next(node)) {
         struct task *other = list_node_parent(node, struct task, links.run);
 
         if (task->sched.vruntime < other->sched.vruntime) {
@@ -98,8 +96,7 @@ static void fair_dequeue(struct cpu *cpu, struct task *task)
     if (!task->sched.on_rq)
         panic("fair_dequeue: task %u is not queued", task->id);
     if (!list_contains(&cpu->runq, &task->links.run))
-        panic("fair_dequeue: task %u is not in cpu %u runq", task->id,
-              cpu->cpu_index);
+        panic("fair_dequeue: task %u is not in cpu %u runq", task->id, cpu->cpu_index);
 
     list_delete(&cpu->runq, &task->links.run);
     task->sched.on_rq = false;
@@ -141,12 +138,10 @@ static bool fair_tick(struct cpu *cpu, struct task *task)
     if (task->state != TASK_STATE_RUNNING)
         panic("fair_tick: task %u is not RUNNING", task->id);
     if (task->sched.weight < SCHED_WEIGHT_MIN || task->sched.weight > SCHED_WEIGHT_MAX)
-        panic("fair_tick: task %u has invalid weight %u", task->id,
-              task->sched.weight);
+        panic("fair_tick: task %u has invalid weight %u", task->id, task->sched.weight);
 
     task->sched.runtime_ticks++;
-    delta = ((uint64_t)FAIR_TICK_DELTA * SCHED_WEIGHT_DEFAULT) /
-            (uint64_t)task->sched.weight;
+    delta = ((uint64_t)FAIR_TICK_DELTA * SCHED_WEIGHT_DEFAULT) / (uint64_t)task->sched.weight;
     if (delta == 0U)
         delta = 1U;
 

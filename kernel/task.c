@@ -14,14 +14,12 @@
 #include "trap.h"
 #include "types.h"
 
-#define TASK_STACK_SIZE 16384U
-#define MAX_TASKS       64U
+#define TASK_STACK_SIZE   16384U
+#define MAX_TASKS         64U
 #define TASK_STACK_CANARY 0x5A5A5A5A5A5A5A5AULL
 
-STATIC_ASSERT(offsetof(struct task, sp) == 0,
-               "arch_context_switch stores prev->sp at offset 0");
-STATIC_ASSERT((TASK_STACK_SIZE % 16U) == 0,
-               "task stacks must be 16-byte aligned at the top");
+STATIC_ASSERT(offsetof(struct task, sp) == 0, "arch_context_switch stores prev->sp at offset 0");
+STATIC_ASSERT((TASK_STACK_SIZE % 16U) == 0, "task stacks must be 16-byte aligned at the top");
 
 extern uint8_t boot_stack_bottom[];
 extern uint8_t boot_stack_top[];
@@ -45,8 +43,7 @@ static void task_write_canary(struct task *task)
  * 特定于调度类的策略由调用方在调用本函数前后设置；把默认值集中放在这里，
  * 可以避免新增字段只在三种任务类型之一中被初始化。
  */
-static void task_init_state(struct task *task, const struct sched_class *class,
-                            uint32_t cpu, bool pinned, bool on_cpu,
+static void task_init_state(struct task *task, const struct sched_class *class, uint32_t cpu, bool pinned, bool on_cpu,
                             enum task_state state)
 {
     task->state = state;
@@ -104,14 +101,11 @@ void task_init_boot(void)
     task_boot.arg = NULL;
     task_boot.id = 0U;
     task_boot.name = "boot";
-    task_init_state(&task_boot, &sched_class_idle, 0U, true, true,
-                    TASK_STATE_RUNNING);
+    task_init_state(&task_boot, &sched_class_idle, 0U, true, true, TASK_STATE_RUNNING);
     task_write_canary(&task_boot);
 }
 
-static struct task *task_create_common(bool pinned, uint32_t cpu,
-                                       void (*entry)(void *), void *arg,
-                                       const char *name)
+static struct task *task_create_common(bool pinned, uint32_t cpu, void (*entry)(void *), void *arg, const char *name)
 {
     struct task *task = NULL;
     uint64_t flags;
@@ -143,8 +137,7 @@ static struct task *task_create_common(bool pinned, uint32_t cpu,
     task->arg = arg;
     task->id = next_task_id++;
     task->name = name != NULL ? name : "task";
-    task_init_state(task, &sched_class_fair, cpu, pinned, false,
-                    TASK_STATE_NEW);
+    task_init_state(task, &sched_class_fair, cpu, pinned, false, TASK_STATE_NEW);
 
     task_write_canary(task);
     arch_task_init_context(task);
@@ -153,14 +146,12 @@ static struct task *task_create_common(bool pinned, uint32_t cpu,
     return task;
 }
 
-struct task *task_create_on(uint32_t cpu, void (*entry)(void *), void *arg,
-                            const char *name)
+struct task *task_create_on(uint32_t cpu, void (*entry)(void *), void *arg, const char *name)
 {
     return task_create_common(true, cpu, entry, arg, name);
 }
 
-struct task *task_create_unpinned(void (*entry)(void *), void *arg,
-                                  const char *name)
+struct task *task_create_unpinned(void (*entry)(void *), void *arg, const char *name)
 {
     return task_create_common(false, this_cpu()->cpu_index, entry, arg, name);
 }
@@ -170,8 +161,7 @@ struct task *task_create(void (*entry)(void *), void *arg, const char *name)
     return task_create_on(this_cpu()->cpu_index, entry, arg, name);
 }
 
-struct task *task_create_rt_on(uint32_t cpu, enum task_sched_policy policy,
-                               uint8_t priority, void (*entry)(void *),
+struct task *task_create_rt_on(uint32_t cpu, enum task_sched_policy policy, uint8_t priority, void (*entry)(void *),
                                void *arg, const char *name)
 {
     struct task *task;
@@ -191,16 +181,13 @@ struct task *task_create_rt_on(uint32_t cpu, enum task_sched_policy policy,
     return task;
 }
 
-struct task *task_create_rt(enum task_sched_policy policy, uint8_t priority,
-                            void (*entry)(void *), void *arg,
+struct task *task_create_rt(enum task_sched_policy policy, uint8_t priority, void (*entry)(void *), void *arg,
                             const char *name)
 {
-    return task_create_rt_on(this_cpu()->cpu_index, policy, priority,
-                             entry, arg, name);
+    return task_create_rt_on(this_cpu()->cpu_index, policy, priority, entry, arg, name);
 }
 
-struct task *task_init_ap_idle(uint32_t cpu, uintptr_t stack_low,
-                               uintptr_t stack_high)
+struct task *task_init_ap_idle(uint32_t cpu, uintptr_t stack_low, uintptr_t stack_high)
 {
     struct task *task;
 
@@ -217,8 +204,7 @@ struct task *task_init_ap_idle(uint32_t cpu, uintptr_t stack_low,
     task->arg = NULL;
     task->id = 0x80000000U | cpu;
     task->name = "ap-idle";
-    task_init_state(task, &sched_class_idle, cpu, true, true,
-                    TASK_STATE_RUNNING);
+    task_init_state(task, &sched_class_idle, cpu, true, true, TASK_STATE_RUNNING);
     task_write_canary(task);
     return task;
 }
@@ -284,8 +270,7 @@ bool task_check_canary(const struct task *task)
     if (task == NULL || task->stack_low == 0U)
         return false;
 
-    return *(const volatile uint64_t *)(uintptr_t)task->stack_low ==
-           TASK_STACK_CANARY;
+    return *(const volatile uint64_t *)(uintptr_t)task->stack_low == TASK_STACK_CANARY;
 }
 
 /* 供可能从普通任务中阻塞或退出的 API 共用的上下文检查。 */
@@ -303,8 +288,7 @@ static struct task *task_current_running(const char *who)
     if (cur == cpu->idle_task)
         panic("%s: idle task cannot block or exit", who);
     if (cur->preempt_count != 0U)
-        panic("%s: task %u has preempt_count=%u", who, cur->id,
-              cur->preempt_count);
+        panic("%s: task %u has preempt_count=%u", who, cur->id, cur->preempt_count);
     if (cur->state != TASK_STATE_RUNNING)
         panic("%s: task %u is not RUNNING", who, cur->id);
     if (!arch_irq_enabled())
@@ -370,8 +354,7 @@ static void task_release_slot_locked(struct task *task)
 {
     uint32_t old_cpu = task->cpu.affinity;
 
-    task_init_state(task, &sched_class_fair, old_cpu, true, false,
-                    TASK_STATE_NEW);
+    task_init_state(task, &sched_class_fair, old_cpu, true, false, TASK_STATE_NEW);
     task->sp = 0U;
     task->entry = NULL;
     task->arg = NULL;
@@ -444,12 +427,9 @@ bool task_join(struct task *target, int *status)
         panic("task_join: task %u stack canary corrupted", target->id);
 
     spin_lock_irqsave(&task_pool_lock, &flags);
-    if (target->state != TASK_STATE_DEAD || !target->exit.done ||
-        target->cpu.on_cpu || target->cpu.switching_out) {
-        panic("task_join: task %u not fully dead (state=%u done=%u on_cpu=%u sw=%u)",
-              target->id, (uint32_t)target->state,
-              target->exit.done ? 1U : 0U,
-              target->cpu.on_cpu ? 1U : 0U,
+    if (target->state != TASK_STATE_DEAD || !target->exit.done || target->cpu.on_cpu || target->cpu.switching_out) {
+        panic("task_join: task %u not fully dead (state=%u done=%u on_cpu=%u sw=%u)", target->id,
+              (uint32_t)target->state, target->exit.done ? 1U : 0U, target->cpu.on_cpu ? 1U : 0U,
               target->cpu.switching_out ? 1U : 0U);
     }
     exit_status = target->exit.status;
@@ -461,8 +441,7 @@ bool task_join(struct task *target, int *status)
     return true;
 }
 
-void task_prepare_block(list_t *wait_list, struct wait_queue *wq, bool timed,
-                        uint32_t deadline)
+void task_prepare_block(list_t *wait_list, struct wait_queue *wq, bool timed, uint32_t deadline)
 {
     struct cpu *cpu = this_cpu();
     struct task *cur = cpu->current;
@@ -506,8 +485,7 @@ void task_block(void)
     if (in_irq_context())
         panic("task_block: called from IRQ context");
     if (cur->preempt_count != 0U)
-        panic("task_block: task %u has preempt_count=%u", cur->id,
-              cur->preempt_count);
+        panic("task_block: task %u has preempt_count=%u", cur->id, cur->preempt_count);
     if (!arch_irq_enabled())
         panic("task_block: blocking with interrupts disabled");
 
@@ -519,15 +497,13 @@ void task_block(void)
     if (cur->state == TASK_STATE_RUNNING)
         return;
     if (cur->state != TASK_STATE_BLOCKED)
-        panic("task_block: task %u is in state %u", cur->id,
-              (uint32_t)cur->state);
+        panic("task_block: task %u is in state %u", cur->id, (uint32_t)cur->state);
 
     flags = arch_irq_save();
     if (cur->state == TASK_STATE_BLOCKED)
         sched_schedule();
     else if (cur->state != TASK_STATE_RUNNING)
-        panic("task_block: task %u entered state %u", cur->id,
-              (uint32_t)cur->state);
+        panic("task_block: task %u entered state %u", cur->id, (uint32_t)cur->state);
     arch_irq_restore(flags);
 }
 
@@ -600,8 +576,7 @@ void task_sleep_until_ns(uint64_t deadline_ns)
      * 下，将等待时间向上取整到下一个 tick，并沿用现有的 tick 睡眠路径。
      */
     if (!time_highres_available() || !timer_oneshot_enabled()) {
-        uint64_t ticks = (deadline_ns - now + TIMER_TICK_PERIOD_NS - 1ULL) /
-                         TIMER_TICK_PERIOD_NS;
+        uint64_t ticks = (deadline_ns - now + TIMER_TICK_PERIOD_NS - 1ULL) / TIMER_TICK_PERIOD_NS;
 
         if (ticks == 0U)
             ticks = 1U;
@@ -617,13 +592,10 @@ void task_sleep_until_ns(uint64_t deadline_ns)
     spin_lock(&cpu->rq_lock);
     if (cur->state != TASK_STATE_RUNNING)
         panic("task_sleep_until_ns: task %u is not RUNNING", cur->id);
-    if (cur->timing.hrtimer_deadline_ns != 0U ||
-        list_contains(&cpu->hrtimerq, &cur->links.hrtimer))
-        panic("task_sleep_until_ns: task %u already has a hi-res sleep",
-              cur->id);
+    if (cur->timing.hrtimer_deadline_ns != 0U || list_contains(&cpu->hrtimerq, &cur->links.hrtimer))
+        panic("task_sleep_until_ns: task %u already has a hi-res sleep", cur->id);
     if (list_contains(&cpu->sleepq, &cur->links.sleep))
-        panic("task_sleep_until_ns: task %u is already on tick sleepq",
-              cur->id);
+        panic("task_sleep_until_ns: task %u is already on tick sleepq", cur->id);
 
     cur->wait.queue = NULL;
     cur->wait.timed = false;
@@ -667,8 +639,7 @@ void task_sleep_tick(void)
         list_node_t *next = list_node_next(node);
         struct task *task = list_node_parent(node, struct task, links.sleep);
 
-        if (task->wait.timed &&
-            timer_tick_reached(now, task->wait.deadline_ticks))
+        if (task->wait.timed && timer_tick_reached(now, task->wait.deadline_ticks))
             sched_wake_locked(cpu, task);
         node = next;
     }

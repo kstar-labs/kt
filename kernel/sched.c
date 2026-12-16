@@ -29,20 +29,17 @@ static void sched_class_enqueue_locked(struct cpu *cpu, struct task *task)
     if (task->sched.class == NULL)
         panic("sched_class_enqueue: task %u has no class", task->id);
     if (task->cpu.affinity != cpu->cpu_index)
-        panic("sched_class_enqueue: task %u affinity %u, cpu %u", task->id,
-              task->cpu.affinity, cpu->cpu_index);
+        panic("sched_class_enqueue: task %u affinity %u, cpu %u", task->id, task->cpu.affinity, cpu->cpu_index);
     if (task == cpu->idle_task)
         panic("sched_class_enqueue: idle task");
     if (task->sched.on_rq)
-        panic("sched_class_enqueue: task %u is already on a run queue",
-              task->id);
+        panic("sched_class_enqueue: task %u is already on a run queue", task->id);
     if (task->state != TASK_STATE_READY)
         panic("sched_class_enqueue: task %u is not READY", task->id);
 
     task->sched.class->enqueue(cpu, task);
     if (!task->sched.on_rq)
-        panic("sched_class_enqueue: class '%s' did not queue task %u",
-              task->sched.class->name, task->id);
+        panic("sched_class_enqueue: class '%s' did not queue task %u", task->sched.class->name, task->id);
 }
 
 static void sched_class_dequeue_locked(struct cpu *cpu, struct task *task)
@@ -56,8 +53,7 @@ static void sched_class_dequeue_locked(struct cpu *cpu, struct task *task)
 
     task->sched.class->dequeue(cpu, task);
     if (task->sched.on_rq)
-        panic("sched_class_dequeue: class '%s' did not dequeue task %u",
-              task->sched.class->name, task->id);
+        panic("sched_class_dequeue: class '%s' did not dequeue task %u", task->sched.class->name, task->id);
 }
 
 struct sched_cpu_pair_lock {
@@ -66,8 +62,7 @@ struct sched_cpu_pair_lock {
     uint64_t flags;
 };
 
-static void sched_lock_cpu_pair(struct cpu *a, struct cpu *b,
-                                struct sched_cpu_pair_lock *lock)
+static void sched_lock_cpu_pair(struct cpu *a, struct cpu *b, struct sched_cpu_pair_lock *lock)
 {
     if (a == NULL || b == NULL)
         panic("sched_lock_cpu_pair: null cpu");
@@ -144,16 +139,14 @@ static bool sched_affinity_guard_blocked_locked(const struct task *task)
  * 中的 fair 任务都计入；即使 fair 队列为空，运行 fair 任务的 CPU 也不算
  * idle。较小的静态任务上限使扫描成本对本阶段而言足够低。
  */
-static void sched_fair_load_locked(struct cpu *cpu, uint32_t *nr,
-                                   uint64_t *weight_sum)
+static void sched_fair_load_locked(struct cpu *cpu, uint32_t *nr, uint64_t *weight_sum)
 {
     list_node_t *node;
     uint32_t count = 0U;
     uint64_t sum = 0U;
     struct task *current;
 
-    for (node = list_first(&cpu->runq); node != NULL;
-         node = list_node_next(node)) {
+    for (node = list_first(&cpu->runq); node != NULL; node = list_node_next(node)) {
         struct task *task = list_node_parent(node, struct task, links.run);
 
         if (task->sched.class == &sched_class_fair) {
@@ -180,10 +173,8 @@ static struct task *sched_find_unpinned_victim_locked(struct cpu *cpu)
     while (node != NULL) {
         struct task *task = list_node_parent(node, struct task, links.run);
 
-        if (task->sched.class == &sched_class_fair &&
-            task->state == TASK_STATE_READY && task->sched.on_rq &&
-            !task->cpu.pinned && !task->cpu.switching_out &&
-            task->timing.hrtimer_deadline_ns == 0U)
+        if (task->sched.class == &sched_class_fair && task->state == TASK_STATE_READY && task->sched.on_rq &&
+            !task->cpu.pinned && !task->cpu.switching_out && task->timing.hrtimer_deadline_ns == 0U)
             return task;
         node = list_node_pre(node);
     }
@@ -216,8 +207,7 @@ static uint32_t sched_choose_cpu_unpinned(void)
         spin_unlock(&cpu->rq_lock);
         arch_irq_restore(flags);
 
-        if (!found || weight_sum < best_weight ||
-            (weight_sum == best_weight && nr < best_nr)) {
+        if (!found || weight_sum < best_weight || (weight_sum == best_weight && nr < best_nr)) {
             best = i;
             best_weight = weight_sum;
             best_nr = nr;
@@ -267,8 +257,7 @@ static void sched_kick_self(void)
  * 更高 RT 优先级会抢占更低 RT 优先级。fair 任务的唤醒仍须等待 tick 或
  * trap 返回的调度点。
  */
-static bool sched_ready_preempts_current_locked(struct cpu *cpu,
-                                                struct task *task)
+static bool sched_ready_preempts_current_locked(struct cpu *cpu, struct task *task)
 {
     struct task *cur = cpu->current;
 
@@ -332,8 +321,7 @@ static void sched_detach_sleep_locked(struct cpu *cpu, struct task *task)
     if (!task->wait.timed)
         return;
     if (!list_contains(&cpu->sleepq, &task->links.sleep))
-        panic("sched: task %u timeout not in cpu %u sleepq", task->id,
-              cpu->cpu_index);
+        panic("sched: task %u timeout not in cpu %u sleepq", task->id, cpu->cpu_index);
 
     list_delete(&cpu->sleepq, &task->links.sleep);
     task->wait.timed = false;
@@ -349,20 +337,16 @@ void sched_init(struct task *idle_task)
     if (idle_task == NULL)
         panic("sched_init: null idle task");
     if (cpu->current != NULL || cpu->idle_task != NULL)
-        panic("sched_init: scheduler already initialized on cpu %u",
-              cpu->cpu_index);
+        panic("sched_init: scheduler already initialized on cpu %u", cpu->cpu_index);
     if (idle_task->state != TASK_STATE_RUNNING)
         panic("sched_init: idle task %u is not RUNNING", idle_task->id);
     if (idle_task->cpu.affinity != cpu->cpu_index)
-        panic("sched_init: idle task affinity %u != cpu %u",
-              idle_task->cpu.affinity, cpu->cpu_index);
+        panic("sched_init: idle task affinity %u != cpu %u", idle_task->cpu.affinity, cpu->cpu_index);
     if (idle_task->sched.class != &sched_class_idle)
-        panic("sched_init: idle task %u is not in the idle class",
-              idle_task->id);
+        panic("sched_init: idle task %u is not in the idle class", idle_task->id);
 
     if (cpu->finish_task != NULL)
-        panic("sched_init: stale switch finish task on cpu %u",
-              cpu->cpu_index);
+        panic("sched_init: stale switch finish task on cpu %u", cpu->cpu_index);
 
     spinlock_init(&cpu->rq_lock);
     list_init(&cpu->runq);
@@ -397,10 +381,8 @@ void sched_finish_switch(void)
 
     flags = arch_irq_save();
     spin_lock(&cpu->rq_lock);
-    if (cpu->finish_task != prev || !prev->cpu.switching_out ||
-        prev->cpu.affinity != cpu->cpu_index)
-        panic("sched_finish_switch: corrupt switch state on cpu %u",
-              cpu->cpu_index);
+    if (cpu->finish_task != prev || !prev->cpu.switching_out || prev->cpu.affinity != cpu->cpu_index)
+        panic("sched_finish_switch: corrupt switch state on cpu %u", cpu->cpu_index);
     dead = prev->state == TASK_STATE_DEAD;
     prev->cpu.switching_out = false;
     cpu->finish_task = NULL;
@@ -429,8 +411,7 @@ void sched_enqueue(struct task *task)
     if (task == NULL)
         panic("sched_enqueue: null task");
     if (task->cpu.affinity >= CONFIG_SMP_CPUS)
-        panic("sched_enqueue: task %u invalid affinity %u", task->id,
-              task->cpu.affinity);
+        panic("sched_enqueue: task %u invalid affinity %u", task->id, task->cpu.affinity);
     if (task->cpu.on_cpu)
         panic("sched_enqueue: task %u is still on_cpu", task->id);
     if (task->state != TASK_STATE_READY)
@@ -447,26 +428,21 @@ void sched_enqueue(struct task *task)
     for (;;) {
         source_cpu = task->cpu.affinity;
         if (source_cpu >= CONFIG_SMP_CPUS)
-            panic("sched_enqueue: task %u invalid affinity %u", task->id,
-                  source_cpu);
+            panic("sched_enqueue: task %u invalid affinity %u", task->id, source_cpu);
         source = &cpus[source_cpu];
         if (source->idle_task == NULL)
-            panic("sched_enqueue: source cpu %u scheduler not initialized",
-                  source_cpu);
+            panic("sched_enqueue: source cpu %u scheduler not initialized", source_cpu);
         if (!source->online)
             panic("sched_enqueue: source cpu %u is offline", source_cpu);
 
-        target_cpu = task->cpu.pinned
-                         ? source_cpu
-                         : sched_choose_cpu_unpinned();
+        target_cpu = task->cpu.pinned ? source_cpu : sched_choose_cpu_unpinned();
         if (task_sched_is_rt(task))
             target_cpu = task->cpu.affinity;
         if (target_cpu >= CONFIG_SMP_CPUS)
             panic("sched_enqueue: invalid target cpu %u", target_cpu);
         target = &cpus[target_cpu];
         if (target->idle_task == NULL)
-            panic("sched_enqueue: cpu %u scheduler not initialized",
-                  target->cpu_index);
+            panic("sched_enqueue: cpu %u scheduler not initialized", target->cpu_index);
         if (!target->online)
             panic("sched_enqueue: cpu %u is offline", target->cpu_index);
 
@@ -483,8 +459,7 @@ void sched_enqueue(struct task *task)
         if (task->sched.on_rq)
             panic("sched_enqueue: task %u is already queued", task->id);
 
-        if ((task->cpu.pinned || task_sched_is_rt(task)) &&
-            task->cpu.affinity != target_cpu) {
+        if ((task->cpu.pinned || task_sched_is_rt(task)) && task->cpu.affinity != target_cpu) {
             sched_unlock_cpu_pair(&pair);
             continue;
         }
@@ -495,8 +470,7 @@ void sched_enqueue(struct task *task)
         sched_class_enqueue_locked(target, task);
         atomic_store_release_u32(&target->need_resched, 1U);
         kick = target != this_cpu();
-        local_preempt = !kick &&
-            sched_ready_preempts_current_locked(target, task);
+        local_preempt = !kick && sched_ready_preempts_current_locked(target, task);
         sched_unlock_cpu_pair(&pair);
 
         if (kick)
@@ -547,8 +521,7 @@ void sched_unblock(struct task *task)
     if (task == NULL)
         panic("sched_unblock: null task");
     if (task->cpu.affinity >= CONFIG_SMP_CPUS)
-        panic("sched_unblock: task %u invalid affinity %u", task->id,
-              task->cpu.affinity);
+        panic("sched_unblock: task %u invalid affinity %u", task->id, task->cpu.affinity);
 
     /*
      * 调用方已经从等待结构中移除了该等待者。如果在选择唤醒目标期间，
@@ -558,27 +531,22 @@ void sched_unblock(struct task *task)
     for (;;) {
         source_cpu = task->cpu.affinity;
         if (source_cpu >= CONFIG_SMP_CPUS)
-            panic("sched_unblock: task %u invalid affinity %u", task->id,
-                  source_cpu);
+            panic("sched_unblock: task %u invalid affinity %u", task->id, source_cpu);
         source = &cpus[source_cpu];
         if (source->idle_task == NULL)
-            panic("sched_unblock: cpu %u scheduler not initialized",
-                  source->cpu_index);
+            panic("sched_unblock: cpu %u scheduler not initialized", source->cpu_index);
         if (!source->online)
             panic("sched_unblock: cpu %u is offline", source->cpu_index);
 
         target_cpu = source_cpu;
-        if (!task->cpu.pinned && !task_sched_is_rt(task) &&
-            task->state == TASK_STATE_BLOCKED &&
-            !task->cpu.on_cpu && !task->cpu.switching_out &&
-            task->timing.hrtimer_deadline_ns == 0U)
+        if (!task->cpu.pinned && !task_sched_is_rt(task) && task->state == TASK_STATE_BLOCKED && !task->cpu.on_cpu &&
+            !task->cpu.switching_out && task->timing.hrtimer_deadline_ns == 0U)
             target_cpu = sched_choose_cpu_unpinned();
         if (target_cpu >= CONFIG_SMP_CPUS)
             panic("sched_unblock: invalid target cpu %u", target_cpu);
         target = &cpus[target_cpu];
         if (target->idle_task == NULL)
-            panic("sched_unblock: cpu %u scheduler not initialized",
-                  target->cpu_index);
+            panic("sched_unblock: cpu %u scheduler not initialized", target->cpu_index);
         if (!target->online)
             panic("sched_unblock: cpu %u is offline", target->cpu_index);
 
@@ -598,9 +566,8 @@ void sched_unblock(struct task *task)
         break;
     }
 
-    if (task->cpu.on_cpu || task->cpu.pinned || task_sched_is_rt(task) ||
-        task->cpu.switching_out || task->timing.hrtimer_deadline_ns != 0U ||
-        target == source) {
+    if (task->cpu.on_cpu || task->cpu.pinned || task_sched_is_rt(task) || task->cpu.switching_out ||
+        task->timing.hrtimer_deadline_ns != 0U || target == source) {
         woke = sched_wake_locked(source, task);
         if (woke)
             target_cpu = source->cpu_index;
@@ -620,8 +587,7 @@ void sched_unblock(struct task *task)
         if (target_cpu != this_cpu()->cpu_index) {
             kick = true;
         } else {
-            local_preempt = sched_ready_preempts_current_locked(
-                &cpus[target_cpu], task);
+            local_preempt = sched_ready_preempts_current_locked(&cpus[target_cpu], task);
         }
     }
 
@@ -661,8 +627,7 @@ void sched_set_pi_boost(struct task *task, uint8_t priority)
         uint32_t cpu_index = task->cpu.affinity;
 
         if (cpu_index >= CONFIG_SMP_CPUS)
-            panic("sched_set_pi_boost: task %u invalid cpu %u", task->id,
-                  cpu_index);
+            panic("sched_set_pi_boost: task %u invalid cpu %u", task->id, cpu_index);
         panic("sched_set_pi_boost: cpu %u is not ready", cpu_index);
     }
 
@@ -674,10 +639,8 @@ void sched_set_pi_boost(struct task *task, uint8_t priority)
     new_prio = task_effective_rt_prio_with_pi(task, priority);
     new_class = new_rt ? &sched_class_rt : &sched_class_fair;
     lowered = old_rt && (!new_rt || new_prio < old_prio);
-    changed = old_class != new_class ||
-              (new_rt && old_prio != new_prio);
-    requeue = changed && task->state == TASK_STATE_READY &&
-              task->sched.on_rq && !task->cpu.on_cpu;
+    changed = old_class != new_class || (new_rt && old_prio != new_prio);
+    requeue = changed && task->state == TASK_STATE_READY && task->sched.on_rq && !task->cpu.on_cpu;
 
     /*
      * 先出队再修改 pi.priority，这样旧优先级队列仍然可确定；随后更新
@@ -687,8 +650,8 @@ void sched_set_pi_boost(struct task *task, uint8_t priority)
         sched_class_dequeue_locked(cpu, task);
     task->pi.priority = priority;
     task->sched.class = new_class;
-    if (task->sched.policy == TASK_SCHED_RR &&
-        task->pi.priority <= task->sched.rt_priority && task->sched.rt_slice == 0U)
+    if (task->sched.policy == TASK_SCHED_RR && task->pi.priority <= task->sched.rt_priority &&
+        task->sched.rt_slice == 0U)
         task->sched.rt_slice = SCHED_RR_QUANTUM_TICKS;
     if (requeue) {
         task->sched.rt_requeue_head = false;
@@ -734,8 +697,7 @@ bool sched_tick(void)
     flags = arch_irq_save();
     spin_lock(&cpu->rq_lock);
     cur = cpu->current;
-    if (cur != NULL && cur->state == TASK_STATE_RUNNING &&
-        cur->sched.class != NULL && cur->sched.class->tick != NULL)
+    if (cur != NULL && cur->state == TASK_STATE_RUNNING && cur->sched.class != NULL && cur->sched.class->tick != NULL)
         need = cur->sched.class->tick(cpu, cur);
     spin_unlock(&cpu->rq_lock);
     arch_irq_restore(flags);
@@ -771,8 +733,7 @@ bool sched_balance_idle(void)
     for (uint32_t i = 0U; i < CONFIG_SMP_CPUS; i++) {
         struct cpu *candidate = &cpus[i];
 
-        if (candidate == local || !candidate->online ||
-            candidate->idle_task == NULL)
+        if (candidate == local || !candidate->online || candidate->idle_task == NULL)
             continue;
 
         flags = arch_irq_save();
@@ -784,8 +745,7 @@ bool sched_balance_idle(void)
 
         if (victim == NULL || nr < 2U)
             continue;
-        if (!found || weight_sum > best_weight ||
-            (weight_sum == best_weight && nr > best_nr)) {
+        if (!found || weight_sum > best_weight || (weight_sum == best_weight && nr > best_nr)) {
             source_cpu = i;
             best_weight = weight_sum;
             best_nr = nr;
@@ -821,11 +781,9 @@ bool sched_balance_idle(void)
         return false;
     }
 
-    if (victim->cpu.on_cpu || victim->cpu.switching_out ||
-        victim->state != TASK_STATE_READY ||
+    if (victim->cpu.on_cpu || victim->cpu.switching_out || victim->state != TASK_STATE_READY ||
         victim->cpu.affinity != source->cpu_index)
-        panic("sched_balance_idle: invalid victim %u state=%u on_cpu=%u sw=%u",
-              victim->id, (uint32_t)victim->state,
+        panic("sched_balance_idle: invalid victim %u state=%u on_cpu=%u sw=%u", victim->id, (uint32_t)victim->state,
               victim->cpu.on_cpu ? 1U : 0U, victim->cpu.switching_out ? 1U : 0U);
     sched_class_dequeue_locked(source, victim);
     victim->cpu.affinity = local->cpu_index;
@@ -853,8 +811,7 @@ bool task_set_weight(struct task *task, uint32_t weight)
     if (target == NULL)
         return false;
 
-    if (task->state == TASK_STATE_DEAD || task->state == TASK_STATE_NEW ||
-        task->sched.class != &sched_class_fair) {
+    if (task->state == TASK_STATE_DEAD || task->state == TASK_STATE_NEW || task->sched.class != &sched_class_fair) {
         spin_unlock(&target->rq_lock);
         arch_irq_restore(flags);
         return false;
@@ -899,8 +856,7 @@ bool task_set_affinity(struct task *task, uint32_t cpu)
     if (unpin) {
         flags = arch_irq_save();
         spin_lock(&source->rq_lock);
-        if (task->cpu.affinity != old_cpu ||
-            sched_affinity_guard_blocked_locked(task)) {
+        if (task->cpu.affinity != old_cpu || sched_affinity_guard_blocked_locked(task)) {
             spin_unlock(&source->rq_lock);
             arch_irq_restore(flags);
             return false;
@@ -921,8 +877,7 @@ bool task_set_affinity(struct task *task, uint32_t cpu)
     if (old_cpu == cpu) {
         flags = arch_irq_save();
         spin_lock(&source->rq_lock);
-        if (task->cpu.affinity != old_cpu ||
-            sched_affinity_guard_blocked_locked(task)) {
+        if (task->cpu.affinity != old_cpu || sched_affinity_guard_blocked_locked(task)) {
             spin_unlock(&source->rq_lock);
             arch_irq_restore(flags);
             return false;
@@ -935,11 +890,10 @@ bool task_set_affinity(struct task *task, uint32_t cpu)
 
     sched_lock_cpu_pair(source, target, &pair);
 
-    if (task->cpu.affinity != old_cpu ||
-        sched_affinity_guard_blocked_locked(task))
+    if (task->cpu.affinity != old_cpu || sched_affinity_guard_blocked_locked(task))
         goto out;
-    if (task->cpu.on_cpu || task->state == TASK_STATE_RUNNING ||
-        task->cpu.switching_out || task->timing.hrtimer_deadline_ns != 0U)
+    if (task->cpu.on_cpu || task->state == TASK_STATE_RUNNING || task->cpu.switching_out ||
+        task->timing.hrtimer_deadline_ns != 0U)
         goto out;
 
     if (task->state == TASK_STATE_READY) {
@@ -962,11 +916,9 @@ bool task_set_affinity(struct task *task, uint32_t cpu)
             uint32_t remaining = 0U;
 
             if (!list_contains(&source->sleepq, &task->links.sleep))
-                panic("task_set_affinity: task %u timeout not in source sleepq",
-                      task->id);
+                panic("task_set_affinity: task %u timeout not in source sleepq", task->id);
             if (list_contains(&target->sleepq, &task->links.sleep))
-                panic("task_set_affinity: task %u already in target sleepq",
-                      task->id);
+                panic("task_set_affinity: task %u already in target sleepq", task->id);
 
             /*
              * timer_ticks 是每 CPU 的，且各 CPU 的起点并不同步。将绝对
@@ -1016,8 +968,7 @@ void sched_schedule(void)
     if (cpu->current == NULL || cpu->idle_task == NULL)
         panic("sched_schedule: scheduler not initialized");
     if (cpu->current->preempt_count != 0U)
-        panic("sched_schedule: task %u has preempt_count=%u",
-              cpu->current->id, cpu->current->preempt_count);
+        panic("sched_schedule: task %u has preempt_count=%u", cpu->current->id, cpu->current->preempt_count);
 
     spin_lock(&cpu->rq_lock);
     if (cpu->finish_task != NULL)
@@ -1030,8 +981,7 @@ void sched_schedule(void)
     if (!prev->cpu.on_cpu)
         panic("sched_schedule: current task %u is not on_cpu", prev->id);
     if (prev->cpu.affinity != cpu->cpu_index)
-        panic("sched_schedule: current task %u affinity %u, cpu %u", prev->id,
-              prev->cpu.affinity, cpu->cpu_index);
+        panic("sched_schedule: current task %u affinity %u, cpu %u", prev->id, prev->cpu.affinity, cpu->cpu_index);
     if (prev->sched.on_rq)
         panic("sched_schedule: current task %u is on a run queue", prev->id);
 
@@ -1039,16 +989,14 @@ void sched_schedule(void)
         bool yield = prev->sched.yield_requested;
 
         if (prev->cpu.wake_pending)
-            panic("sched_schedule: RUNNING task %u has wake_pending",
-                  prev->id);
+            panic("sched_schedule: RUNNING task %u has wake_pending", prev->id);
         prev->sched.yield_requested = false;
         prev->sched.rt_requeue_head = false;
         if (prev != cpu->idle_task) {
             if (prev->sched.class == &sched_class_rt) {
                 bool tail = yield;
 
-                if (task_rt_is_rr_effective(prev) &&
-                    prev->sched.rt_slice == 0U)
+                if (task_rt_is_rr_effective(prev) && prev->sched.rt_slice == 0U)
                     tail = true;
                 prev->sched.rt_requeue_head = !tail;
             }
@@ -1072,8 +1020,7 @@ void sched_schedule(void)
         prev->sched.yield_requested = false;
         prev->sched.rt_requeue_head = false;
     } else {
-        panic("sched_schedule: current task %u in state %u", prev->id,
-              (uint32_t)prev->state);
+        panic("sched_schedule: current task %u in state %u", prev->id, (uint32_t)prev->state);
     }
 
     next = sched_pick_next_locked(cpu);
@@ -1093,8 +1040,7 @@ void sched_schedule(void)
     if (next->sp == 0U)
         panic("sched_schedule: next task %u has no saved SP", next->id);
     if (next->cpu.on_cpu || next->cpu.wake_pending)
-        panic("sched_schedule: next task %u is still on_cpu/pending",
-              next->id);
+        panic("sched_schedule: next task %u is still on_cpu/pending", next->id);
 
     if (prev == cpu->idle_task)
         prev->state = TASK_STATE_READY;

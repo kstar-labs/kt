@@ -54,6 +54,5 @@ bool preemptible(void)
 {
     struct cpu *cpu = this_cpu();
 
-    return cpu->irq_depth == 0U &&
-           (cpu->current == NULL || cpu->current->preempt_count == 0U);
+    return cpu->irq_depth == 0U && (cpu->current == NULL || cpu->current->preempt_count == 0U);
 }

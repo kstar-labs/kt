@@ -18,8 +18,7 @@ void wait_queue_init(wait_queue_t *wq)
     list_init(&wq->waiters);
 }
 
-bool wait_queue_wait(wait_queue_t *wq, wait_condition_fn cond, void *arg,
-                     uint32_t timeout_ticks)
+bool wait_queue_wait(wait_queue_t *wq, wait_condition_fn cond, void *arg, uint32_t timeout_ticks)
 {
     struct cpu *cpu;
     struct task *cur;
@@ -52,9 +51,7 @@ bool wait_queue_wait(wait_queue_t *wq, wait_condition_fn cond, void *arg,
             spin_unlock_irqrestore(&wq->lock, flags);
             return true;
         }
-        if (timed &&
-            timer_tick_reached(atomic_load_acquire_u32(&cpu->timer_ticks),
-                               deadline)) {
+        if (timed && timer_tick_reached(atomic_load_acquire_u32(&cpu->timer_ticks), deadline)) {
             spin_unlock_irqrestore(&wq->lock, flags);
             return false;
         }
@@ -78,14 +75,11 @@ bool wait_queue_wait(wait_queue_t *wq, wait_condition_fn cond, void *arg,
             struct cpu *new_cpu = this_cpu();
 
             if (new_cpu != cpu) {
-                uint32_t old_now =
-                    atomic_load_acquire_u32(&cpu->timer_ticks);
-                uint32_t remaining = timer_tick_reached(old_now, deadline)
-                                         ? 0U : deadline - old_now;
+                uint32_t old_now = atomic_load_acquire_u32(&cpu->timer_ticks);
+                uint32_t remaining = timer_tick_reached(old_now, deadline) ? 0U : deadline - old_now;
 
                 cpu = new_cpu;
-                deadline = atomic_load_acquire_u32(&cpu->timer_ticks) +
-                           remaining;
+                deadline = atomic_load_acquire_u32(&cpu->timer_ticks) + remaining;
             }
         } else {
             cpu = this_cpu();

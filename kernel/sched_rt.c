@@ -61,8 +61,7 @@ static void rt_enqueue(struct cpu *cpu, struct task *task)
     if (task->state != TASK_STATE_READY)
         panic("rt_enqueue: task %u is not READY", task->id);
     if (task->cpu.affinity != cpu->cpu_index)
-        panic("rt_enqueue: task %u affinity %u, cpu %u", task->id,
-              task->cpu.affinity, cpu->cpu_index);
+        panic("rt_enqueue: task %u affinity %u, cpu %u", task->id, task->cpu.affinity, cpu->cpu_index);
 
     prio = task_effective_rt_prio(task);
     if (prio < SCHED_RT_PRIO_MIN || prio > SCHED_RT_PRIO_MAX)
@@ -94,8 +93,7 @@ static void rt_dequeue(struct cpu *cpu, struct task *task)
         panic("rt_dequeue: task %u is not queued", task->id);
 
     prio = task_effective_rt_prio(task);
-    if (prio >= SCHED_RT_PRIO_LEVELS ||
-        !list_contains(&cpu->rt_queue[prio], &task->links.run)) {
+    if (prio >= SCHED_RT_PRIO_LEVELS || !list_contains(&cpu->rt_queue[prio], &task->links.run)) {
         bool found = false;
 
         /*
@@ -110,8 +108,7 @@ static void rt_dequeue(struct cpu *cpu, struct task *task)
             }
         }
         if (!found)
-            panic("rt_dequeue: task %u not in cpu %u RT queues", task->id,
-                  cpu->cpu_index);
+            panic("rt_dequeue: task %u not in cpu %u RT queues", task->id, cpu->cpu_index);
     }
 
     list_delete(&cpu->rt_queue[prio], &task->links.run);
@@ -146,8 +143,7 @@ static struct task *rt_pick_next(struct cpu *cpu)
     if (task->state != TASK_STATE_READY)
         panic("rt_pick_next: task %u is not READY", task->id);
     if (task_effective_rt_prio(task) != (uint32_t)prio)
-        panic("rt_pick_next: task %u priority changed while queued",
-              task->id);
+        panic("rt_pick_next: task %u priority changed while queued", task->id);
 
     task->sched.on_rq = false;
     return task;
