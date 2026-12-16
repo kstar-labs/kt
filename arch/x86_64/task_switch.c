@@ -1,15 +1,15 @@
 #include "arch/x86_64/switch.h"
 
 #include "panic.h"
-#include "task.h"
-#include "types.h"
+#include "kt/task.h"
+#include "kt/types.h"
 
-STATIC_ASSERT(offsetof(struct task, sp) == 0,
+KT_STATIC_ASSERT(offsetof(struct kt_task, sp) == 0,
               "arch_context_switch stores prev->sp at offset 0");
 
 extern void task_entry_trampoline(void);
 
-void arch_task_init_context(struct task *task)
+void arch_task_init_context(struct kt_task *task)
 {
     uint64_t *sp;
 

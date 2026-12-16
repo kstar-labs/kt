@@ -1,7 +1,7 @@
 #ifndef TASK_LAB_TRAP_H
 #define TASK_LAB_TRAP_H
 
-#include "types.h"
+#include "kt/types.h"
 
 /*
  * 硬件 trap frame。
@@ -52,7 +52,7 @@ void trap_dispatch(struct trap_frame *frame);
  * 阶段 4 的 trap 返回调度钩子，并遵循阶段 5 的 preempt_count 规则。
  * exception.S 在 trap_dispatch() 之后、恢复 GPR/IRETQ 之前调用它。定时器 ISR
  * 本身从不调用调度器；该返回路径钩子只在当前任务可抢占时消费 need_resched。
- * 尚未消费的 need_resched 会留给 preempt_enable()。
+ * 尚未消费的 need_resched 会留给 kt_preempt_enable()。
  */
 void trap_return_check(void);
 

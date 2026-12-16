@@ -2,7 +2,7 @@
 #define TASK_LAB_MMIO_H
 
 #include "barrier.h"
-#include "types.h"
+#include "kt/types.h"
 
 static inline uint32_t mmio_read32(const volatile void *addr)
 {

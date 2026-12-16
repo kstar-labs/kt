@@ -1,7 +1,7 @@
 #ifndef TASK_LAB_MULTIBOOT_H
 #define TASK_LAB_MULTIBOOT_H
 
-#include "types.h"
+#include "kt/types.h"
 
 /*
  * Multiboot1 信息结构（bootloader 在 EBX 中传入它的物理地址）。
@@ -42,6 +42,6 @@ struct multiboot_info {
     uint16_t vbe_interface_seg;
     uint16_t vbe_interface_off;
     uint16_t vbe_interface_len;
-} PACKED;
+} KT_PACKED;
 
 #endif /* TASK_LAB_MULTIBOOT_H */

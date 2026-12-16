@@ -1,17 +1,17 @@
 #include "trap.h"
 
 #include "arch/x86_64/io.h"
-#include "atomic.h"
+#include "kt/atomic.h"
 #include "barrier.h"
 #include "console.h"
 #include "cpu.h"
 #include "lapic.h"
 #include "panic.h"
-#include "preempt.h"
-#include "sched.h"
-#include "task.h"
-#include "time_port.h"
-#include "types.h"
+#include "kt/preempt.h"
+#include "kt/sched.h"
+#include "kt/task.h"
+#include "kt/time_port.h"
+#include "kt/types.h"
 
 #define KERNEL_CODE_SELECTOR 0x10U
 #define IDT_INTERRUPT_GATE   0x8EU
@@ -24,25 +24,25 @@ struct idt_gate {
     uint16_t offset_mid;
     uint32_t offset_high;
     uint32_t zero;
-} PACKED;
+} KT_PACKED;
 
 struct idtr {
     uint16_t limit;
     uint64_t base;
-} PACKED;
+} KT_PACKED;
 
-STATIC_ASSERT(sizeof(struct idt_gate) == 16, "IDT gate must be 16 bytes");
-STATIC_ASSERT(sizeof(struct idtr) == 10, "IDTR descriptor must be 10 bytes");
-STATIC_ASSERT(offsetof(struct trap_frame, vector) == 120,
+KT_STATIC_ASSERT(sizeof(struct idt_gate) == 16, "IDT gate must be 16 bytes");
+KT_STATIC_ASSERT(sizeof(struct idtr) == 10, "IDTR descriptor must be 10 bytes");
+KT_STATIC_ASSERT(offsetof(struct trap_frame, vector) == 120,
                "trap_frame layout must match exception.S");
-STATIC_ASSERT(offsetof(struct trap_frame, error_code) == 128,
+KT_STATIC_ASSERT(offsetof(struct trap_frame, error_code) == 128,
                "trap_frame layout must match exception.S");
-STATIC_ASSERT(offsetof(struct trap_frame, rip) == 136,
+KT_STATIC_ASSERT(offsetof(struct trap_frame, rip) == 136,
                "trap_frame layout must match exception.S");
-STATIC_ASSERT(sizeof(struct trap_frame) == 176,
+KT_STATIC_ASSERT(sizeof(struct trap_frame) == 176,
                "trap_frame layout must match exception.S");
 
-static struct idt_gate idt[256] ALIGNED(16);
+static struct idt_gate idt[256] KT_ALIGNED(16);
 static struct idtr idtr;
 
 extern const uintptr_t isr_stub_table[256];
@@ -115,11 +115,11 @@ void idt_init(void)
     outb(0xA1, 0xFF);
 }
 
-static NORETURN void exception_fatal(struct trap_frame *frame)
+static KT_NORETURN void exception_fatal(struct trap_frame *frame)
 {
     uint32_t vector = (uint32_t)frame->vector;
     const char *name = vector < 32U ? exception_names[vector] : "unknown";
-    struct cpu *me = this_cpu();
+    struct kt_cpu *me = this_cpu();
 
     console_printf("\nEXCEPTION cpu=%u: %s (vector %u, error=0x%lx)\n",
                    me->cpu_index, name, vector, frame->error_code);
@@ -134,32 +134,32 @@ static NORETURN void exception_fatal(struct trap_frame *frame)
 static void trap_handle(struct trap_frame *frame)
 {
     uint32_t vector = (uint32_t)frame->vector;
-    struct cpu *me;
+    struct kt_cpu *me;
     struct host_cpu *hme;
 
     if (vector == TRAP_VECTOR_TIMER) {
-        port_timer_handle_interrupt(); /* tick/hrtimer 记账；绝不调度 */
+        kt_port_timer_handle_interrupt(); /* tick/hrtimer 记账；绝不调度 */
         return;
     }
 
     if (vector == TRAP_VECTOR_IPI) {
         hme = host_this_cpu();
-        atomic_fetch_add_u32(&hme->ipi_count, 1U);
+        kt_atomic_fetch_add_u32(&hme->ipi_count, 1U);
         lapic_eoi();
         return;
     }
 
     if (vector == TRAP_VECTOR_RESCHED) {
         hme = host_this_cpu();
-        atomic_fetch_add_u32(&hme->resched_ipi_count, 1U);
-        sched_request_resched();
+        kt_atomic_fetch_add_u32(&hme->resched_ipi_count, 1U);
+        kt_sched_request_resched();
         lapic_eoi();
         return;
     }
 
     if (vector == TRAP_VECTOR_SPURIOUS) {
         hme = host_this_cpu();
-        atomic_fetch_add_u32(&hme->spurious_count, 1U);
+        kt_atomic_fetch_add_u32(&hme->spurious_count, 1U);
         return; /* 伪中断不得应答 */
     }
 
@@ -167,7 +167,7 @@ static void trap_handle(struct trap_frame *frame)
         if (vector == TRAP_VECTOR_BREAKPOINT) {
             hme = host_this_cpu();
             me = this_cpu();
-            atomic_fetch_add_u32(&hme->breakpoint_count, 1U);
+            kt_atomic_fetch_add_u32(&hme->breakpoint_count, 1U);
             console_printf("trap: breakpoint cpu=%u vector=%u rip=0x%lx\n",
                            me->cpu_index, vector, frame->rip);
             return;
@@ -196,13 +196,13 @@ void trap_return_check(void)
 {
     struct host_cpu *hme = host_this_cpu();
 
-    if (!preemptible())
+    if (!kt_preemptible())
         return;
-    if (!sched_need_resched())
+    if (!kt_sched_need_resched())
         return;
 
     hme->trap_sched_count++;
-    sched_schedule();
+    kt_sched_schedule();
 }
 
 void trap_breakpoint_test(void)

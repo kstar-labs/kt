@@ -1,20 +1,20 @@
 #include "selftest.h"
 
-#include "atomic.h"
+#include "kt/atomic.h"
 #include "console.h"
 #include "cpu.h"
-#include "hrtimer.h"
+#include "kt/hrtimer.h"
 #include "lapic.h"
-#include "list.h"
+#include "kt/list.h"
 #include "panic.h"
 #include "platform.h"
-#include "sched.h"
-#include "sched_prio.h"
-#include "spinlock.h"
-#include "task.h"
-#include "time.h"
-#include "timer.h"
-#include "types.h"
+#include "kt/sched.h"
+#include "kt/sched_prio.h"
+#include "kt/spinlock.h"
+#include "kt/task.h"
+#include "kt/time.h"
+#include "kt/timer.h"
+#include "kt/types.h"
 
 /*
  * 补充审查覆盖：TSC 时间基准与高精度定时器路径：
@@ -44,7 +44,7 @@ struct rv_arg {
 };
 
 struct rv_ctx {
-    struct task *controller;
+    struct kt_task *controller;
     struct rv_arg args[RV_GROUP];
     uint32_t order_seq;
     uint32_t order[RV_GROUP];
@@ -66,15 +66,15 @@ static void rv_order_entry(void *arg)
     if (this_cpu()->cpu_index != 0U)
         panic("review-timebase: order worker ran on cpu %u",
               this_cpu()->cpu_index);
-    task_sleep_until_ns(wa->deadline_ns);
-    now = time_now_ns();
+    kt_task_sleep_until_ns(wa->deadline_ns);
+    now = kt_time_now_ns();
     if (now < wa->deadline_ns)
-        atomic_store_release_u32(&ctx->early, 1U);
-    pos = atomic_fetch_add_u32(&ctx->order_seq, 1U);
+        kt_atomic_store_release_u32(&ctx->early, 1U);
+    pos = kt_atomic_fetch_add_u32(&ctx->order_seq, 1U);
     if (pos >= RV_GROUP)
         panic("review-timebase: order overflow %u", pos);
     ctx->order[pos] = wa->index;
-    task_exit(0);
+    kt_task_exit(0);
 }
 
 static void rv_cancel_entry(void *arg)
@@ -88,42 +88,42 @@ static void rv_cancel_entry(void *arg)
     if (this_cpu()->cpu_index != 0U)
         panic("review-timebase: cancel worker ran on cpu %u",
               this_cpu()->cpu_index);
-    task_sleep_until_ns(wa->deadline_ns);
-    first = time_now_ns();
-    atomic_store_release_u32(&ctx->cancel_early_ok,
+    kt_task_sleep_until_ns(wa->deadline_ns);
+    first = kt_time_now_ns();
+    kt_atomic_store_release_u32(&ctx->cancel_early_ok,
                              first < wa->deadline_ns ? 1U : 0U);
     second_deadline = first + RV_RESLEEP_MS * RV_NS_PER_MS;
-    task_sleep_until_ns(second_deadline);
-    second = time_now_ns();
-    atomic_store_release_u32(&ctx->cancel_second_ok,
+    kt_task_sleep_until_ns(second_deadline);
+    second = kt_time_now_ns();
+    kt_atomic_store_release_u32(&ctx->cancel_second_ok,
                              second >= second_deadline ? 1U : 0U);
-    atomic_store_release_u32(&ctx->cancel_done, 1U);
-    task_exit(0);
+    kt_atomic_store_release_u32(&ctx->cancel_done, 1U);
+    kt_task_exit(0);
 }
 
-static struct task *rv_spawn(struct rv_ctx *ctx, uint32_t index,
+static struct kt_task *rv_spawn(struct rv_ctx *ctx, uint32_t index,
                              uint64_t deadline_ns,
                              void (*entry)(void *), const char *name)
 {
-    struct task *task;
+    struct kt_task *task;
 
     if (index >= RV_GROUP)
         panic("review-timebase: invalid index %u", index);
     ctx->args[index].ctx = ctx;
     ctx->args[index].index = index;
     ctx->args[index].deadline_ns = deadline_ns;
-    task = task_create_on(0U, entry, &ctx->args[index], name);
+    task = kt_task_create_on(0U, entry, &ctx->args[index], name);
     if (task == NULL)
         panic("review-timebase: task pool exhausted");
-    sched_enqueue(task);
+    kt_sched_enqueue(task);
     return task;
 }
 
-static void rv_join(struct task *task, const char *what)
+static void rv_join(struct kt_task *task, const char *what)
 {
     int status = -1;
 
-    if (!task_join(task, &status) || status != 0)
+    if (!kt_task_join(task, &status) || status != 0)
         panic("review-timebase: %s join failed status=%d", what, status);
 }
 
@@ -133,34 +133,34 @@ static bool rv_hrtimer_empty(void)
     bool empty;
 
     flags = arch_irq_save();
-    spin_lock(&cpus[0].rq_lock);
-    empty = hrtimer_queue_empty(&cpus[0]);
-    spin_unlock(&cpus[0].rq_lock);
+    kt_spin_lock(&kt_cpus[0].rq_lock);
+    empty = kt_hrtimer_queue_empty(&kt_cpus[0]);
+    kt_spin_unlock(&kt_cpus[0].rq_lock);
     arch_irq_restore(flags);
     return empty;
 }
 
-static bool rv_wait_hrtimer_armed(struct task *task, uint32_t timeout_ticks)
+static bool rv_wait_hrtimer_armed(struct kt_task *task, uint32_t timeout_ticks)
 {
-    uint32_t start = timer_ticks_of(0);
+    uint32_t start = kt_timer_ticks_of(0);
 
     for (;;) {
         uint64_t flags = arch_irq_save();
         bool armed;
         uint32_t now;
 
-        spin_lock(&cpus[0].rq_lock);
-        armed = task->state == TASK_STATE_BLOCKED && !task->cpu.on_cpu &&
+        kt_spin_lock(&kt_cpus[0].rq_lock);
+        armed = task->state == KT_TASK_STATE_BLOCKED && !task->cpu.on_cpu &&
                 task->timing.hrtimer_deadline_ns != 0U;
-        spin_unlock(&cpus[0].rq_lock);
+        kt_spin_unlock(&kt_cpus[0].rq_lock);
         arch_irq_restore(flags);
 
         if (armed)
             return true;
-        now = timer_ticks_of(0);
-        if (timer_tick_reached(now, start + timeout_ticks))
+        now = kt_timer_ticks_of(0);
+        if (kt_timer_tick_reached(now, start + timeout_ticks))
             return false;
-        task_sleep_ticks(1U);
+        kt_task_sleep_ticks(1U);
     }
 }
 
@@ -172,20 +172,20 @@ static void rv_check_time_conversions(struct rv_ctx *ctx)
     };
     uint64_t prev_tsc = 0U;
     uint64_t prev_ns = 0U;
-    uint64_t hz = time_tsc_frequency();
+    uint64_t hz = kt_time_tsc_frequency();
 
-    if (!time_highres_available() || hz == 0U)
+    if (!kt_time_highres_available() || hz == 0U)
         panic("review-timebase: high-resolution TSC timebase unavailable");
-    if (time_tsc_to_ns(0U) != 0U || time_ns_to_tsc(0U) != 0U)
+    if (kt_time_tsc_to_ns(0U) != 0U || kt_time_ns_to_tsc(0U) != 0U)
         panic("review-timebase: zero conversion is not zero");
-    if (time_tsc_to_ns(hz) != 1000000000ULL ||
-        time_ns_to_tsc(1000000000ULL) != hz)
+    if (kt_time_tsc_to_ns(hz) != 1000000000ULL ||
+        kt_time_ns_to_tsc(1000000000ULL) != hz)
         panic("review-timebase: one-second conversion is wrong");
 
-    for (uint32_t i = 0U; i < ARRAY_SIZE(values); i++) {
+    for (uint32_t i = 0U; i < KT_ARRAY_SIZE(values); i++) {
         uint64_t ns = values[i];
-        uint64_t tsc = time_ns_to_tsc(ns);
-        uint64_t back = time_tsc_to_ns(tsc);
+        uint64_t tsc = kt_time_ns_to_tsc(ns);
+        uint64_t back = kt_time_tsc_to_ns(tsc);
 
         if (back > ns)
             panic("review-timebase: conversion rounded up %llu -> %llu",
@@ -204,18 +204,18 @@ static void rv_check_time_conversions(struct rv_ctx *ctx)
 
 static void rv_check_monotonic(struct rv_ctx *ctx)
 {
-    uint64_t first = time_now_ns();
+    uint64_t first = kt_time_now_ns();
     uint64_t second = first;
 
     for (uint32_t i = 0U; i < 1000000U && second == first; i++)
-        second = time_now_ns();
+        second = kt_time_now_ns();
     if (second < first)
         panic("review-timebase: time_now_ns went backwards");
     if (second == first)
         panic("review-timebase: time_now_ns did not advance");
     {
-        uint64_t tsc0 = time_now_tsc();
-        uint64_t tsc1 = time_now_tsc();
+        uint64_t tsc0 = kt_time_now_tsc();
+        uint64_t tsc1 = kt_time_now_tsc();
 
         if (tsc1 < tsc0)
             panic("review-timebase: TSC went backwards");
@@ -226,8 +226,8 @@ static void rv_check_monotonic(struct rv_ctx *ctx)
 
 static void rv_check_order_group(struct rv_ctx *ctx)
 {
-    struct task *tasks[RV_GROUP];
-    uint64_t base = time_now_ns();
+    struct kt_task *tasks[RV_GROUP];
+    uint64_t base = kt_time_now_ns();
 
     ctx->order_seq = 0U;
     ctx->early = 0U;
@@ -241,7 +241,7 @@ static void rv_check_order_group(struct rv_ctx *ctx)
     tasks[2] = rv_spawn(ctx, 2U, base + RV_ORDER_C_MS * RV_NS_PER_MS,
                         rv_order_entry, "rv-order-2");
 
-    task_sleep_until_ns(base + RV_ORDER_END_MS * RV_NS_PER_MS);
+    kt_task_sleep_until_ns(base + RV_ORDER_END_MS * RV_NS_PER_MS);
     for (uint32_t i = 0U; i < RV_GROUP; i++)
         rv_join(tasks[i], "order");
 
@@ -251,7 +251,7 @@ static void rv_check_order_group(struct rv_ctx *ctx)
         ctx->order[2] != 1U)
         panic("review-timebase: order=%u,%u,%u expected=0,2,1",
               ctx->order[0], ctx->order[1], ctx->order[2]);
-    if (atomic_load_acquire_u32(&ctx->early) != 0U)
+    if (kt_atomic_load_acquire_u32(&ctx->early) != 0U)
         panic("review-timebase: a hrtimer sleep returned early");
     if (!rv_hrtimer_empty())
         panic("review-timebase: hrtimer queue not empty after order");
@@ -261,8 +261,8 @@ static void rv_check_order_group(struct rv_ctx *ctx)
 
 static void rv_check_same_deadline_group(struct rv_ctx *ctx)
 {
-    struct task *tasks[2];
-    uint64_t base = time_now_ns();
+    struct kt_task *tasks[2];
+    uint64_t base = kt_time_now_ns();
     uint64_t deadline = base + 50000000ULL;
 
     ctx->order_seq = 0U;
@@ -272,7 +272,7 @@ static void rv_check_same_deadline_group(struct rv_ctx *ctx)
 
     tasks[0] = rv_spawn(ctx, 0U, deadline, rv_order_entry, "rv-same-0");
     tasks[1] = rv_spawn(ctx, 1U, deadline, rv_order_entry, "rv-same-1");
-    task_sleep_until_ns(base + 150000000ULL);
+    kt_task_sleep_until_ns(base + 150000000ULL);
     rv_join(tasks[0], "same deadline 0");
     rv_join(tasks[1], "same deadline 1");
 
@@ -283,7 +283,7 @@ static void rv_check_same_deadline_group(struct rv_ctx *ctx)
           (ctx->order[0] == 1U && ctx->order[1] == 0U)))
         panic("review-timebase: same-deadline order=%u,%u",
               ctx->order[0], ctx->order[1]);
-    if (atomic_load_acquire_u32(&ctx->early) != 0U)
+    if (kt_atomic_load_acquire_u32(&ctx->early) != 0U)
         panic("review-timebase: same-deadline sleep was early");
     if (!rv_hrtimer_empty())
         panic("review-timebase: hrtimer queue not empty after same-deadline");
@@ -292,8 +292,8 @@ static void rv_check_same_deadline_group(struct rv_ctx *ctx)
 
 static void rv_check_cancel_group(struct rv_ctx *ctx)
 {
-    struct task *task;
-    uint64_t deadline = time_now_ns() + RV_SLEEP_WAIT_MS * RV_NS_PER_MS;
+    struct kt_task *task;
+    uint64_t deadline = kt_time_now_ns() + RV_SLEEP_WAIT_MS * RV_NS_PER_MS;
     uint64_t flags;
 
     ctx->cancel_early_ok = 0U;
@@ -302,20 +302,20 @@ static void rv_check_cancel_group(struct rv_ctx *ctx)
     task = rv_spawn(ctx, 0U, deadline, rv_cancel_entry, "rv-cancel");
     if (!rv_wait_hrtimer_armed(task, RV_WAIT_TICKS))
         panic("review-timebase: cancel worker never armed its hrtimer");
-    task_unblock(task);
+    kt_task_unblock(task);
 
     flags = arch_irq_save();
-    spin_lock(&cpus[0].rq_lock);
+    kt_spin_lock(&kt_cpus[0].rq_lock);
     if (task->timing.hrtimer_deadline_ns != 0U)
         panic("review-timebase: early wake left a hrtimer deadline");
-    spin_unlock(&cpus[0].rq_lock);
+    kt_spin_unlock(&kt_cpus[0].rq_lock);
     arch_irq_restore(flags);
 
     rv_join(task, "cancel");
-    if (atomic_load_acquire_u32(&ctx->cancel_early_ok) != 1U)
+    if (kt_atomic_load_acquire_u32(&ctx->cancel_early_ok) != 1U)
         panic("review-timebase: external wake was not early");
-    if (atomic_load_acquire_u32(&ctx->cancel_second_ok) != 1U ||
-        atomic_load_acquire_u32(&ctx->cancel_done) != 1U)
+    if (kt_atomic_load_acquire_u32(&ctx->cancel_second_ok) != 1U ||
+        kt_atomic_load_acquire_u32(&ctx->cancel_done) != 1U)
         panic("review-timebase: re-sleep after cancellation failed");
     if (!rv_hrtimer_empty())
         panic("review-timebase: hrtimer queue not empty after cancel");
@@ -325,11 +325,11 @@ static void rv_check_cancel_group(struct rv_ctx *ctx)
 
 static void rv_check_immediate(struct rv_ctx *ctx)
 {
-    uint64_t now = time_now_ns();
+    uint64_t now = kt_time_now_ns();
 
-    task_sleep_ticks(0U);
-    task_sleep_until_ns(now);
-    if (atomic_load_acquire_u32(&ctx->cancel_done) != 1U)
+    kt_task_sleep_ticks(0U);
+    kt_task_sleep_until_ns(now);
+    if (kt_atomic_load_acquire_u32(&ctx->cancel_done) != 1U)
         panic("review-timebase: immediate sleep lost previous state");
     if (!rv_hrtimer_empty())
         panic("review-timebase: immediate sleep armed the hrtimer");
@@ -343,7 +343,7 @@ static void rv_controller_entry(void *arg)
     if (this_cpu()->cpu_index != 0U)
         panic("review-timebase: controller ran on cpu %u",
               this_cpu()->cpu_index);
-    if (sched_current() != ctx->controller)
+    if (kt_sched_current() != ctx->controller)
         panic("review-timebase: controller pointer mismatch");
 
     rv_check_time_conversions(ctx);
@@ -357,32 +357,32 @@ static void rv_controller_entry(void *arg)
     platform_exit(PLATFORM_EXIT_PASS);
 }
 
-NORETURN void selftest_review_timebase(void)
+KT_NORETURN void selftest_review_timebase(void)
 {
-    struct task *controller;
+    struct kt_task *controller;
 
-    if (CONFIG_SMP_CPUS != 1U)
+    if (KT_CONFIG_SMP_CPUS != 1U)
         panic("review-timebase selftest requires SMP=1");
     if (arch_irq_enabled())
         panic("review-timebase selftest requires a quiescent setup");
 
-    task_init_boot();
-    sched_init(&task_boot);
-    timer_start();
+    kt_task_init_boot();
+    kt_sched_init(&kt_task_boot);
+    kt_timer_start();
     if (arch_irq_enabled() || lapic_timer_masked())
         panic("review-timebase: timer/IF setup is wrong");
-    if (!time_highres_available() || !hrtimer_available() ||
-        !timer_oneshot_enabled())
+    if (!kt_time_highres_available() || !kt_hrtimer_available() ||
+        !kt_timer_oneshot_enabled())
         panic("review-timebase selftest requires the TSC-deadline timer");
 
-    controller = task_create_rt_on(0U, TASK_SCHED_FIFO, SCHED_RT_PRIO_MAX,
+    controller = kt_task_create_rt_on(0U, KT_TASK_SCHED_FIFO, KT_SCHED_RT_PRIO_MAX,
                                    rv_controller_entry, &rv,
                                    "rv-controller");
     if (controller == NULL)
         panic("review-timebase: task pool exhausted");
     rv.controller = controller;
-    sched_enqueue(controller);
+    kt_sched_enqueue(controller);
 
-    sched_schedule();
+    kt_sched_schedule();
     cpu_idle_loop();
 }

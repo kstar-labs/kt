@@ -1,10 +1,10 @@
-#ifndef TASK_LAB_RT_MUTEX_H
-#define TASK_LAB_RT_MUTEX_H
+#ifndef KT_RT_MUTEX_H
+#define KT_RT_MUTEX_H
 
-#include "list.h"
-#include "types.h"
+#include "kt/list.h"
+#include "kt/types.h"
 
-struct task;
+struct kt_task;
 
 /*
  * 支持优先级继承的睡眠 mutex（阶段 8）。
@@ -18,28 +18,28 @@ struct task;
  * 所有 rt_mutex 上等待者优先级的最大值；传播沿 owner->pi.blocked_on 链进行。
  * 基础优先级、调度类和 FIFO/RR 策略永远不会被覆盖。
  */
-typedef struct rt_mutex {
-    struct task *owner;
-    list_t waiters;          /* 按 task.pi.waiter_prio 排序，高优先级在前 */
-    list_node_t held_node;   /* 链接到 owner->pi.held_locks */
-} rt_mutex_t;
+typedef struct kt_rt_mutex {
+    struct kt_task *owner;
+    kt_list_t waiters;          /* 按 task.pi.waiter_prio 排序，高优先级在前 */
+    kt_list_node_t held_node;   /* 链接到 owner->pi.held_locks */
+} kt_rt_mutex_t;
 
-void rt_mutex_init(rt_mutex_t *mutex);
+void kt_rt_mutex_init(kt_rt_mutex_t *mutex);
 
 /* 获取 mutex；若暂不可得，则带优先级继承地睡眠，直到获得所有权。 */
-void rt_mutex_lock(rt_mutex_t *mutex);
+void kt_rt_mutex_lock(kt_rt_mutex_t *mutex);
 
 /* 非阻塞获取；仅当 mutex 空闲时返回 true。 */
-bool rt_mutex_trylock(rt_mutex_t *mutex);
+bool kt_rt_mutex_trylock(kt_rt_mutex_t *mutex);
 
 /* 释放并转移所有权。调用者不是 owner 时返回 false。 */
-bool rt_mutex_unlock(rt_mutex_t *mutex);
+bool kt_rt_mutex_unlock(kt_rt_mutex_t *mutex);
 
 /*
- * 当 @task 阻塞在 rt_mutex_lock 中时返回 true。阶段 8 会拒绝对这类任务做
+ * 当 @task 阻塞在 kt_rt_mutex_lock 中时返回 true。阶段 8 会拒绝对这类任务做
  * 亲和性迁移：PI 图、等待链表和直接的所有权转移都假设被阻塞的任务不会在 CPU 间
  * 迁移。
  */
-bool rt_mutex_task_is_waiting(struct task *task);
+bool kt_rt_mutex_task_is_waiting(struct kt_task *task);
 
-#endif /* TASK_LAB_RT_MUTEX_H */
+#endif /* KT_RT_MUTEX_H */

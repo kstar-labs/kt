@@ -1,7 +1,7 @@
 #ifndef TASK_LAB_LAPIC_H
 #define TASK_LAB_LAPIC_H
 
-#include "types.h"
+#include "kt/types.h"
 
 /*
  * xAPIC（MMIO）模式下的 Local APIC。

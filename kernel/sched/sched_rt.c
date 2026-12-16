@@ -1,38 +1,38 @@
-#include "sched_class.h"
+#include "kt/sched_class.h"
 
-#include "kernel_cpu.h"
-#include "list.h"
+#include "kt/kernel_cpu.h"
+#include "kt/list.h"
 #include "panic.h"
-#include "task.h"
-#include "types.h"
+#include "kt/task.h"
+#include "kt/types.h"
 
 /*
  * RT 调度类（阶段 8）。
  *
- * 有效 RT 优先级由 task_effective_rt_prio(task) 给出：FIFO/RR 任务
+ * 有效 RT 优先级由 kt_task_effective_rt_prio(task) 给出：FIFO/RR 任务
  * 取 sched.rt_priority；被 rt_mutex 临时提升的 NORMAL 任务取
  * pi.priority。带有生效的 pi.priority 的 NORMAL 任务会作为有效 FIFO 任务
  * 在此入队。任务按优先级存放在各自的 FIFO 链表中，并使用位图选择最高
  * 优先级。
  *
- * 当前 RT 任务由 sched_schedule() 重新入队：FIFO 任务和被抢占的任务回到
+ * 当前 RT 任务由 kt_sched_schedule() 重新入队：FIFO 任务和被抢占的任务回到
  * 其优先级队列的队首（以便在更高 RT 任务结束后继续运行）；RR 时间片耗尽
- * 以及调用 sched_yield 的任务则重新排到队尾。这个细节由核心调度器设置的
+ * 以及调用 kt_sched_yield 的任务则重新排到队尾。这个细节由核心调度器设置的
  * task.sched.rt_requeue_head 控制。
  */
-static void rt_bitmap_set(struct cpu *cpu, uint32_t prio)
+static void rt_bitmap_set(struct kt_cpu *cpu, uint32_t prio)
 {
     cpu->rt_bitmap[prio / 64U] |= (1ULL << (prio % 64U));
 }
 
-static void rt_bitmap_clear(struct cpu *cpu, uint32_t prio)
+static void rt_bitmap_clear(struct kt_cpu *cpu, uint32_t prio)
 {
     cpu->rt_bitmap[prio / 64U] &= ~(1ULL << (prio % 64U));
 }
 
-static int rt_highest_prio(const struct cpu *cpu)
+static int rt_highest_prio(const struct kt_cpu *cpu)
 {
-    for (int word = (int)ARRAY_SIZE(cpu->rt_bitmap) - 1; word >= 0; word--) {
+    for (int word = (int)KT_ARRAY_SIZE(cpu->rt_bitmap) - 1; word >= 0; word--) {
         uint64_t bits = cpu->rt_bitmap[word];
 
         if (bits == 0U)
@@ -45,63 +45,63 @@ static int rt_highest_prio(const struct cpu *cpu)
     return -1;
 }
 
-static void rt_enqueue(struct cpu *cpu, struct task *task)
+static void rt_enqueue(struct kt_cpu *cpu, struct kt_task *task)
 {
     uint32_t prio;
     bool head;
 
     if (cpu == NULL || task == NULL)
         panic("rt_enqueue: null cpu/task");
-    if (task->sched.class != &sched_class_rt)
+    if (task->sched.class != &kt_sched_class_rt)
         panic("rt_enqueue: task %u has wrong class", task->id);
-    if (!task_sched_is_rt(task))
+    if (!kt_task_sched_is_rt(task))
         panic("rt_enqueue: task %u has no effective RT priority", task->id);
     if (task->sched.on_rq)
         panic("rt_enqueue: task %u is already on a run queue", task->id);
-    if (task->state != TASK_STATE_READY)
+    if (task->state != KT_TASK_STATE_READY)
         panic("rt_enqueue: task %u is not READY", task->id);
     if (task->cpu.affinity != cpu->cpu_index)
         panic("rt_enqueue: task %u affinity %u, cpu %u", task->id, task->cpu.affinity, cpu->cpu_index);
 
-    prio = task_effective_rt_prio(task);
-    if (prio < SCHED_RT_PRIO_MIN || prio > SCHED_RT_PRIO_MAX)
+    prio = kt_task_effective_rt_prio(task);
+    if (prio < KT_SCHED_RT_PRIO_MIN || prio > KT_SCHED_RT_PRIO_MAX)
         panic("rt_enqueue: task %u invalid priority %u", task->id, prio);
 
-    if (task->sched.policy == TASK_SCHED_RR && task->sched.rt_slice == 0U)
-        task->sched.rt_slice = SCHED_RR_QUANTUM_TICKS;
+    if (task->sched.policy == KT_TASK_SCHED_RR && task->sched.rt_slice == 0U)
+        task->sched.rt_slice = KT_SCHED_RR_QUANTUM_TICKS;
 
     head = task->sched.rt_requeue_head;
     task->sched.rt_requeue_head = false;
     if (head)
-        list_insert_first(&cpu->rt_queue[prio], &task->links.run);
+        kt_list_insert_first(&cpu->rt_queue[prio], &task->links.run);
     else
-        list_insert_last(&cpu->rt_queue[prio], &task->links.run);
+        kt_list_insert_last(&cpu->rt_queue[prio], &task->links.run);
 
     rt_bitmap_set(cpu, prio);
     task->sched.on_rq = true;
 }
 
-static void rt_dequeue(struct cpu *cpu, struct task *task)
+static void rt_dequeue(struct kt_cpu *cpu, struct kt_task *task)
 {
     uint32_t prio;
 
     if (cpu == NULL || task == NULL)
         panic("rt_dequeue: null cpu/task");
-    if (task->sched.class != &sched_class_rt)
+    if (task->sched.class != &kt_sched_class_rt)
         panic("rt_dequeue: task %u has wrong class", task->id);
     if (!task->sched.on_rq)
         panic("rt_dequeue: task %u is not queued", task->id);
 
-    prio = task_effective_rt_prio(task);
-    if (prio >= SCHED_RT_PRIO_LEVELS || !list_contains(&cpu->rt_queue[prio], &task->links.run)) {
+    prio = kt_task_effective_rt_prio(task);
+    if (prio >= KT_SCHED_RT_PRIO_LEVELS || !kt_list_contains(&cpu->rt_queue[prio], &task->links.run)) {
         bool found = false;
 
         /*
          * 如果优先级/调度类转换没有原子地完成重新入队，这里是安全回退。
          * 阶段 8 的正常路径都会先出队再修改策略。
          */
-        for (uint32_t p = SCHED_RT_PRIO_MIN; p <= SCHED_RT_PRIO_MAX; p++) {
-            if (list_contains(&cpu->rt_queue[p], &task->links.run)) {
+        for (uint32_t p = KT_SCHED_RT_PRIO_MIN; p <= KT_SCHED_RT_PRIO_MAX; p++) {
+            if (kt_list_contains(&cpu->rt_queue[p], &task->links.run)) {
                 prio = p;
                 found = true;
                 break;
@@ -111,52 +111,52 @@ static void rt_dequeue(struct cpu *cpu, struct task *task)
             panic("rt_dequeue: task %u not in cpu %u RT queues", task->id, cpu->cpu_index);
     }
 
-    list_delete(&cpu->rt_queue[prio], &task->links.run);
-    if (list_is_empty(&cpu->rt_queue[prio]))
+    kt_list_delete(&cpu->rt_queue[prio], &task->links.run);
+    if (kt_list_is_empty(&cpu->rt_queue[prio]))
         rt_bitmap_clear(cpu, prio);
     task->sched.on_rq = false;
     task->sched.rt_requeue_head = false;
 }
 
-static struct task *rt_pick_next(struct cpu *cpu)
+static struct kt_task *rt_pick_next(struct kt_cpu *cpu)
 {
     int prio;
-    list_node_t *node;
-    struct task *task;
+    kt_list_node_t *node;
+    struct kt_task *task;
 
     if (cpu == NULL)
         panic("rt_pick_next: null cpu");
     prio = rt_highest_prio(cpu);
     if (prio < 0)
         return NULL;
-    node = list_delete_first(&cpu->rt_queue[(uint32_t)prio]);
+    node = kt_list_delete_first(&cpu->rt_queue[(uint32_t)prio]);
     if (node == NULL)
         panic("rt_pick_next: bitmap/queue mismatch at prio %d", prio);
-    if (list_is_empty(&cpu->rt_queue[(uint32_t)prio]))
+    if (kt_list_is_empty(&cpu->rt_queue[(uint32_t)prio]))
         rt_bitmap_clear(cpu, (uint32_t)prio);
 
-    task = list_node_parent(node, struct task, links.run);
+    task = kt_list_node_parent(node, struct kt_task, links.run);
     if (!task->sched.on_rq)
         panic("rt_pick_next: task %u was not on_rq", task->id);
-    if (task->sched.class != &sched_class_rt)
+    if (task->sched.class != &kt_sched_class_rt)
         panic("rt_pick_next: task %u has wrong class", task->id);
-    if (task->state != TASK_STATE_READY)
+    if (task->state != KT_TASK_STATE_READY)
         panic("rt_pick_next: task %u is not READY", task->id);
-    if (task_effective_rt_prio(task) != (uint32_t)prio)
+    if (kt_task_effective_rt_prio(task) != (uint32_t)prio)
         panic("rt_pick_next: task %u priority changed while queued", task->id);
 
     task->sched.on_rq = false;
     return task;
 }
 
-static bool rt_tick(struct cpu *cpu, struct task *task)
+static bool rt_tick(struct kt_cpu *cpu, struct kt_task *task)
 {
     (void)cpu;
     if (task == NULL)
         panic("rt_tick: null task");
-    if (task->sched.class != &sched_class_rt)
+    if (task->sched.class != &kt_sched_class_rt)
         panic("rt_tick: task %u has wrong class", task->id);
-    if (task->state != TASK_STATE_RUNNING)
+    if (task->state != KT_TASK_STATE_RUNNING)
         panic("rt_tick: task %u is not RUNNING", task->id);
 
     task->sched.runtime_ticks++;
@@ -166,10 +166,10 @@ static bool rt_tick(struct cpu *cpu, struct task *task)
      * RR 的任务仍按轮转处理，除非继承确实把它提升到高于基础优先级；
      * 基础 FIFO 和有效 FIFO 任务不会被 tick 抢占。
      */
-    if (task->sched.policy == TASK_SCHED_FIFO)
+    if (task->sched.policy == KT_TASK_SCHED_FIFO)
         return false;
-    if (task->sched.policy == TASK_SCHED_RR) {
-        if (!task_rt_is_rr_effective(task))
+    if (task->sched.policy == KT_TASK_SCHED_RR) {
+        if (!kt_task_rt_is_rr_effective(task))
             return false;
         if (task->sched.rt_slice > 0U)
             task->sched.rt_slice--;
@@ -178,7 +178,7 @@ static bool rt_tick(struct cpu *cpu, struct task *task)
     return false;
 }
 
-const struct sched_class sched_class_rt = {
+const struct kt_sched_class kt_sched_class_rt = {
     .name = "rt",
     .enqueue = rt_enqueue,
     .dequeue = rt_dequeue,

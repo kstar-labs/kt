@@ -1,20 +1,20 @@
 #include "selftest.h"
 
-#include "atomic.h"
+#include "kt/atomic.h"
 #include "console.h"
 #include "cpu.h"
 #include "lapic.h"
-#include "list.h"
-#include "mutex.h"
+#include "kt/list.h"
+#include "kt/mutex.h"
 #include "panic.h"
 #include "platform.h"
-#include "sched.h"
-#include "sched_prio.h"
-#include "spinlock.h"
-#include "task.h"
-#include "timer.h"
-#include "types.h"
-#include "waitqueue.h"
+#include "kt/sched.h"
+#include "kt/sched_prio.h"
+#include "kt/spinlock.h"
+#include "kt/task.h"
+#include "kt/timer.h"
+#include "kt/types.h"
+#include "kt/waitqueue.h"
 
 /*
  * 等待队列边界语义的评审覆盖：
@@ -43,9 +43,9 @@ struct rw_arg {
 };
 
 struct rw_ctx {
-    wait_queue_t target_wq;
-    mutex_t mutex;
-    struct task *controller;
+    kt_wait_queue_t target_wq;
+    kt_mutex_t mutex;
+    struct kt_task *controller;
     struct rw_arg args[RW_GROUP];
     uint32_t tokens;
     uint32_t order_seq;
@@ -107,10 +107,10 @@ static void rw_waiter_entry(void *arg)
 
     if (this_cpu()->cpu_index != 0U)
         panic("review-wait: waiter ran on cpu %u", this_cpu()->cpu_index);
-    if (!wait_queue_wait(&ctx->target_wq, rw_token_ready, ctx, 0U))
+    if (!kt_wait_queue_wait(&ctx->target_wq, rw_token_ready, ctx, 0U))
         panic("review-wait: infinite waiter timed out");
-    wait_queue_update(&ctx->target_wq, rw_consume_token, ctx);
-    task_exit(0);
+    kt_wait_queue_update(&ctx->target_wq, rw_consume_token, ctx);
+    kt_task_exit(0);
 }
 
 static void rw_timeout_entry(void *arg)
@@ -122,14 +122,14 @@ static void rw_timeout_entry(void *arg)
     if (this_cpu()->cpu_index != 0U)
         panic("review-wait: timeout worker ran on cpu %u",
               this_cpu()->cpu_index);
-    if (wait_queue_wait(&ctx->target_wq, rw_token_ready, ctx,
+    if (kt_wait_queue_wait(&ctx->target_wq, rw_token_ready, ctx,
                         wa->timeout_ticks))
         panic("review-wait: timeout worker saw a true condition");
-    pos = atomic_fetch_add_u32(&ctx->order_seq, 1U);
+    pos = kt_atomic_fetch_add_u32(&ctx->order_seq, 1U);
     if (pos >= RW_GROUP)
         panic("review-wait: timeout order overflow %u", pos);
     ctx->order[pos] = wa->index;
-    task_exit(0);
+    kt_task_exit(0);
 }
 
 static void rw_mutex_entry(void *arg)
@@ -143,73 +143,73 @@ static void rw_mutex_entry(void *arg)
     for (uint32_t i = 0U; i < RW_MUTEX_ITERS; i++) {
         uint32_t value;
 
-        mutex_lock(&ctx->mutex);
+        kt_mutex_lock(&ctx->mutex);
         value = ctx->mutex_counter;
-        sched_yield();
+        kt_sched_yield();
         ctx->mutex_counter = value + 1U;
-        mutex_unlock(&ctx->mutex);
-        sched_yield();
+        kt_mutex_unlock(&ctx->mutex);
+        kt_sched_yield();
     }
-    task_exit(0);
+    kt_task_exit(0);
 }
 
-static struct task *rw_spawn(struct rw_ctx *ctx, uint32_t index,
+static struct kt_task *rw_spawn(struct rw_ctx *ctx, uint32_t index,
                              uint32_t timeout_ticks,
                              void (*entry)(void *), const char *name)
 {
-    struct task *task;
+    struct kt_task *task;
 
     if (index >= RW_GROUP)
         panic("review-wait: invalid worker index %u", index);
     ctx->args[index].ctx = ctx;
     ctx->args[index].index = index;
     ctx->args[index].timeout_ticks = timeout_ticks;
-    task = task_create_on(0U, entry, &ctx->args[index], name);
+    task = kt_task_create_on(0U, entry, &ctx->args[index], name);
     if (task == NULL)
         panic("review-wait: task pool exhausted");
-    sched_enqueue(task);
+    kt_sched_enqueue(task);
     return task;
 }
 
-static bool rw_wait_all_blocked(struct rw_ctx *ctx, struct task **tasks,
+static bool rw_wait_all_blocked(struct rw_ctx *ctx, struct kt_task **tasks,
                                 uint32_t count, uint32_t timeout_ticks)
 {
-    uint32_t start = timer_ticks_of(0);
+    uint32_t start = kt_timer_ticks_of(0);
 
     for (;;) {
         uint64_t flags = arch_irq_save();
         bool all = true;
         uint32_t now;
 
-        spin_lock(&cpus[0].rq_lock);
+        kt_spin_lock(&kt_cpus[0].rq_lock);
         for (uint32_t i = 0U; i < count; i++) {
             if (tasks[i] == NULL) {
                 all = false;
                 break;
             }
-            if (tasks[i]->state != TASK_STATE_BLOCKED ||
+            if (tasks[i]->state != KT_TASK_STATE_BLOCKED ||
                 tasks[i]->cpu.on_cpu ||
                 tasks[i]->wait.queue != &ctx->target_wq) {
                 all = false;
                 break;
             }
         }
-        spin_unlock(&cpus[0].rq_lock);
+        kt_spin_unlock(&kt_cpus[0].rq_lock);
         arch_irq_restore(flags);
 
         if (all)
             return true;
-        now = timer_ticks_of(0);
-        if (timer_tick_reached(now, start + timeout_ticks))
+        now = kt_timer_ticks_of(0);
+        if (kt_timer_tick_reached(now, start + timeout_ticks))
             return false;
-        task_sleep_ticks(1U);
+        kt_task_sleep_ticks(1U);
     }
 }
 
-static struct task *rw_state_counts(struct task **tasks, uint32_t count,
+static struct kt_task *rw_state_counts(struct kt_task **tasks, uint32_t count,
                                     struct rw_counts *out)
 {
-    struct task *ready = NULL;
+    struct kt_task *ready = NULL;
     uint64_t flags;
 
     out->ready = 0U;
@@ -217,33 +217,33 @@ static struct task *rw_state_counts(struct task **tasks, uint32_t count,
     out->other = 0U;
 
     flags = arch_irq_save();
-    spin_lock(&cpus[0].rq_lock);
+    kt_spin_lock(&kt_cpus[0].rq_lock);
     for (uint32_t i = 0U; i < count; i++) {
-        struct task *task = tasks[i];
+        struct kt_task *task = tasks[i];
 
         if (task == NULL)
             continue;
-        if (task->state == TASK_STATE_READY && !task->cpu.on_cpu) {
+        if (task->state == KT_TASK_STATE_READY && !task->cpu.on_cpu) {
             out->ready++;
             ready = task;
-        } else if (task->state == TASK_STATE_BLOCKED &&
+        } else if (task->state == KT_TASK_STATE_BLOCKED &&
                    !task->cpu.on_cpu) {
             out->blocked++;
         } else {
             out->other++;
         }
     }
-    spin_unlock(&cpus[0].rq_lock);
+    kt_spin_unlock(&kt_cpus[0].rq_lock);
     arch_irq_restore(flags);
     return ready;
 }
 
-static void rw_reap(struct task **tasks, uint32_t count, struct task *task,
+static void rw_reap(struct kt_task **tasks, uint32_t count, struct kt_task *task,
                     const char *what)
 {
     int status = -1;
 
-    if (!task_join(task, &status) || status != 0)
+    if (!kt_task_join(task, &status) || status != 0)
         panic("review-wait: %s join failed status=%d", what, status);
     for (uint32_t i = 0U; i < count; i++) {
         if (tasks[i] == task) {
@@ -259,9 +259,9 @@ static void rw_assert_empty(struct rw_ctx *ctx, const char *what)
     uint64_t flags;
     bool empty;
 
-    spin_lock_irqsave(&ctx->target_wq.lock, &flags);
-    empty = list_is_empty(&ctx->target_wq.waiters);
-    spin_unlock_irqrestore(&ctx->target_wq.lock, flags);
+    kt_spin_lock_irqsave(&ctx->target_wq.lock, &flags);
+    empty = kt_list_is_empty(&ctx->target_wq.waiters);
+    kt_spin_unlock_irqrestore(&ctx->target_wq.lock, flags);
     if (!empty)
         panic("review-wait: %s left waiters on the queue", what);
 }
@@ -269,7 +269,7 @@ static void rw_assert_empty(struct rw_ctx *ctx, const char *what)
 static void rw_single_wake_group(struct rw_ctx *ctx, bool split,
                                  const char *marker, const char *what)
 {
-    struct task *tasks[RW_GROUP] = { NULL, NULL, NULL };
+    struct kt_task *tasks[RW_GROUP] = { NULL, NULL, NULL };
 
     ctx->tokens = 0U;
     for (uint32_t i = 0U; i < RW_GROUP; i++)
@@ -279,13 +279,13 @@ static void rw_single_wake_group(struct rw_ctx *ctx, bool split,
 
     for (uint32_t remaining = RW_GROUP; remaining > 0U; remaining--) {
         struct rw_counts counts;
-        struct task *ready;
+        struct kt_task *ready;
 
         if (split) {
-            wait_queue_update(&ctx->target_wq, rw_add_token, ctx);
-            wait_queue_wake_one(&ctx->target_wq);
+            kt_wait_queue_update(&ctx->target_wq, rw_add_token, ctx);
+            kt_wait_queue_wake_one(&ctx->target_wq);
         } else {
-            wait_queue_signal_one(&ctx->target_wq, rw_add_token, ctx);
+            kt_wait_queue_signal_one(&ctx->target_wq, rw_add_token, ctx);
         }
 
         ready = rw_state_counts(tasks, RW_GROUP, &counts);
@@ -308,9 +308,9 @@ static void rw_single_wake_group(struct rw_ctx *ctx, bool split,
 static void rw_all_wake_group(struct rw_ctx *ctx, bool split,
                               const char *marker, const char *what)
 {
-    struct task *tasks[RW_GROUP] = { NULL, NULL, NULL };
+    struct kt_task *tasks[RW_GROUP] = { NULL, NULL, NULL };
     struct rw_counts counts;
-    struct task *ready;
+    struct kt_task *ready;
 
     ctx->tokens = 0U;
     for (uint32_t i = 0U; i < RW_GROUP; i++)
@@ -319,10 +319,10 @@ static void rw_all_wake_group(struct rw_ctx *ctx, bool split,
         panic("review-wait: %s waiters never blocked", what);
 
     if (split) {
-        wait_queue_update(&ctx->target_wq, rw_set_three_tokens, ctx);
-        wait_queue_wake_all(&ctx->target_wq);
+        kt_wait_queue_update(&ctx->target_wq, rw_set_three_tokens, ctx);
+        kt_wait_queue_wake_all(&ctx->target_wq);
     } else {
-        wait_queue_signal_all(&ctx->target_wq, rw_set_three_tokens, ctx);
+        kt_wait_queue_signal_all(&ctx->target_wq, rw_set_three_tokens, ctx);
     }
 
     ready = rw_state_counts(tasks, RW_GROUP, &counts);
@@ -345,9 +345,9 @@ static void rw_all_wake_group(struct rw_ctx *ctx, bool split,
 static void rw_one_waiter_group(struct rw_ctx *ctx, bool all,
                                  const char *marker, const char *what)
 {
-    struct task *tasks[RW_GROUP] = { NULL, NULL, NULL };
+    struct kt_task *tasks[RW_GROUP] = { NULL, NULL, NULL };
     struct rw_counts counts;
-    struct task *ready;
+    struct kt_task *ready;
 
     ctx->tokens = 0U;
     tasks[0] = rw_spawn(ctx, 0U, 0U, rw_waiter_entry, "rw-one-waiter");
@@ -355,9 +355,9 @@ static void rw_one_waiter_group(struct rw_ctx *ctx, bool all,
         panic("review-wait: %s waiter never blocked", what);
 
     if (all)
-        wait_queue_signal_all(&ctx->target_wq, rw_add_token, ctx);
+        kt_wait_queue_signal_all(&ctx->target_wq, rw_add_token, ctx);
     else
-        wait_queue_signal_one(&ctx->target_wq, rw_add_token, ctx);
+        kt_wait_queue_signal_one(&ctx->target_wq, rw_add_token, ctx);
     ready = rw_state_counts(tasks, RW_GROUP, &counts);
     if (counts.ready != 1U || counts.blocked != 0U || counts.other != 0U ||
         ready == NULL)
@@ -375,13 +375,13 @@ static void rw_empty_signal_group(struct rw_ctx *ctx)
     rw_assert_empty(ctx, "empty signal");
     ctx->tokens = 0U;
 
-    wait_queue_signal_one(&ctx->target_wq, rw_add_token, ctx);
+    kt_wait_queue_signal_one(&ctx->target_wq, rw_add_token, ctx);
     if (ctx->tokens != 1U)
         panic("review-wait: empty signal did not run the update");
-    wait_queue_wake_one(&ctx->target_wq);
+    kt_wait_queue_wake_one(&ctx->target_wq);
     if (ctx->tokens != 1U)
         panic("review-wait: empty wake changed the token");
-    wait_queue_update(&ctx->target_wq, rw_reset_tokens, ctx);
+    kt_wait_queue_update(&ctx->target_wq, rw_reset_tokens, ctx);
     if (ctx->tokens != 0U)
         panic("review-wait: token reset failed");
     rw_assert_empty(ctx, "empty wake");
@@ -390,7 +390,7 @@ static void rw_empty_signal_group(struct rw_ctx *ctx)
 
 static void rw_timeout_group(struct rw_ctx *ctx)
 {
-    struct task *tasks[RW_GROUP] = { NULL, NULL, NULL };
+    struct kt_task *tasks[RW_GROUP] = { NULL, NULL, NULL };
 
     ctx->tokens = 0U;
     ctx->order_seq = 0U;
@@ -403,7 +403,7 @@ static void rw_timeout_group(struct rw_ctx *ctx)
     if (!rw_wait_all_blocked(ctx, tasks, RW_GROUP, RW_BLOCK_TICKS))
         panic("review-wait: timeout workers never blocked");
 
-    task_sleep_ticks(RW_TIMEOUT_SLEEP);
+    kt_task_sleep_ticks(RW_TIMEOUT_SLEEP);
     for (uint32_t i = 0U; i < RW_GROUP; i++) {
         if (tasks[i] != NULL)
             rw_reap(tasks, RW_GROUP, tasks[i], "timeout");
@@ -422,7 +422,7 @@ static void rw_timeout_group(struct rw_ctx *ctx)
 
 static void rw_mutex_group(struct rw_ctx *ctx)
 {
-    struct task *tasks[RW_GROUP] = { NULL, NULL, NULL };
+    struct kt_task *tasks[RW_GROUP] = { NULL, NULL, NULL };
 
     ctx->mutex_counter = 0U;
     for (uint32_t i = 0U; i < RW_GROUP; i++)
@@ -436,7 +436,7 @@ static void rw_mutex_group(struct rw_ctx *ctx)
     if (ctx->mutex_counter != RW_GROUP * RW_MUTEX_ITERS)
         panic("review-wait: mutex counter=%u expected=%u",
               ctx->mutex_counter, RW_GROUP * RW_MUTEX_ITERS);
-    if (ctx->mutex.owner != NULL || !list_is_empty(&ctx->mutex.waiters) ||
+    if (ctx->mutex.owner != NULL || !kt_list_is_empty(&ctx->mutex.waiters) ||
         ctx->mutex.lock.lock != 0U)
         panic("review-wait: mutex left inconsistent");
     console_write("TEST PASS: review-mutex-three-waiters\n");
@@ -455,11 +455,11 @@ static void rw_stale_first_entry(void *arg)
     if (this_cpu()->cpu_index != 0U)
         panic("review-wait: stale first waiter ran on cpu %u",
               this_cpu()->cpu_index);
-    if (wait_queue_wait(&ctx->target_wq, rw_never_ready, ctx,
+    if (kt_wait_queue_wait(&ctx->target_wq, rw_never_ready, ctx,
                         RW_STALE_TIMEOUT_TICKS))
         panic("review-wait: always-false waiter saw true condition");
     ctx->stale_first_timed_out = 1U;
-    task_exit(0);
+    kt_task_exit(0);
 }
 
 static void rw_stale_second_entry(void *arg)
@@ -469,31 +469,31 @@ static void rw_stale_second_entry(void *arg)
     if (this_cpu()->cpu_index != 0U)
         panic("review-wait: stale second waiter ran on cpu %u",
               this_cpu()->cpu_index);
-    if (!wait_queue_wait(&ctx->target_wq, rw_token_ready, ctx, 0U))
+    if (!kt_wait_queue_wait(&ctx->target_wq, rw_token_ready, ctx, 0U))
         panic("review-wait: untimed stale waiter returned false");
     ctx->stale_second_woke = 1U;
-    task_exit(0);
+    kt_task_exit(0);
 }
 
-static bool rw_task_is_ready_offcpu(struct task *task)
+static bool rw_task_is_ready_offcpu(struct kt_task *task)
 {
     uint64_t flags = arch_irq_save();
     bool ready;
 
-    spin_lock(&cpus[0].rq_lock);
-    ready = task->state == TASK_STATE_READY && !task->cpu.on_cpu &&
+    kt_spin_lock(&kt_cpus[0].rq_lock);
+    ready = task->state == KT_TASK_STATE_READY && !task->cpu.on_cpu &&
             !task->cpu.switching_out;
-    spin_unlock(&cpus[0].rq_lock);
+    kt_spin_unlock(&kt_cpus[0].rq_lock);
     arch_irq_restore(flags);
     return ready;
 }
 
-static void rw_wait_task_ready_busy(struct task *task)
+static void rw_wait_task_ready_busy(struct kt_task *task)
 {
-    uint32_t start = timer_ticks_of(0);
+    uint32_t start = kt_timer_ticks_of(0);
 
     while (!rw_task_is_ready_offcpu(task)) {
-        if (timer_tick_reached(timer_ticks_of(0),
+        if (kt_timer_tick_reached(kt_timer_ticks_of(0),
                                start + RW_STALE_BUSY_TICKS))
             panic("review-wait: timed waiter %u never became READY",
                   task->id);
@@ -503,30 +503,30 @@ static void rw_wait_task_ready_busy(struct task *task)
 
 static void rw_stale_timeout_group(struct rw_ctx *ctx)
 {
-    struct task *tasks[2] = { NULL, NULL };
+    struct kt_task *tasks[2] = { NULL, NULL };
     struct rw_counts counts;
     uint64_t flags;
-    list_node_t *first;
-    list_node_t *second;
+    kt_list_node_t *first;
+    kt_list_node_t *second;
 
     rw_assert_empty(ctx, "stale-timeout start");
     ctx->tokens = 0U;
     ctx->stale_first_timed_out = 0U;
     ctx->stale_second_woke = 0U;
 
-    tasks[0] = task_create_on(0U, rw_stale_first_entry, ctx,
+    tasks[0] = kt_task_create_on(0U, rw_stale_first_entry, ctx,
                               "rw-stale-first");
     if (tasks[0] == NULL)
         panic("review-wait: stale first task allocation failed");
-    sched_enqueue(tasks[0]);
+    kt_sched_enqueue(tasks[0]);
     if (!rw_wait_all_blocked(ctx, tasks, 1U, RW_WAIT_TICKS))
         panic("review-wait: stale first waiter never blocked");
 
-    tasks[1] = task_create_on(0U, rw_stale_second_entry, ctx,
+    tasks[1] = kt_task_create_on(0U, rw_stale_second_entry, ctx,
                               "rw-stale-second");
     if (tasks[1] == NULL)
         panic("review-wait: stale second task allocation failed");
-    sched_enqueue(tasks[1]);
+    kt_sched_enqueue(tasks[1]);
     if (!rw_wait_all_blocked(ctx, tasks, 2U, RW_WAIT_TICKS))
         panic("review-wait: stale second waiter never blocked");
 
@@ -537,15 +537,15 @@ static void rw_stale_timeout_group(struct rw_ctx *ctx)
     rw_wait_task_ready_busy(tasks[0]);
 
     flags = arch_irq_save();
-    spin_lock(&ctx->target_wq.lock);
-    first = list_first(&ctx->target_wq.waiters);
-    second = first != NULL ? list_node_next(first) : NULL;
-    if (list_count(&ctx->target_wq.waiters) != 2 ||
-        list_node_parent(first, struct task, links.wait) != tasks[0] ||
-        list_node_parent(second, struct task, links.wait) != tasks[1])
+    kt_spin_lock(&ctx->target_wq.lock);
+    first = kt_list_first(&ctx->target_wq.waiters);
+    second = first != NULL ? kt_list_node_next(first) : NULL;
+    if (kt_list_count(&ctx->target_wq.waiters) != 2 ||
+        kt_list_node_parent(first, struct kt_task, links.wait) != tasks[0] ||
+        kt_list_node_parent(second, struct kt_task, links.wait) != tasks[1])
         panic("review-wait: stale waitqueue order wrong count=%d",
-              list_count(&ctx->target_wq.waiters));
-    spin_unlock(&ctx->target_wq.lock);
+              kt_list_count(&ctx->target_wq.waiters));
+    kt_spin_unlock(&ctx->target_wq.lock);
     arch_irq_restore(flags);
 
     rw_state_counts(tasks, 2U, &counts);
@@ -554,7 +554,7 @@ static void rw_stale_timeout_group(struct rw_ctx *ctx)
         panic("review-wait: stale timeout state ready=%u blocked=%u other=%u",
               counts.ready, counts.blocked, counts.other);
 
-    wait_queue_signal_one(&ctx->target_wq, rw_add_token, ctx);
+    kt_wait_queue_signal_one(&ctx->target_wq, rw_add_token, ctx);
     rw_state_counts(tasks, 2U, &counts);
     if (counts.ready != 2U || counts.blocked != 0U ||
         counts.other != 0U)
@@ -580,13 +580,13 @@ static void rw_controller_entry(void *arg)
     if (this_cpu()->cpu_index != 0U)
         panic("review-wait: controller ran on cpu %u",
               this_cpu()->cpu_index);
-    if (sched_current() != ctx->controller)
+    if (kt_sched_current() != ctx->controller)
         panic("review-wait: controller pointer mismatch");
     if (ctx != &rw)
         panic("review-wait: context pointer mismatch");
 
-    wait_queue_init(&ctx->target_wq);
-    mutex_init(&ctx->mutex);
+    kt_wait_queue_init(&ctx->target_wq);
+    kt_mutex_init(&ctx->mutex);
     ctx->tokens = 0U;
     ctx->order_seq = 0U;
     ctx->mutex_counter = 0U;
@@ -614,29 +614,29 @@ static void rw_controller_entry(void *arg)
     platform_exit(PLATFORM_EXIT_PASS);
 }
 
-NORETURN void selftest_review_wait(void)
+KT_NORETURN void selftest_review_wait(void)
 {
-    struct task *controller;
+    struct kt_task *controller;
 
-    if (CONFIG_SMP_CPUS != 1U)
+    if (KT_CONFIG_SMP_CPUS != 1U)
         panic("review-wait selftest requires SMP=1");
     if (arch_irq_enabled())
         panic("review-wait selftest requires a quiescent setup");
 
-    task_init_boot();
-    sched_init(&task_boot);
-    timer_start();
+    kt_task_init_boot();
+    kt_sched_init(&kt_task_boot);
+    kt_timer_start();
     if (arch_irq_enabled() || lapic_timer_masked())
         panic("review-wait: timer/IF setup is wrong");
 
-    controller = task_create_rt_on(0U, TASK_SCHED_FIFO, SCHED_RT_PRIO_MAX,
+    controller = kt_task_create_rt_on(0U, KT_TASK_SCHED_FIFO, KT_SCHED_RT_PRIO_MAX,
                                    rw_controller_entry, &rw,
                                    "rw-controller");
     if (controller == NULL)
         panic("review-wait: task pool exhausted");
     rw.controller = controller;
-    sched_enqueue(controller);
+    kt_sched_enqueue(controller);
 
-    sched_schedule();
+    kt_sched_schedule();
     cpu_idle_loop();
 }

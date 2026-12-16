@@ -4,7 +4,7 @@
 #include "console.h"
 #include "platform.h"
 
-NORETURN void panic(const char *fmt, ...)
+KT_NORETURN void panic(const char *fmt, ...)
 {
     va_list ap;
 

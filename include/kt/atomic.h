@@ -1,30 +1,30 @@
-#ifndef TASK_LAB_ATOMIC_H
-#define TASK_LAB_ATOMIC_H
+#ifndef KT_ATOMIC_H
+#define KT_ATOMIC_H
 
-#include "types.h"
+#include "kt/types.h"
 
 /*
  * 小型的跨 CPU 同步辅助接口。普通的 per-CPU 状态不需要原子操作；
  * 在 CPU 之间发布的字段（online、self_ok、计数器）则需要。
  */
-static inline void atomic_store_release_u32(uint32_t *ptr, uint32_t value)
+static inline void kt_atomic_store_release_u32(uint32_t *ptr, uint32_t value)
 {
     __atomic_store_n(ptr, value, __ATOMIC_RELEASE);
 }
 
-static inline uint32_t atomic_load_acquire_u32(const uint32_t *ptr)
+static inline uint32_t kt_atomic_load_acquire_u32(const uint32_t *ptr)
 {
     return __atomic_load_n(ptr, __ATOMIC_ACQUIRE);
 }
 
-static inline uint32_t atomic_fetch_add_u32(uint32_t *ptr, uint32_t value)
+static inline uint32_t kt_atomic_fetch_add_u32(uint32_t *ptr, uint32_t value)
 {
     return __atomic_fetch_add(ptr, value, __ATOMIC_RELAXED);
 }
 
-static inline uint32_t atomic_exchange_u32(uint32_t *ptr, uint32_t value)
+static inline uint32_t kt_atomic_exchange_u32(uint32_t *ptr, uint32_t value)
 {
     return __atomic_exchange_n(ptr, value, __ATOMIC_ACQ_REL);
 }
 
-#endif /* TASK_LAB_ATOMIC_H */
+#endif /* KT_ATOMIC_H */

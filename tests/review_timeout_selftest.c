@@ -1,23 +1,23 @@
 #include "selftest.h"
 
-#include "atomic.h"
+#include "kt/atomic.h"
 #include "console.h"
 #include "cpu.h"
 #include "delay.h"
 #include "lapic.h"
 #include "panic.h"
 #include "platform.h"
-#include "sched.h"
-#include "sched_prio.h"
-#include "task.h"
-#include "timer.h"
-#include "waitqueue.h"
-#include "types.h"
+#include "kt/sched.h"
+#include "kt/sched_prio.h"
+#include "kt/task.h"
+#include "kt/timer.h"
+#include "kt/waitqueue.h"
+#include "kt/types.h"
 
 /*
  * 评审回归：一个带超时的 wait_queue 等待者在阻塞期间被迁移，随后在条件
  * 仍为假时被唤醒，它必须在新 CPU 的 tick 域中保留剩余超时。用例同时覆盖
- * 显式 task_set_affinity() 迁移，以及解除绑定后经唤醒放置发生的迁移。
+ * 显式 kt_task_set_affinity() 迁移，以及解除绑定后经唤醒放置发生的迁移。
  * BSP 故意晚于 AP 启动定时器，使两个 tick 计数器之间存在较大且确定的
  * 偏移。
  */
@@ -27,9 +27,9 @@
 #define RTO_STATE_TIMEOUT_TICKS   300U
 
 struct rto_ctx {
-    wait_queue_t waitq;
-    struct task *controller;
-    struct task *worker;
+    kt_wait_queue_t waitq;
+    struct kt_task *controller;
+    struct kt_task *worker;
     volatile uint32_t condition_calls;
     volatile uint32_t release;
     volatile uint32_t worker_done;
@@ -47,28 +47,28 @@ static bool rto_condition(void *arg)
     return ctx->release != 0U;
 }
 
-static bool rto_blocked_offcpu(struct task *task, uint32_t cpu_index)
+static bool rto_blocked_offcpu(struct kt_task *task, uint32_t cpu_index)
 {
     uint64_t flags = arch_irq_save();
     bool blocked;
 
-    spin_lock(&cpus[cpu_index].rq_lock);
-    blocked = task->state == TASK_STATE_BLOCKED && !task->cpu.on_cpu &&
+    kt_spin_lock(&kt_cpus[cpu_index].rq_lock);
+    blocked = task->state == KT_TASK_STATE_BLOCKED && !task->cpu.on_cpu &&
               !task->cpu.switching_out;
-    spin_unlock(&cpus[cpu_index].rq_lock);
+    kt_spin_unlock(&kt_cpus[cpu_index].rq_lock);
     arch_irq_restore(flags);
     return blocked;
 }
 
-static bool rto_wait_blocked(struct task *task, uint32_t cpu_index,
+static bool rto_wait_blocked(struct kt_task *task, uint32_t cpu_index,
                              uint32_t timeout_ticks)
 {
-    uint32_t start = timer_ticks_of(0);
+    uint32_t start = kt_timer_ticks_of(0);
 
     while (!rto_blocked_offcpu(task, cpu_index)) {
-        uint32_t now = timer_ticks_of(0);
+        uint32_t now = kt_timer_ticks_of(0);
 
-        if (timer_tick_reached(now, start + timeout_ticks))
+        if (kt_timer_tick_reached(now, start + timeout_ticks))
             return false;
         arch_cpu_relax();
     }
@@ -82,12 +82,12 @@ static void rto_worker_entry(void *arg)
 
     if (this_cpu()->cpu_index != RTO_WORKER_CPU)
         panic("review-timeout: worker ran on cpu %u", this_cpu()->cpu_index);
-    released = wait_queue_wait(&ctx->waitq, rto_condition, ctx,
+    released = kt_wait_queue_wait(&ctx->waitq, rto_condition, ctx,
                                RTO_TIMEOUT_TICKS);
     ctx->worker_cpu_after_wake = this_cpu()->cpu_index;
     ctx->worker_released = released ? 1U : 2U;
     ctx->worker_done = 1U;
-    task_exit(0);
+    kt_task_exit(0);
 }
 
 static void rto_reset_child_state(struct rto_ctx *ctx)
@@ -100,15 +100,15 @@ static void rto_reset_child_state(struct rto_ctx *ctx)
     ctx->worker = NULL;
 }
 
-static struct task *rto_spawn_worker(struct rto_ctx *ctx)
+static struct kt_task *rto_spawn_worker(struct rto_ctx *ctx)
 {
-    struct task *worker = task_create_on(RTO_WORKER_CPU, rto_worker_entry, ctx,
+    struct kt_task *worker = kt_task_create_on(RTO_WORKER_CPU, rto_worker_entry, ctx,
                                          "review-timeout-worker");
 
     if (worker == NULL)
         panic("review-timeout: task pool exhausted");
     ctx->worker = worker;
-    sched_enqueue(worker);
+    kt_sched_enqueue(worker);
     if (!rto_wait_blocked(worker, RTO_WORKER_CPU, RTO_STATE_TIMEOUT_TICKS))
         panic("review-timeout: worker did not block");
     if (!worker->wait.timed)
@@ -116,9 +116,9 @@ static struct task *rto_spawn_worker(struct rto_ctx *ctx)
     return worker;
 }
 
-static void rto_let_worker_reblock(struct rto_ctx *ctx, struct task *worker)
+static void rto_let_worker_reblock(struct rto_ctx *ctx, struct kt_task *worker)
 {
-    uint32_t start = timer_ticks_of(0);
+    uint32_t start = kt_timer_ticks_of(0);
     uint32_t now;
 
     for (;;) {
@@ -126,14 +126,14 @@ static void rto_let_worker_reblock(struct rto_ctx *ctx, struct task *worker)
             panic("review-timeout: worker exited early");
         if (rto_blocked_offcpu(worker, 0U) && ctx->condition_calls >= 2U)
             return;
-        now = timer_ticks_of(0);
-        if (timer_tick_reached(now, start + RTO_STATE_TIMEOUT_TICKS))
+        now = kt_timer_ticks_of(0);
+        if (kt_timer_tick_reached(now, start + RTO_STATE_TIMEOUT_TICKS))
             panic("review-timeout: worker did not re-enter wait");
-        task_sleep_ticks(1U);
+        kt_task_sleep_ticks(1U);
     }
 }
 
-static void rto_check_deadline(struct task *worker)
+static void rto_check_deadline(struct kt_task *worker)
 {
     uint32_t deadline;
     uint32_t remaining;
@@ -143,13 +143,13 @@ static void rto_check_deadline(struct task *worker)
     uint64_t flags;
 
     flags = arch_irq_save();
-    spin_lock(&cpus[0].rq_lock);
+    kt_spin_lock(&kt_cpus[0].rq_lock);
     deadline = worker->wait.deadline_ticks;
-    spin_unlock(&cpus[0].rq_lock);
+    kt_spin_unlock(&kt_cpus[0].rq_lock);
     arch_irq_restore(flags);
 
-    now0 = timer_ticks_of(0);
-    now1 = timer_ticks_of(1);
+    now0 = kt_timer_ticks_of(0);
+    now1 = kt_timer_ticks_of(1);
     tick_offset = now1 - now0;
     remaining = deadline - now0;
 
@@ -173,13 +173,13 @@ static void rto_check_deadline(struct task *worker)
               remaining, RTO_TIMEOUT_TICKS, tick_offset);
 }
 
-static void rto_release_and_join(struct rto_ctx *ctx, struct task *worker)
+static void rto_release_and_join(struct rto_ctx *ctx, struct kt_task *worker)
 {
     int status;
 
     ctx->release = 1U;
-    wait_queue_signal_all(&ctx->waitq, NULL, NULL);
-    if (!task_join(worker, &status) || status != 0)
+    kt_wait_queue_signal_all(&ctx->waitq, NULL, NULL);
+    if (!kt_task_join(worker, &status) || status != 0)
         panic("review-timeout: worker join failed status=%d", status);
     if (ctx->worker_cpu_after_wake != 0U || ctx->worker_released != 1U ||
         ctx->condition_calls < 3U)
@@ -191,26 +191,26 @@ static void rto_release_and_join(struct rto_ctx *ctx, struct task *worker)
 static void rto_controller_entry(void *arg)
 {
     struct rto_ctx *ctx = arg;
-    struct task *worker;
+    struct kt_task *worker;
 
     if (this_cpu()->cpu_index != 0U)
         panic("review-timeout: controller ran on cpu %u",
               this_cpu()->cpu_index);
-    if (sched_current() != ctx->controller)
+    if (kt_sched_current() != ctx->controller)
         panic("review-timeout: controller pointer mismatch");
-    wait_queue_init(&ctx->waitq);
+    kt_wait_queue_init(&ctx->waitq);
 
     /*
-     * 场景 1：用 task_set_affinity() 显式迁移阻塞中的带超时等待者，
+     * 场景 1：用 kt_task_set_affinity() 显式迁移阻塞中的带超时等待者，
      * 然后在条件仍为假时唤醒它。
      */
     rto_reset_child_state(ctx);
     worker = rto_spawn_worker(ctx);
-    if (!task_set_affinity(worker, 0U))
+    if (!kt_task_set_affinity(worker, 0U))
         panic("review-timeout: blocked worker migration failed");
     if (worker->cpu.affinity != 0U)
         panic("review-timeout: worker affinity did not change");
-    wait_queue_signal_one(&ctx->waitq, NULL, NULL);
+    kt_wait_queue_signal_one(&ctx->waitq, NULL, NULL);
     rto_let_worker_reblock(ctx, worker);
     rto_check_deadline(worker);
     rto_release_and_join(ctx, worker);
@@ -218,16 +218,16 @@ static void rto_controller_entry(void *arg)
 
     /*
      * 场景 2：让阻塞的等待者留在 CPU1，但解除其绑定。随后的提前唤醒会走
-     * sched_unblock() 的唤醒放置路径，将其迁移到 CPU0，并且也必须重新
+     * kt_sched_unblock() 的唤醒放置路径，将其迁移到 CPU0，并且也必须重新
      * 换算本地超时。
      */
     rto_reset_child_state(ctx);
     worker = rto_spawn_worker(ctx);
-    if (!task_set_affinity(worker, CPU_AFFINITY_ANY))
+    if (!kt_task_set_affinity(worker, KT_CPU_AFFINITY_ANY))
         panic("review-timeout: blocked worker unpin failed");
     if (worker->cpu.pinned || worker->cpu.affinity != RTO_WORKER_CPU)
         panic("review-timeout: worker unpin changed its cpu");
-    wait_queue_signal_one(&ctx->waitq, NULL, NULL);
+    kt_wait_queue_signal_one(&ctx->waitq, NULL, NULL);
     rto_let_worker_reblock(ctx, worker);
     if (worker->cpu.affinity != 0U)
         panic("review-timeout: wake placement stayed on cpu %u",
@@ -243,16 +243,16 @@ static void rto_controller_entry(void *arg)
      */
     rto_reset_child_state(ctx);
     worker = rto_spawn_worker(ctx);
-    if (!task_set_affinity(worker, 0U))
+    if (!kt_task_set_affinity(worker, 0U))
         panic("review-timeout: timeout scenario migration failed");
     {
-        uint32_t start = timer_ticks_of(0);
+        uint32_t start = kt_timer_ticks_of(0);
         uint32_t end;
         int status = -1;
 
-        if (!task_join(worker, &status) || status != 0)
+        if (!kt_task_join(worker, &status) || status != 0)
             panic("review-timeout: timeout scenario join failed");
-        end = timer_ticks_of(0);
+        end = kt_timer_ticks_of(0);
         if (ctx->worker_released != 2U || ctx->worker_cpu_after_wake != 0U)
             panic("review-timeout: timeout scenario state wake=%u rel=%u",
                   ctx->worker_cpu_after_wake, ctx->worker_released);
@@ -267,27 +267,27 @@ static void rto_controller_entry(void *arg)
     platform_exit(PLATFORM_EXIT_PASS);
 }
 
-NORETURN void selftest_review_timeout(void)
+KT_NORETURN void selftest_review_timeout(void)
 {
-    struct task *controller;
+    struct kt_task *controller;
 
-    if (CONFIG_SMP_CPUS < 2U)
+    if (KT_CONFIG_SMP_CPUS < 2U)
         panic("review-timeout selftest requires SMP>=2");
     if (arch_irq_enabled())
         panic("review-timeout selftest requires a quiescent setup");
-    if (!atomic_load_acquire_u32(&cpus[1].online) ||
-        cpus[1].idle_task == NULL)
+    if (!kt_atomic_load_acquire_u32(&kt_cpus[1].online) ||
+        kt_cpus[1].idle_task == NULL)
         panic("review-timeout: cpu 1 scheduler is not ready");
 
-    task_init_boot();
-    sched_init(&task_boot);
+    kt_task_init_boot();
+    kt_sched_init(&kt_task_boot);
 
     /*
      * AP1 的定时器已经在运行。延迟 BSP 定时器启动，
      * 使 CPU1 的绝对 tick 域领先一个已知量。
      */
     arch_delay_ms(RTO_BSP_TIMER_DELAY_MS);
-    timer_start();
+    kt_timer_start();
     if (arch_irq_enabled() || lapic_timer_masked())
         panic("review-timeout: timer/IF setup is wrong");
 
@@ -299,13 +299,13 @@ NORETURN void selftest_review_timeout(void)
     rto.worker_cpu_after_wake = 0xFFFFFFFFU;
     rto.condition_calls = 0U;
 
-    controller = task_create_rt_on(0U, TASK_SCHED_FIFO, SCHED_RT_PRIO_MAX,
+    controller = kt_task_create_rt_on(0U, KT_TASK_SCHED_FIFO, KT_SCHED_RT_PRIO_MAX,
                                    rto_controller_entry, &rto,
                                    "review-timeout-main");
     if (controller == NULL)
         panic("review-timeout: task pool exhausted");
     rto.controller = controller;
-    sched_enqueue(controller);
-    sched_schedule();
+    kt_sched_enqueue(controller);
+    kt_sched_schedule();
     cpu_idle_loop();
 }

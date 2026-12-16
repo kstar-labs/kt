@@ -1,82 +1,82 @@
-#include "mutex.h"
+#include "kt/mutex.h"
 
-#include "kernel_port.h"
+#include "kt/kernel_port.h"
 #include "panic.h"
-#include "sched.h"
-#include "task.h"
-#include "types.h"
+#include "kt/sched.h"
+#include "kt/task.h"
+#include "kt/types.h"
 
-void mutex_init(mutex_t *mutex)
+void kt_mutex_init(kt_mutex_t *mutex)
 {
     if (mutex == NULL)
         panic("mutex_init: null mutex");
 
-    spinlock_init(&mutex->lock);
+    kt_spinlock_init(&mutex->lock);
     mutex->owner = NULL;
-    list_init(&mutex->waiters);
+    kt_list_init(&mutex->waiters);
 }
 
-void mutex_lock(mutex_t *mutex)
+void kt_mutex_lock(kt_mutex_t *mutex)
 {
-    struct task *cur;
+    struct kt_task *cur;
     uint64_t flags;
 
     if (mutex == NULL)
         panic("mutex_lock: null mutex");
-    task_assert_can_block("mutex_lock");
-    cur = sched_current();
+    kt_task_assert_can_block("mutex_lock");
+    cur = kt_sched_current();
 
     for (;;) {
-        spin_lock_irqsave(&mutex->lock, &flags);
+        kt_spin_lock_irqsave(&mutex->lock, &flags);
 
         /* 唤醒路径通常会移除该节点；这里做防御性清理。 */
-        if (list_contains(&mutex->waiters, &cur->links.wait))
-            list_delete(&mutex->waiters, &cur->links.wait);
+        if (kt_list_contains(&mutex->waiters, &cur->links.wait))
+            kt_list_delete(&mutex->waiters, &cur->links.wait);
         cur->wait.queue = NULL;
 
         if (mutex->owner == NULL) {
             mutex->owner = cur;
-            spin_unlock_irqrestore(&mutex->lock, flags);
+            kt_spin_unlock_irqrestore(&mutex->lock, flags);
             return;
         }
         if (mutex->owner == cur)
             panic("mutex_lock: recursive lock by task %u", cur->id);
-        if (cur->state != TASK_STATE_RUNNING)
+        if (cur->state != KT_TASK_STATE_RUNNING)
             panic("mutex_lock: task %u is not RUNNING", cur->id);
 
-        task_prepare_block(&mutex->waiters, NULL, false, 0U);
-        spin_unlock_irqrestore(&mutex->lock, flags);
+        kt_task_prepare_block(&mutex->waiters, NULL, false, 0U);
+        kt_spin_unlock_irqrestore(&mutex->lock, flags);
 
-        task_block();
+        kt_task_block();
     }
 }
 
-void mutex_unlock(mutex_t *mutex)
+void kt_mutex_unlock(kt_mutex_t *mutex)
 {
-    struct task *cur;
-    struct task *waiter = NULL;
-    list_node_t *node;
+    struct kt_task *cur;
+    struct kt_task *waiter = NULL;
+    kt_list_node_t *node;
     uint64_t flags;
 
     if (mutex == NULL)
         panic("mutex_unlock: null mutex");
-    if (port_in_irq_context())
+    if (kt_port_in_irq_context())
         panic("mutex_unlock: called from IRQ context");
 
-    cur = sched_current();
+    cur = kt_sched_current();
     if (cur == NULL)
         panic("mutex_unlock: no current task");
 
-    spin_lock_irqsave(&mutex->lock, &flags);
+    kt_spin_lock_irqsave(&mutex->lock, &flags);
     if (mutex->owner != cur)
         panic("mutex_unlock: task %u does not own mutex", cur->id);
 
     mutex->owner = NULL;
-    if (!list_is_empty(&mutex->waiters)) {
-        node = list_delete_first(&mutex->waiters);
-        waiter = list_node_parent(node, struct task, links.wait);
+    if (!kt_list_is_empty(&mutex->waiters)) {
+        node = kt_list_delete_first(&mutex->waiters);
+        waiter = kt_list_node_parent(node, struct kt_task, links.wait);
         waiter->wait.queue = NULL;
-        task_unblock(waiter);
+        kt_task_unblock(waiter);
     }
-    spin_unlock_irqrestore(&mutex->lock, flags);
+    kt_spin_unlock_irqrestore(&mutex->lock, flags);
 }

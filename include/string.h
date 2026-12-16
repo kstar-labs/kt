@@ -1,7 +1,7 @@
 #ifndef TASK_LAB_STRING_H
 #define TASK_LAB_STRING_H
 
-#include "types.h"
+#include "kt/types.h"
 
 void *memset(void *dst, int value, size_t count);
 void *memcpy(void *dst, const void *src, size_t count);

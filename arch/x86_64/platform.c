@@ -9,13 +9,13 @@
  */
 #define QEMU_DEBUG_EXIT_PORT 0xF4U
 
-NORETURN void platform_exit(uint32_t status)
+KT_NORETURN void platform_exit(uint32_t status)
 {
     outl(QEMU_DEBUG_EXIT_PORT, status);
     platform_halt();
 }
 
-NORETURN void platform_halt(void)
+KT_NORETURN void platform_halt(void)
 {
     for (;;) {
         __asm__ volatile("cli; hlt");

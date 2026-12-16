@@ -1,13 +1,13 @@
-#include "time_port.h"
+#include "kt/time_port.h"
 
 #include "arch/x86_64/cpu.h"
 #include "arch/x86_64/io.h"
 #include "lapic.h"
 #include "panic.h"
-#include "time.h"
-#include "timer.h"
+#include "kt/time.h"
+#include "kt/timer.h"
 #include "trap.h"
-#include "types.h"
+#include "kt/types.h"
 
 /*
  * x86_64 时间硬件端口：TSC 频率探测、时钟读取、LAPIC timer 编程和
@@ -70,7 +70,7 @@ static bool tsc_freq_from_cpuid(uint64_t *out_hz)
             uint64_t hz = (uint64_t)leaf.ecx * (uint64_t)leaf.ebx /
                           (uint64_t)leaf.eax;
 
-            if (hz >= TIME_TSC_MIN_HZ && hz <= TIME_TSC_MAX_HZ) {
+            if (hz >= KT_TIME_TSC_MIN_HZ && hz <= KT_TIME_TSC_MAX_HZ) {
                 *out_hz = hz;
                 return true;
             }
@@ -84,7 +84,7 @@ static bool tsc_freq_from_cpuid(uint64_t *out_hz)
         if (mhz != 0U) {
             uint64_t hz = mhz * 1000000ULL;
 
-            if (hz >= TIME_TSC_MIN_HZ && hz <= TIME_TSC_MAX_HZ) {
+            if (hz >= KT_TIME_TSC_MIN_HZ && hz <= KT_TIME_TSC_MAX_HZ) {
                 *out_hz = hz;
                 return true;
             }
@@ -116,14 +116,14 @@ static bool tsc_freq_from_pit(uint64_t *out_hz)
     {
         uint64_t hz = PIT_WAIT_TSC_TICKS * PIT_INPUT_HZ / elapsed;
 
-        if (hz < TIME_TSC_MIN_HZ || hz > TIME_TSC_MAX_HZ)
+        if (hz < KT_TIME_TSC_MIN_HZ || hz > KT_TIME_TSC_MAX_HZ)
             return false;
         *out_hz = hz;
     }
     return true;
 }
 
-void port_time_init_bsp(void)
+void kt_port_time_init_bsp(void)
 {
     const char *source = "none";
     uint64_t hz = 0U;
@@ -140,7 +140,7 @@ void port_time_init_bsp(void)
         source = "none";
     }
 
-    if (hz < TIME_TSC_MIN_HZ || hz > TIME_TSC_MAX_HZ) {
+    if (hz < KT_TIME_TSC_MIN_HZ || hz > KT_TIME_TSC_MAX_HZ) {
         hz = 0U;
         source = "none";
     }
@@ -149,50 +149,50 @@ void port_time_init_bsp(void)
     time_tsc_source = source;
 }
 
-bool port_time_highres_available(void)
+bool kt_port_time_highres_available(void)
 {
     return time_tsc_hz != 0U;
 }
 
-uint64_t port_time_now_tsc(void)
+uint64_t kt_port_time_now_tsc(void)
 {
     return arch_read_tsc();
 }
 
-uint64_t port_time_tsc_frequency(void)
+uint64_t kt_port_time_tsc_frequency(void)
 {
     return time_tsc_hz;
 }
 
-const char *port_time_source(void)
+const char *kt_port_time_source(void)
 {
     return time_tsc_source;
 }
 
-bool port_time_tsc_deadline_supported(void)
+bool kt_port_time_tsc_deadline_supported(void)
 {
     cpuid_result_t leaf = cpuid(1U);
 
     return (leaf.ecx & (1U << 24)) != 0U;
 }
 
-void port_timer_init_bsp(uint32_t tick_hz)
+void kt_port_timer_init_bsp(uint32_t tick_hz)
 {
-    if (!port_time_highres_available() || !port_time_tsc_deadline_supported())
+    if (!kt_port_time_highres_available() || !kt_port_time_tsc_deadline_supported())
         lapic_timer_calibrate(tick_hz);
 }
 
-void port_timer_start_oneshot(void)
+void kt_port_timer_start_oneshot(void)
 {
     lapic_timer_start_oneshot((uint8_t)TRAP_VECTOR_TIMER);
 }
 
-void port_timer_start_periodic(uint32_t tick_hz)
+void kt_port_timer_start_periodic(uint32_t tick_hz)
 {
     lapic_timer_start((uint8_t)TRAP_VECTOR_TIMER, tick_hz);
 }
 
-void port_timer_arm_ns(uint64_t deadline_ns)
+void kt_port_timer_arm_ns(uint64_t deadline_ns)
 {
     uint64_t hz = time_tsc_hz;
     uint64_t deadline_tsc;
@@ -200,13 +200,13 @@ void port_timer_arm_ns(uint64_t deadline_ns)
     if (hz == 0U)
         panic("port_timer_arm_ns: highres timer is not initialized");
 
-    deadline_tsc = (deadline_ns / TIME_NS_PER_SEC) * hz +
-                   ((deadline_ns % TIME_NS_PER_SEC) * hz) / TIME_NS_PER_SEC;
+    deadline_tsc = (deadline_ns / KT_TIME_NS_PER_SEC) * hz +
+                   ((deadline_ns % KT_TIME_NS_PER_SEC) * hz) / KT_TIME_NS_PER_SEC;
     lapic_timer_arm_tsc(deadline_tsc);
 }
 
-void port_timer_handle_interrupt(void)
+void kt_port_timer_handle_interrupt(void)
 {
-    timer_interrupt();
+    kt_timer_interrupt();
     lapic_eoi();
 }

@@ -1,13 +1,13 @@
-#include "sched_class.h"
+#include "kt/sched_class.h"
 
-#include "kernel_cpu.h"
-#include "list.h"
+#include "kt/kernel_cpu.h"
+#include "kt/list.h"
 #include "panic.h"
-#include "task.h"
-#include "types.h"
+#include "kt/task.h"
+#include "kt/types.h"
 
 /*
- * 每个 tick 计入 FAIR_TICK_DELTA * SCHED_WEIGHT_DEFAULT / weight 个 vruntime
+ * 每个 tick 计入 FAIR_TICK_DELTA * KT_SCHED_WEIGHT_DEFAULT / weight 个 vruntime
  * 单位。具体刻度是任意选定的；在阶段 7a 中只有权重比例有意义。
  * 权重为 1024 时，每个 tick 使 vruntime 增加 1024；权重为 2048 时则增加
  * 512（获得两倍的 CPU 份额）。
@@ -20,22 +20,22 @@
  * current 任务和新唤醒任务从低于该 CPU 可运行下限的 vruntime 开始。
  * 队列为空的 idle CPU 没有下限（视为 0）。
  */
-static uint64_t fair_vruntime_floor(struct cpu *cpu)
+static uint64_t fair_vruntime_floor(struct kt_cpu *cpu)
 {
     uint64_t floor = 0U;
     bool found = false;
-    struct task *current;
+    struct kt_task *current;
 
-    if (!list_is_empty(&cpu->runq)) {
-        list_node_t *node = list_first(&cpu->runq);
-        struct task *first = list_node_parent(node, struct task, links.run);
+    if (!kt_list_is_empty(&cpu->runq)) {
+        kt_list_node_t *node = kt_list_first(&cpu->runq);
+        struct kt_task *first = kt_list_node_parent(node, struct kt_task, links.run);
 
         floor = first->sched.vruntime;
         found = true;
     }
 
     current = cpu->current;
-    if (current != NULL && current->sched.class == &sched_class_fair) {
+    if (current != NULL && current->sched.class == &kt_sched_class_fair) {
         if (!found || current->sched.vruntime < floor)
             floor = current->sched.vruntime;
         found = true;
@@ -44,19 +44,19 @@ static uint64_t fair_vruntime_floor(struct cpu *cpu)
     return found ? floor : 0U;
 }
 
-static void fair_enqueue(struct cpu *cpu, struct task *task)
+static void fair_enqueue(struct kt_cpu *cpu, struct kt_task *task)
 {
     uint64_t floor;
-    list_node_t *pos = NULL;
-    list_node_t *node;
+    kt_list_node_t *pos = NULL;
+    kt_list_node_t *node;
 
     if (cpu == NULL || task == NULL)
         panic("fair_enqueue: null cpu/task");
-    if (task->sched.class != &sched_class_fair)
+    if (task->sched.class != &kt_sched_class_fair)
         panic("fair_enqueue: task %u has wrong class", task->id);
     if (task->sched.on_rq)
         panic("fair_enqueue: task %u is already on a run queue", task->id);
-    if (task->state != TASK_STATE_READY)
+    if (task->state != KT_TASK_STATE_READY)
         panic("fair_enqueue: task %u is not READY", task->id);
     if (task->cpu.affinity != cpu->cpu_index)
         panic("fair_enqueue: task %u affinity %u, cpu %u", task->id, task->cpu.affinity, cpu->cpu_index);
@@ -77,9 +77,9 @@ static void fair_enqueue(struct cpu *cpu, struct task *task)
      * 为空，仍会立即选回自己。
      */
     if (task->sched.yield_requested) {
-        if (!list_is_empty(&cpu->runq)) {
-            node = list_last(&cpu->runq);
-            struct task *last = list_node_parent(node, struct task, links.run);
+        if (!kt_list_is_empty(&cpu->runq)) {
+            node = kt_list_last(&cpu->runq);
+            struct kt_task *last = kt_list_node_parent(node, struct kt_task, links.run);
 
             if (task->sched.vruntime < last->sched.vruntime)
                 task->sched.vruntime = last->sched.vruntime;
@@ -88,8 +88,8 @@ static void fair_enqueue(struct cpu *cpu, struct task *task)
     }
 
     /* 稳定顺序：vruntime 相同的任务排在更早到达者之后。 */
-    for (node = list_first(&cpu->runq); node != NULL; node = list_node_next(node)) {
-        struct task *other = list_node_parent(node, struct task, links.run);
+    for (node = kt_list_first(&cpu->runq); node != NULL; node = kt_list_node_next(node)) {
+        struct kt_task *other = kt_list_node_parent(node, struct kt_task, links.run);
 
         if (task->sched.vruntime < other->sched.vruntime) {
             pos = node;
@@ -98,67 +98,67 @@ static void fair_enqueue(struct cpu *cpu, struct task *task)
     }
 
     if (pos != NULL)
-        list_insert_before(&cpu->runq, pos, &task->links.run);
+        kt_list_insert_before(&cpu->runq, pos, &task->links.run);
     else
-        list_insert_last(&cpu->runq, &task->links.run);
+        kt_list_insert_last(&cpu->runq, &task->links.run);
     task->sched.on_rq = true;
 }
 
-static void fair_dequeue(struct cpu *cpu, struct task *task)
+static void fair_dequeue(struct kt_cpu *cpu, struct kt_task *task)
 {
     if (cpu == NULL || task == NULL)
         panic("fair_dequeue: null cpu/task");
-    if (task->sched.class != &sched_class_fair)
+    if (task->sched.class != &kt_sched_class_fair)
         panic("fair_dequeue: task %u has wrong class", task->id);
     if (!task->sched.on_rq)
         panic("fair_dequeue: task %u is not queued", task->id);
-    if (!list_contains(&cpu->runq, &task->links.run))
+    if (!kt_list_contains(&cpu->runq, &task->links.run))
         panic("fair_dequeue: task %u is not in cpu %u runq", task->id, cpu->cpu_index);
 
-    list_delete(&cpu->runq, &task->links.run);
+    kt_list_delete(&cpu->runq, &task->links.run);
     task->sched.on_rq = false;
 }
 
-static struct task *fair_pick_next(struct cpu *cpu)
+static struct kt_task *fair_pick_next(struct kt_cpu *cpu)
 {
-    list_node_t *node;
-    struct task *task;
+    kt_list_node_t *node;
+    struct kt_task *task;
 
     if (cpu == NULL)
         panic("fair_pick_next: null cpu");
 
-    node = list_delete_first(&cpu->runq);
+    node = kt_list_delete_first(&cpu->runq);
     if (node == NULL)
         return NULL;
 
-    task = list_node_parent(node, struct task, links.run);
+    task = kt_list_node_parent(node, struct kt_task, links.run);
     if (!task->sched.on_rq)
         panic("fair_pick_next: task %u was not on_rq", task->id);
-    if (task->sched.class != &sched_class_fair)
+    if (task->sched.class != &kt_sched_class_fair)
         panic("fair_pick_next: task %u has wrong class", task->id);
-    if (task->state != TASK_STATE_READY)
+    if (task->state != KT_TASK_STATE_READY)
         panic("fair_pick_next: task %u is not READY", task->id);
 
     task->sched.on_rq = false;
     return task;
 }
 
-static bool fair_tick(struct cpu *cpu, struct task *task)
+static bool fair_tick(struct kt_cpu *cpu, struct kt_task *task)
 {
     uint64_t delta;
 
     (void)cpu;
     if (task == NULL)
         panic("fair_tick: null task");
-    if (task->sched.class != &sched_class_fair)
+    if (task->sched.class != &kt_sched_class_fair)
         panic("fair_tick: task %u has wrong class", task->id);
-    if (task->state != TASK_STATE_RUNNING)
+    if (task->state != KT_TASK_STATE_RUNNING)
         panic("fair_tick: task %u is not RUNNING", task->id);
-    if (task->sched.weight < SCHED_WEIGHT_MIN || task->sched.weight > SCHED_WEIGHT_MAX)
+    if (task->sched.weight < KT_SCHED_WEIGHT_MIN || task->sched.weight > KT_SCHED_WEIGHT_MAX)
         panic("fair_tick: task %u has invalid weight %u", task->id, task->sched.weight);
 
     task->sched.runtime_ticks++;
-    delta = ((uint64_t)FAIR_TICK_DELTA * SCHED_WEIGHT_DEFAULT) / (uint64_t)task->sched.weight;
+    delta = ((uint64_t)FAIR_TICK_DELTA * KT_SCHED_WEIGHT_DEFAULT) / (uint64_t)task->sched.weight;
     if (delta == 0U)
         delta = 1U;
 
@@ -169,7 +169,7 @@ static bool fair_tick(struct cpu *cpu, struct task *task)
     return true;
 }
 
-const struct sched_class sched_class_fair = {
+const struct kt_sched_class kt_sched_class_fair = {
     .name = "fair",
     .enqueue = fair_enqueue,
     .dequeue = fair_dequeue,

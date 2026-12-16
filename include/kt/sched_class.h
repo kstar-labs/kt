@@ -1,10 +1,10 @@
-#ifndef TASK_LAB_SCHED_CLASS_H
-#define TASK_LAB_SCHED_CLASS_H
+#ifndef KT_SCHED_CLASS_H
+#define KT_SCHED_CLASS_H
 
-#include "types.h"
+#include "kt/types.h"
 
-struct cpu;
-struct task;
+struct kt_cpu;
+struct kt_task;
 
 /*
  * 调度类（阶段 7a）。
@@ -19,28 +19,28 @@ struct task;
  * 耗尽）。FIFO RT 和 idle 类的 tick 可以返回 false，从而让定时器 ISR 不强制
  * 切换。
  */
-struct sched_class {
+struct kt_sched_class {
     const char *name;
-    void (*enqueue)(struct cpu *cpu, struct task *task);
-    void (*dequeue)(struct cpu *cpu, struct task *task);
-    struct task *(*pick_next)(struct cpu *cpu);
-    bool (*tick)(struct cpu *cpu, struct task *task);
+    void (*enqueue)(struct kt_cpu *cpu, struct kt_task *task);
+    void (*dequeue)(struct kt_cpu *cpu, struct kt_task *task);
+    struct kt_task *(*pick_next)(struct kt_cpu *cpu);
+    bool (*tick)(struct kt_cpu *cpu, struct kt_task *task);
 };
 
 /*
  * 先尝试更高优先级的调度类；idle 是最终回退。阶段 8 将 RT 插在 fair 之前；
  * fair 是 NORMAL 策略。
  */
-extern const struct sched_class sched_class_rt;
-extern const struct sched_class sched_class_fair;
-extern const struct sched_class sched_class_idle;
+extern const struct kt_sched_class kt_sched_class_rt;
+extern const struct kt_sched_class kt_sched_class_fair;
+extern const struct kt_sched_class kt_sched_class_idle;
 
 /*
  * fair 相对权重。刻意尚未提供 nice 值映射：1024 是默认值，也是 vruntime 记账
  * 基准。权重为 2048 的任务获得的 CPU 份额是权重 1024 任务的两倍。
  */
-#define SCHED_WEIGHT_DEFAULT 1024U
-#define SCHED_WEIGHT_MIN     1U
-#define SCHED_WEIGHT_MAX     1048576U
+#define KT_SCHED_WEIGHT_DEFAULT 1024U
+#define KT_SCHED_WEIGHT_MIN     1U
+#define KT_SCHED_WEIGHT_MAX     1048576U
 
-#endif /* TASK_LAB_SCHED_CLASS_H */
+#endif /* KT_SCHED_CLASS_H */

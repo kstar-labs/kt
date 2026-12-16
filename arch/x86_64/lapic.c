@@ -7,7 +7,7 @@
 #include "mmio.h"
 #include "panic.h"
 #include "trap.h"
-#include "types.h"
+#include "kt/types.h"
 
 #define LAPIC_ID            0x020U
 #define LAPIC_TPR           0x080U

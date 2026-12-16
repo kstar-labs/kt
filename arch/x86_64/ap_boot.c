@@ -6,7 +6,7 @@
 #include "lapic.h"
 #include "panic.h"
 #include "string.h"
-#include "types.h"
+#include "kt/types.h"
 
 extern uint8_t ap_trampoline_start[];
 extern uint8_t ap_trampoline_end[];

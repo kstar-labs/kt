@@ -1,17 +1,17 @@
 #include "selftest.h"
 
-#include "atomic.h"
+#include "kt/atomic.h"
 #include "console.h"
 #include "cpu.h"
 #include "lapic.h"
 #include "panic.h"
 #include "platform.h"
-#include "sched.h"
-#include "sched_class.h"
-#include "spinlock.h"
-#include "task.h"
-#include "timer.h"
-#include "types.h"
+#include "kt/sched.h"
+#include "kt/sched_class.h"
+#include "kt/spinlock.h"
+#include "kt/task.h"
+#include "kt/timer.h"
+#include "kt/types.h"
 
 #define FAIR_TEST_WORKERS 3U
 #define FAIR_WINDOW_TICKS 200U
@@ -22,8 +22,8 @@ struct fair_worker_arg {
 };
 
 struct fair_test_ctx {
-    struct task *controller;
-    struct task *workers[FAIR_TEST_WORKERS];
+    struct kt_task *controller;
+    struct kt_task *workers[FAIR_TEST_WORKERS];
     struct fair_worker_arg args[FAIR_TEST_WORKERS];
 };
 
@@ -44,8 +44,8 @@ static void fair_worker_entry(void *arg)
 static void fair_controller_entry(void *arg)
 {
     struct fair_test_ctx *ctx = arg;
-    struct cpu *cpu = this_cpu();
-    struct task *cur = sched_current();
+    struct kt_cpu *cpu = this_cpu();
+    struct kt_task *cur = kt_sched_current();
     uint64_t flags;
     uint32_t start;
     uint32_t end;
@@ -55,9 +55,9 @@ static void fair_controller_entry(void *arg)
 
     if (cpu->cpu_index != 0U || cur != ctx->controller)
         panic("fair: controller is on the wrong cpu/task");
-    if (cur->sched.class != &sched_class_fair)
+    if (cur->sched.class != &kt_sched_class_fair)
         panic("fair: controller is not in the fair class");
-    if (task_boot.sched.class != &sched_class_idle)
+    if (kt_task_boot.sched.class != &kt_sched_class_idle)
         panic("fair: idle task is not in the idle class");
 
     /*
@@ -66,40 +66,40 @@ static void fair_controller_entry(void *arg)
      */
     flags = arch_irq_save();
     for (uint32_t i = 0U; i < FAIR_TEST_WORKERS; i++) {
-        struct task *task;
+        struct kt_task *task;
 
         ctx->args[i].index = i;
         ctx->args[i].loops = 0U;
-        task = task_create_on(0U, fair_worker_entry, &ctx->args[i],
+        task = kt_task_create_on(0U, fair_worker_entry, &ctx->args[i],
                               i == 1U ? "fair-b" : "fair-a/c");
         if (task == NULL)
             panic("fair: task pool exhausted");
-        if (task->sched.class != &sched_class_fair)
+        if (task->sched.class != &kt_sched_class_fair)
             panic("fair: new task %u is not fair", i);
         ctx->workers[i] = task;
 
         /* A 和 C 的权重为 1，B 的权重为 2。 */
-        if (!task_set_weight(task, i == 1U ? 2048U : 1024U))
+        if (!kt_task_set_weight(task, i == 1U ? 2048U : 1024U))
             panic("fair: task_set_weight failed");
         if (task->sched.weight != (i == 1U ? 2048U : 1024U))
             panic("fair: weight was not stored");
-        sched_enqueue(task);
+        kt_sched_enqueue(task);
     }
-    start = timer_ticks_of(cpu->cpu_index);
+    start = kt_timer_ticks_of(cpu->cpu_index);
     arch_irq_restore(flags);
 
-    task_sleep_ticks(FAIR_WINDOW_TICKS);
-    end = timer_ticks_of(cpu->cpu_index);
+    kt_task_sleep_ticks(FAIR_WINDOW_TICKS);
+    end = kt_timer_ticks_of(cpu->cpu_index);
     if (end - start < FAIR_WINDOW_TICKS)
         panic("fair: fixed tick window too short: %u", end - start);
 
     /* 在 rq_lock 下读取各任务的运行时间计数，保证快照一致。 */
     flags = arch_irq_save();
-    spin_lock(&cpu->rq_lock);
+    kt_spin_lock(&cpu->rq_lock);
     a = ctx->workers[0]->sched.runtime_ticks;
     b = ctx->workers[1]->sched.runtime_ticks;
     c = ctx->workers[2]->sched.runtime_ticks;
-    spin_unlock(&cpu->rq_lock);
+    kt_spin_unlock(&cpu->rq_lock);
     arch_irq_restore(flags);
 
     if (a == 0U || b == 0U || c == 0U ||
@@ -132,20 +132,20 @@ static void fair_controller_entry(void *arg)
     platform_exit(PLATFORM_EXIT_PASS);
 }
 
-NORETURN void selftest_fair(void)
+KT_NORETURN void selftest_fair(void)
 {
-    struct task *controller;
+    struct kt_task *controller;
 
-    if (CONFIG_SMP_CPUS != 1U)
+    if (KT_CONFIG_SMP_CPUS != 1U)
         panic("fair selftest requires SMP=1");
     if (arch_irq_enabled())
         panic("fair selftest requires a quiescent setup");
 
-    task_init_boot();
-    sched_init(&task_boot);
-    timer_start();
+    kt_task_init_boot();
+    kt_sched_init(&kt_task_boot);
+    kt_timer_start();
 
-    if (task_boot.sched.class != &sched_class_idle)
+    if (kt_task_boot.sched.class != &kt_sched_class_idle)
         panic("fair selftest: boot/idle class is wrong");
     if (arch_irq_enabled() || lapic_timer_masked())
         panic("fair selftest: timer/IF setup is wrong");
@@ -154,20 +154,20 @@ NORETURN void selftest_fair(void)
      * 没有 fair 任务时，调度器必须回退到 idle 类，并保持当前 idle 任务
      * 不变，不进行切换。
      */
-    sched_schedule();
-    if (sched_current() != &task_boot ||
-        task_boot.state != TASK_STATE_RUNNING)
+    kt_sched_schedule();
+    if (kt_sched_current() != &kt_task_boot ||
+        kt_task_boot.state != KT_TASK_STATE_RUNNING)
         panic("fair selftest: idle fallback failed");
     console_write("TEST PASS: fair-idle\n");
 
-    controller = task_create(fair_controller_entry, &fair_ctx, "fair-main");
+    controller = kt_task_create(fair_controller_entry, &fair_ctx, "fair-main");
     if (controller == NULL)
         panic("fair selftest: task pool exhausted");
-    if (controller->sched.class != &sched_class_fair)
+    if (controller->sched.class != &kt_sched_class_fair)
         panic("fair selftest: controller is not fair");
     fair_ctx.controller = controller;
-    sched_enqueue(controller);
+    kt_sched_enqueue(controller);
 
-    sched_schedule();
+    kt_sched_schedule();
     cpu_idle_loop();
 }

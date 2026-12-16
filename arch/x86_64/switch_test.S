@@ -5,14 +5,14 @@
  *                                  uint64_t pattern);
  *
  * 将 pattern 派生的不同值装入 rbx、rbp、r12-r15，调用
- * task_switch(prev, next)，切换返回后报告这些寄存器中哪些发生了
+ * kt_task_switch(prev, next)，切换返回后报告这些寄存器中哪些发生了
  * 变化。该辅助函数自身遵循 SysV ABI：它在设置这些模式值的前后
  * 保存并恢复调用者的 callee-saved 寄存器。
  */
 
 .section .text
 .code64
-.extern task_switch
+.extern kt_task_switch
 
 .globl arch_test_callee_saved
 .type arch_test_callee_saved, @function
@@ -52,7 +52,7 @@ arch_test_callee_saved:
 
     movq 16(%rsp), %rdi
     movq 8(%rsp), %rsi
-    call task_switch
+    call kt_task_switch
 
     /* 将 callee-saved 的值与各自期望的模式比较。 */
     movq 0(%rsp), %rdx

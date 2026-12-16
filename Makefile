@@ -39,7 +39,7 @@
 # 需要 /dev/kvm 与 qemu-system-x86_64。刻意使用 KVM：学习计划面向
 # KVM，而非 TCG。
 #
-# SMP 会编译进内核（CONFIG_SMP_CPUS），因此每个 SMP 计数都拥有
+# SMP 会编译进内核（KT_CONFIG_SMP_CPUS），因此每个 SMP 计数都拥有
 # 独立的对象目录。修改 SMP 绝不会复用按不同 CPU 数量构建的对象。
 
 SMP              ?= 1
@@ -62,7 +62,7 @@ CFLAGS  += -fno-pic -fno-pie -mcmodel=small -mno-red-zone
 CFLAGS  += -mno-mmx -mno-sse -mno-sse2 -mno-80387
 CFLAGS  += -fno-asynchronous-unwind-tables -fno-unwind-tables
 CFLAGS  += -U_FORTIFY_SOURCE -nostdinc -Iinclude
-CFLAGS  += -DCONFIG_SMP_CPUS=$(SMP)
+CFLAGS  += -DKT_CONFIG_SMP_CPUS=$(SMP)
 CFLAGS  += -MMD -MP
 
 LDFLAGS := -nostdlib -nostartfiles -nodefaultlibs -no-pie

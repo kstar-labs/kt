@@ -1,5 +1,5 @@
-#ifndef TASK_LAB_TYPES_H
-#define TASK_LAB_TYPES_H
+#ifndef KT_TYPES_H
+#define KT_TYPES_H
 
 /*
  * 第一方代码唯一的官方整数类型集合。
@@ -28,13 +28,13 @@ typedef _Bool bool;
 
 #define NULL ((void *)0)
 
-#define ARRAY_SIZE(a) (sizeof(a) / sizeof((a)[0]))
+#define KT_ARRAY_SIZE(a) (sizeof(a) / sizeof((a)[0]))
 
-#define NORETURN __attribute__((noreturn))
-#define USED __attribute__((used))
-#define PACKED __attribute__((packed))
-#define ALIGNED(n) __attribute__((aligned(n)))
-#define STATIC_ASSERT(cond, msg) _Static_assert(cond, msg)
+#define KT_NORETURN __attribute__((noreturn))
+#define KT_USED __attribute__((used))
+#define KT_PACKED __attribute__((packed))
+#define KT_ALIGNED(n) __attribute__((aligned(n)))
+#define KT_STATIC_ASSERT(cond, msg) _Static_assert(cond, msg)
 #define offsetof(type, member) __builtin_offsetof(type, member)
 
-#endif /* TASK_LAB_TYPES_H */
+#endif /* KT_TYPES_H */

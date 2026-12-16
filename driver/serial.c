@@ -1,7 +1,7 @@
 #include "serial.h"
 
 #include "arch/x86_64/io.h"
-#include "types.h"
+#include "kt/types.h"
 
 /* COM1 基址端口。配合 -serial 时 QEMU 总会提供它。 */
 #define COM1_PORT 0x3F8U

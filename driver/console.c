@@ -2,16 +2,16 @@
 
 #include "arg.h"
 #include "serial.h"
-#include "spinlock.h"
+#include "kt/spinlock.h"
 #include "string.h"
-#include "types.h"
+#include "kt/types.h"
 
 /*
  * console 串行化：一次完整的输出调用持有全局 irqsave 自旋锁。
  * 下面的 raw 辅助函数不持锁，因此公共函数不会递归获取该锁。
  * 该锁不可重入。
  */
-static spinlock_t console_spinlock = SPINLOCK_INIT;
+static kt_spinlock_t console_spinlock = KT_SPINLOCK_INIT;
 
 void console_init(void)
 {
@@ -33,9 +33,9 @@ void console_putc(char c)
 {
     uint64_t flags;
 
-    spin_lock_irqsave(&console_spinlock, &flags);
+    kt_spin_lock_irqsave(&console_spinlock, &flags);
     console_putc_raw(c);
-    spin_unlock_irqrestore(&console_spinlock, flags);
+    kt_spin_unlock_irqrestore(&console_spinlock, flags);
 }
 
 void console_write(const char *s)
@@ -44,9 +44,9 @@ void console_write(const char *s)
 
     if (s == NULL)
         return;
-    spin_lock_irqsave(&console_spinlock, &flags);
+    kt_spin_lock_irqsave(&console_spinlock, &flags);
     console_write_raw(s);
-    spin_unlock_irqrestore(&console_spinlock, flags);
+    kt_spin_unlock_irqrestore(&console_spinlock, flags);
 }
 
 static void print_unsigned(uint64_t value, uint32_t base, bool upper)
@@ -193,9 +193,9 @@ void console_vprintf(const char *fmt, va_list ap)
 {
     uint64_t flags;
 
-    spin_lock_irqsave(&console_spinlock, &flags);
+    kt_spin_lock_irqsave(&console_spinlock, &flags);
     console_vprintf_raw(fmt, ap);
-    spin_unlock_irqrestore(&console_spinlock, flags);
+    kt_spin_unlock_irqrestore(&console_spinlock, flags);
 }
 
 void console_printf(const char *fmt, ...)
@@ -203,9 +203,9 @@ void console_printf(const char *fmt, ...)
     va_list ap;
     uint64_t flags;
 
-    spin_lock_irqsave(&console_spinlock, &flags);
+    kt_spin_lock_irqsave(&console_spinlock, &flags);
     va_start(ap, fmt);
     console_vprintf_raw(fmt, ap);
     va_end(ap);
-    spin_unlock_irqrestore(&console_spinlock, flags);
+    kt_spin_unlock_irqrestore(&console_spinlock, flags);
 }

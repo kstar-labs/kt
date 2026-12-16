@@ -1,21 +1,21 @@
 #include "selftest.h"
 
-#include "atomic.h"
+#include "kt/atomic.h"
 #include "console.h"
 #include "cpu.h"
 #include "lapic.h"
-#include "mutex.h"
+#include "kt/mutex.h"
 #include "panic.h"
 #include "platform.h"
-#include "rt_mutex.h"
-#include "sched.h"
-#include "sched_class.h"
-#include "sched_prio.h"
-#include "spinlock.h"
-#include "task.h"
-#include "timer.h"
-#include "waitqueue.h"
-#include "types.h"
+#include "kt/rt_mutex.h"
+#include "kt/sched.h"
+#include "kt/sched_class.h"
+#include "kt/sched_prio.h"
+#include "kt/spinlock.h"
+#include "kt/task.h"
+#include "kt/timer.h"
+#include "kt/waitqueue.h"
+#include "kt/types.h"
 
 #define RTM_ORD_H_PRIO        80U
 #define RTM_ORD_MED_PRIO      40U
@@ -32,15 +32,15 @@
 #define RTM_TIMEOUT_TICKS     200U
 
 struct rt_mutex_test_ctx {
-    wait_queue_t park_wq;
+    kt_wait_queue_t park_wq;
 
-    wait_queue_t ord_l_wq;
-    wait_queue_t ord_done_wq;
-    wait_queue_t pi_l_wq;
-    wait_queue_t pi_done_wq;
-    wait_queue_t chain_l_wq;
-    wait_queue_t chain_m_wq;
-    wait_queue_t chain_done_wq;
+    kt_wait_queue_t ord_l_wq;
+    kt_wait_queue_t ord_done_wq;
+    kt_wait_queue_t pi_l_wq;
+    kt_wait_queue_t pi_done_wq;
+    kt_wait_queue_t chain_l_wq;
+    kt_wait_queue_t chain_m_wq;
+    kt_wait_queue_t chain_done_wq;
 
     volatile uint32_t ord_l_ready;
     volatile uint32_t ord_done;
@@ -50,23 +50,23 @@ struct rt_mutex_test_ctx {
     volatile uint32_t chain_m_ready;
     volatile uint32_t chain_done;
 
-    mutex_t ordinary_m;
-    rt_mutex_t pi_m;
-    rt_mutex_t chain_m1;
-    rt_mutex_t chain_m2;
-    rt_mutex_t probe_m;
+    kt_mutex_t ordinary_m;
+    kt_rt_mutex_t pi_m;
+    kt_rt_mutex_t chain_m1;
+    kt_rt_mutex_t chain_m2;
+    kt_rt_mutex_t probe_m;
 
-    struct task *controller;
-    struct task *ord_l;
-    struct task *ord_h;
-    struct task *ord_med;
-    struct task *pi_l;
-    struct task *pi_h;
-    struct task *pi_med;
-    struct task *chain_l;
-    struct task *chain_m;
-    struct task *chain_h;
-    struct task *chain_med;
+    struct kt_task *controller;
+    struct kt_task *ord_l;
+    struct kt_task *ord_h;
+    struct kt_task *ord_med;
+    struct kt_task *pi_l;
+    struct kt_task *pi_h;
+    struct kt_task *pi_med;
+    struct kt_task *chain_l;
+    struct kt_task *chain_m;
+    struct kt_task *chain_h;
+    struct kt_task *chain_med;
 
     uint32_t ord_h_attempted;
     volatile uint32_t ord_h_acquired;
@@ -127,62 +127,62 @@ static bool rtm_never_ready(void *arg)
 
 static void rtm_park(void)
 {
-    if (wait_queue_wait(&rtm_ctx.park_wq, rtm_never_ready, NULL, 0U))
+    if (kt_wait_queue_wait(&rtm_ctx.park_wq, rtm_never_ready, NULL, 0U))
         panic("rt-mutex: parked task's condition became true");
     panic("rt-mutex: parked task returned");
 }
 
-static void rtm_wait(wait_queue_t *wq, volatile uint32_t *flag,
+static void rtm_wait(kt_wait_queue_t *wq, volatile uint32_t *flag,
                      const char *what)
 {
-    if (!wait_queue_wait(wq, rtm_flag_ready, (void *)flag, RTM_TIMEOUT_TICKS))
+    if (!kt_wait_queue_wait(wq, rtm_flag_ready, (void *)flag, RTM_TIMEOUT_TICKS))
         panic("rt-mutex: timeout waiting for %s", what);
 }
 
 static void rtm_cleanup(void)
 {
-    task_sleep_ticks(2U);
+    kt_task_sleep_ticks(2U);
 }
 
 /* ---- 普通 mutex：fair 持有者不会被提升 ---- */
 
 static void rtm_ord_l_entry(void *arg)
 {
-    struct task *cur = sched_current();
+    struct kt_task *cur = kt_sched_current();
     (void)arg;
 
-    mutex_lock(&rtm_ctx.ordinary_m);
-    wait_queue_signal_one(&rtm_ctx.ord_l_wq, rtm_set_flag,
+    kt_mutex_lock(&rtm_ctx.ordinary_m);
+    kt_wait_queue_signal_one(&rtm_ctx.ord_l_wq, rtm_set_flag,
                           (void *)&rtm_ctx.ord_l_ready);
-    while (atomic_load_acquire_u32(&rtm_ctx.ord_h_attempted) == 0U)
+    while (kt_atomic_load_acquire_u32(&rtm_ctx.ord_h_attempted) == 0U)
         arch_cpu_relax();
 
     rtm_ctx.ord_l_pi = cur->pi.priority;
-    rtm_ctx.ord_l_class_fair = cur->sched.class == &sched_class_fair;
-    rtm_ctx.ord_l_effective = task_effective_rt_prio(cur);
+    rtm_ctx.ord_l_class_fair = cur->sched.class == &kt_sched_class_fair;
+    rtm_ctx.ord_l_effective = kt_task_effective_rt_prio(cur);
     rtm_ctx.ord_l_medium_loops = rtm_ctx.ord_medium_loops;
-    mutex_unlock(&rtm_ctx.ordinary_m);
+    kt_mutex_unlock(&rtm_ctx.ordinary_m);
     rtm_park();
 }
 
 static void rtm_ord_h_entry(void *arg)
 {
     (void)arg;
-    atomic_store_release_u32(&rtm_ctx.ord_h_attempted, 1U);
-    mutex_lock(&rtm_ctx.ordinary_m);
+    kt_atomic_store_release_u32(&rtm_ctx.ord_h_attempted, 1U);
+    kt_mutex_lock(&rtm_ctx.ordinary_m);
     rtm_ctx.ord_h_acquired = 1U;
-    wait_queue_signal_one(&rtm_ctx.ord_done_wq, rtm_set_flag,
+    kt_wait_queue_signal_one(&rtm_ctx.ord_done_wq, rtm_set_flag,
                           (void *)&rtm_ctx.ord_done);
     rtm_park();
 }
 
 static void rtm_ord_med_entry(void *arg)
 {
-    struct cpu *cpu = this_cpu();
-    uint32_t start = timer_ticks_of(cpu->cpu_index);
+    struct kt_cpu *cpu = this_cpu();
+    uint32_t start = kt_timer_ticks_of(cpu->cpu_index);
     (void)arg;
 
-    while (timer_ticks_of(cpu->cpu_index) - start <
+    while (kt_timer_ticks_of(cpu->cpu_index) - start <
            RTM_ORD_MED_TICKS)
         rtm_ctx.ord_medium_loops++;
     rtm_ctx.ord_medium_finished = 1U;
@@ -193,33 +193,33 @@ static void rtm_ord_med_entry(void *arg)
 
 static void rtm_pi_l_entry(void *arg)
 {
-    struct task *cur = sched_current();
+    struct kt_task *cur = kt_sched_current();
     (void)arg;
 
-    rt_mutex_lock(&rtm_ctx.pi_m);
-    wait_queue_signal_one(&rtm_ctx.pi_l_wq, rtm_set_flag,
+    kt_rt_mutex_lock(&rtm_ctx.pi_m);
+    kt_wait_queue_signal_one(&rtm_ctx.pi_l_wq, rtm_set_flag,
                           (void *)&rtm_ctx.pi_l_ready);
-    while (atomic_load_acquire_u32(&rtm_ctx.pi_h_attempted) == 0U)
+    while (kt_atomic_load_acquire_u32(&rtm_ctx.pi_h_attempted) == 0U)
         arch_cpu_relax();
 
     rtm_ctx.pi_l_policy = cur->sched.policy;
     rtm_ctx.pi_l_base_priority = cur->sched.rt_priority;
     rtm_ctx.pi_l_pi_before_unlock = cur->pi.priority;
-    rtm_ctx.pi_l_effective_before_unlock = task_effective_rt_prio(cur);
+    rtm_ctx.pi_l_effective_before_unlock = kt_task_effective_rt_prio(cur);
     rtm_ctx.pi_l_class_rt_before_unlock =
-        cur->sched.class == &sched_class_rt;
+        cur->sched.class == &kt_sched_class_rt;
     rtm_ctx.pi_l_medium_loops = rtm_ctx.pi_medium_loops;
-    rt_mutex_unlock(&rtm_ctx.pi_m);
+    kt_rt_mutex_unlock(&rtm_ctx.pi_m);
     rtm_park();
 }
 
 static void rtm_pi_h_entry(void *arg)
 {
     (void)arg;
-    atomic_store_release_u32(&rtm_ctx.pi_h_attempted, 1U);
-    rt_mutex_lock(&rtm_ctx.pi_m);
+    kt_atomic_store_release_u32(&rtm_ctx.pi_h_attempted, 1U);
+    kt_rt_mutex_lock(&rtm_ctx.pi_m);
     rtm_ctx.pi_h_acquired = 1U;
-    wait_queue_signal_one(&rtm_ctx.pi_done_wq, rtm_set_flag,
+    kt_wait_queue_signal_one(&rtm_ctx.pi_done_wq, rtm_set_flag,
                           (void *)&rtm_ctx.pi_done);
     rtm_park();
 }
@@ -235,54 +235,54 @@ static void rtm_pi_med_entry(void *arg)
 
 static void rtm_chain_l_entry(void *arg)
 {
-    struct task *cur = sched_current();
+    struct kt_task *cur = kt_sched_current();
     (void)arg;
 
-    rt_mutex_lock(&rtm_ctx.chain_m1);
+    kt_rt_mutex_lock(&rtm_ctx.chain_m1);
     rtm_ctx.chain_l_base_priority = cur->sched.rt_priority;
-    wait_queue_signal_one(&rtm_ctx.chain_l_wq, rtm_set_flag,
+    kt_wait_queue_signal_one(&rtm_ctx.chain_l_wq, rtm_set_flag,
                           (void *)&rtm_ctx.chain_l_ready);
-    while (atomic_load_acquire_u32(&rtm_ctx.chain_h_attempted) == 0U)
+    while (kt_atomic_load_acquire_u32(&rtm_ctx.chain_h_attempted) == 0U)
         arch_cpu_relax();
 
     rtm_ctx.chain_l_policy = cur->sched.policy;
     rtm_ctx.chain_l_pi = cur->pi.priority;
-    rtm_ctx.chain_l_effective = task_effective_rt_prio(cur);
+    rtm_ctx.chain_l_effective = kt_task_effective_rt_prio(cur);
     rtm_ctx.chain_l_medium_loops = rtm_ctx.chain_medium_loops;
-    rt_mutex_unlock(&rtm_ctx.chain_m1);
+    kt_rt_mutex_unlock(&rtm_ctx.chain_m1);
     rtm_park();
 }
 
 static void rtm_chain_m_entry(void *arg)
 {
-    struct task *cur = sched_current();
+    struct kt_task *cur = kt_sched_current();
     (void)arg;
 
-    rt_mutex_lock(&rtm_ctx.chain_m2);
+    kt_rt_mutex_lock(&rtm_ctx.chain_m2);
     rtm_ctx.chain_m_base_priority = cur->sched.rt_priority;
-    wait_queue_signal_one(&rtm_ctx.chain_m_wq, rtm_set_flag,
+    kt_wait_queue_signal_one(&rtm_ctx.chain_m_wq, rtm_set_flag,
                           (void *)&rtm_ctx.chain_m_ready);
-    while (atomic_load_acquire_u32(&rtm_ctx.chain_h_attempted) == 0U)
+    while (kt_atomic_load_acquire_u32(&rtm_ctx.chain_h_attempted) == 0U)
         arch_cpu_relax();
 
     rtm_ctx.chain_m_policy = cur->sched.policy;
     rtm_ctx.chain_m_pi_before_m1 = cur->pi.priority;
-    rtm_ctx.chain_m_effective_before_m1 = task_effective_rt_prio(cur);
-    rt_mutex_lock(&rtm_ctx.chain_m1);
+    rtm_ctx.chain_m_effective_before_m1 = kt_task_effective_rt_prio(cur);
+    kt_rt_mutex_lock(&rtm_ctx.chain_m1);
     rtm_ctx.chain_m_pi_after_m1 = cur->pi.priority;
-    rtm_ctx.chain_m_effective_after_m1 = task_effective_rt_prio(cur);
-    rt_mutex_unlock(&rtm_ctx.chain_m1);
-    rt_mutex_unlock(&rtm_ctx.chain_m2);
+    rtm_ctx.chain_m_effective_after_m1 = kt_task_effective_rt_prio(cur);
+    kt_rt_mutex_unlock(&rtm_ctx.chain_m1);
+    kt_rt_mutex_unlock(&rtm_ctx.chain_m2);
     rtm_park();
 }
 
 static void rtm_chain_h_entry(void *arg)
 {
     (void)arg;
-    atomic_store_release_u32(&rtm_ctx.chain_h_attempted, 1U);
-    rt_mutex_lock(&rtm_ctx.chain_m2);
+    kt_atomic_store_release_u32(&rtm_ctx.chain_h_attempted, 1U);
+    kt_rt_mutex_lock(&rtm_ctx.chain_m2);
     rtm_ctx.chain_h_acquired = 1U;
-    wait_queue_signal_one(&rtm_ctx.chain_done_wq, rtm_set_flag,
+    kt_wait_queue_signal_one(&rtm_ctx.chain_done_wq, rtm_set_flag,
                           (void *)&rtm_ctx.chain_done);
     rtm_park();
 }
@@ -323,7 +323,7 @@ static void check_pi(struct rt_mutex_test_ctx *ctx)
         panic("rt-mutex: PI owner is not H after unlock");
     if (ctx->pi_h_acquired == 0U)
         panic("rt-mutex: PI H did not acquire");
-    if (ctx->pi_l_policy != TASK_SCHED_NORMAL ||
+    if (ctx->pi_l_policy != KT_TASK_SCHED_NORMAL ||
         ctx->pi_l_base_priority != 0U)
         panic("rt-mutex: PI overwrote base policy/priority policy=%u base=%u",
               ctx->pi_l_policy, ctx->pi_l_base_priority);
@@ -339,7 +339,7 @@ static void check_pi(struct rt_mutex_test_ctx *ctx)
         panic("rt-mutex: medium ran while owner held inherited priority (%u)",
               ctx->pi_l_medium_loops);
     if (ctx->pi_l->pi.priority != 0U ||
-        ctx->pi_l->sched.class != &sched_class_fair)
+        ctx->pi_l->sched.class != &kt_sched_class_fair)
         panic("rt-mutex: owner did not return to fair after unlock "
               "pi=%u class=%s",
               ctx->pi_l->pi.priority,
@@ -359,7 +359,7 @@ static void check_chain(struct rt_mutex_test_ctx *ctx)
         panic("rt-mutex: chain m2 owner is not H");
     if (ctx->chain_h_acquired == 0U)
         panic("rt-mutex: chain H did not acquire");
-    if (ctx->chain_l_policy != TASK_SCHED_FIFO ||
+    if (ctx->chain_l_policy != KT_TASK_SCHED_FIFO ||
         ctx->chain_l_base_priority != RTM_CHAIN_L_PRIO)
         panic("rt-mutex: chain L policy/base wrong policy=%u base=%u",
               ctx->chain_l_policy, ctx->chain_l_base_priority);
@@ -370,7 +370,7 @@ static void check_chain(struct rt_mutex_test_ctx *ctx)
     if (ctx->chain_l_medium_loops != 0U)
         panic("rt-mutex: chain medium ran before L released (%u)",
               ctx->chain_l_medium_loops);
-    if (ctx->chain_m_policy != TASK_SCHED_FIFO ||
+    if (ctx->chain_m_policy != KT_TASK_SCHED_FIFO ||
         ctx->chain_m_base_priority != RTM_CHAIN_M_PRIO)
         panic("rt-mutex: chain M policy/base wrong policy=%u base=%u",
               ctx->chain_m_policy, ctx->chain_m_base_priority);
@@ -391,9 +391,9 @@ static void check_chain(struct rt_mutex_test_ctx *ctx)
         ctx->chain_m->pi.priority != 0U)
         panic("rt-mutex: chain boost did not clear L=%u M=%u",
               ctx->chain_l->pi.priority, ctx->chain_m->pi.priority);
-    if (ctx->chain_l->sched.policy != TASK_SCHED_FIFO ||
+    if (ctx->chain_l->sched.policy != KT_TASK_SCHED_FIFO ||
         ctx->chain_l->sched.rt_priority != RTM_CHAIN_L_PRIO ||
-        ctx->chain_m->sched.policy != TASK_SCHED_FIFO ||
+        ctx->chain_m->sched.policy != KT_TASK_SCHED_FIFO ||
         ctx->chain_m->sched.rt_priority != RTM_CHAIN_M_PRIO)
         panic("rt-mutex: chain base priority/policy was overwritten");
     console_printf("rt-mutex: pi_chain m_pi=%u l_pi=%u medium_loops=%llu\n",
@@ -405,47 +405,47 @@ static void check_chain(struct rt_mutex_test_ctx *ctx)
 static void rtm_controller_entry(void *arg)
 {
     struct rt_mutex_test_ctx *ctx = &rtm_ctx;
-    struct task *controller = sched_current();
+    struct kt_task *controller = kt_sched_current();
 
     (void)arg;
     if (this_cpu()->cpu_index != 0U || controller != ctx->controller)
         panic("rt-mutex: controller is on wrong cpu/task");
 
-    wait_queue_init(&ctx->park_wq);
-    wait_queue_init(&ctx->ord_l_wq);
-    wait_queue_init(&ctx->ord_done_wq);
-    wait_queue_init(&ctx->pi_l_wq);
-    wait_queue_init(&ctx->pi_done_wq);
-    wait_queue_init(&ctx->chain_l_wq);
-    wait_queue_init(&ctx->chain_m_wq);
-    wait_queue_init(&ctx->chain_done_wq);
-    mutex_init(&ctx->ordinary_m);
-    rt_mutex_init(&ctx->pi_m);
-    rt_mutex_init(&ctx->chain_m1);
-    rt_mutex_init(&ctx->chain_m2);
-    rt_mutex_init(&ctx->probe_m);
+    kt_wait_queue_init(&ctx->park_wq);
+    kt_wait_queue_init(&ctx->ord_l_wq);
+    kt_wait_queue_init(&ctx->ord_done_wq);
+    kt_wait_queue_init(&ctx->pi_l_wq);
+    kt_wait_queue_init(&ctx->pi_done_wq);
+    kt_wait_queue_init(&ctx->chain_l_wq);
+    kt_wait_queue_init(&ctx->chain_m_wq);
+    kt_wait_queue_init(&ctx->chain_done_wq);
+    kt_mutex_init(&ctx->ordinary_m);
+    kt_rt_mutex_init(&ctx->pi_m);
+    kt_rt_mutex_init(&ctx->chain_m1);
+    kt_rt_mutex_init(&ctx->chain_m2);
+    kt_rt_mutex_init(&ctx->probe_m);
 
-    ctx->ord_l = task_create_on(0U, rtm_ord_l_entry, NULL, "rtm-ord-l");
-    ctx->ord_h = task_create_rt_on(0U, TASK_SCHED_FIFO, RTM_ORD_H_PRIO,
+    ctx->ord_l = kt_task_create_on(0U, rtm_ord_l_entry, NULL, "rtm-ord-l");
+    ctx->ord_h = kt_task_create_rt_on(0U, KT_TASK_SCHED_FIFO, RTM_ORD_H_PRIO,
                                    rtm_ord_h_entry, NULL, "rtm-ord-h");
-    ctx->ord_med = task_create_rt_on(0U, TASK_SCHED_FIFO,
+    ctx->ord_med = kt_task_create_rt_on(0U, KT_TASK_SCHED_FIFO,
                                      RTM_ORD_MED_PRIO, rtm_ord_med_entry,
                                      NULL, "rtm-ord-med");
-    ctx->pi_l = task_create_on(0U, rtm_pi_l_entry, NULL, "rtm-pi-l");
-    ctx->pi_h = task_create_rt_on(0U, TASK_SCHED_FIFO, RTM_PI_H_PRIO,
+    ctx->pi_l = kt_task_create_on(0U, rtm_pi_l_entry, NULL, "rtm-pi-l");
+    ctx->pi_h = kt_task_create_rt_on(0U, KT_TASK_SCHED_FIFO, RTM_PI_H_PRIO,
                                   rtm_pi_h_entry, NULL, "rtm-pi-h");
-    ctx->pi_med = task_create_rt_on(0U, TASK_SCHED_FIFO, RTM_PI_MED_PRIO,
+    ctx->pi_med = kt_task_create_rt_on(0U, KT_TASK_SCHED_FIFO, RTM_PI_MED_PRIO,
                                     rtm_pi_med_entry, NULL, "rtm-pi-med");
-    ctx->chain_l = task_create_rt_on(0U, TASK_SCHED_FIFO,
+    ctx->chain_l = kt_task_create_rt_on(0U, KT_TASK_SCHED_FIFO,
                                      RTM_CHAIN_L_PRIO, rtm_chain_l_entry,
                                      NULL, "rtm-ch-l");
-    ctx->chain_m = task_create_rt_on(0U, TASK_SCHED_FIFO,
+    ctx->chain_m = kt_task_create_rt_on(0U, KT_TASK_SCHED_FIFO,
                                      RTM_CHAIN_M_PRIO, rtm_chain_m_entry,
                                      NULL, "rtm-ch-m");
-    ctx->chain_h = task_create_rt_on(0U, TASK_SCHED_FIFO,
+    ctx->chain_h = kt_task_create_rt_on(0U, KT_TASK_SCHED_FIFO,
                                      RTM_CHAIN_H_PRIO, rtm_chain_h_entry,
                                      NULL, "rtm-ch-h");
-    ctx->chain_med = task_create_rt_on(0U, TASK_SCHED_FIFO,
+    ctx->chain_med = kt_task_create_rt_on(0U, KT_TASK_SCHED_FIFO,
                                        RTM_CHAIN_MED_PRIO,
                                        rtm_chain_med_entry, NULL,
                                        "rtm-ch-med");
@@ -455,44 +455,44 @@ static void rtm_controller_entry(void *arg)
         ctx->chain_h == NULL || ctx->chain_med == NULL)
         panic("rt-mutex: task pool exhausted");
 
-    if (rt_mutex_trylock(&ctx->probe_m) == false)
+    if (kt_rt_mutex_trylock(&ctx->probe_m) == false)
         panic("rt-mutex: trylock failed on free mutex");
-    if (rt_mutex_trylock(&ctx->probe_m) == true)
+    if (kt_rt_mutex_trylock(&ctx->probe_m) == true)
         panic("rt-mutex: recursive trylock succeeded");
-    if (rt_mutex_unlock(&ctx->probe_m) == false)
+    if (kt_rt_mutex_unlock(&ctx->probe_m) == false)
         panic("rt-mutex: unlock of owned probe failed");
 
     /* 1. 普通 mutex 不得提升 fair 持有者。 */
-    sched_enqueue(ctx->ord_l);
+    kt_sched_enqueue(ctx->ord_l);
     rtm_wait(&ctx->ord_l_wq, &ctx->ord_l_ready, "ordinary L lock");
     if (ctx->ordinary_m.owner != ctx->ord_l)
         panic("rt-mutex: ordinary L did not acquire mutex");
-    if (rt_mutex_unlock(&ctx->pi_m) != false)
+    if (kt_rt_mutex_unlock(&ctx->pi_m) != false)
         panic("rt-mutex: non-owner unlock unexpectedly succeeded");
-    sched_enqueue(ctx->ord_h);
-    sched_enqueue(ctx->ord_med);
+    kt_sched_enqueue(ctx->ord_h);
+    kt_sched_enqueue(ctx->ord_med);
     rtm_wait(&ctx->ord_done_wq, &ctx->ord_done, "ordinary H");
     check_ordinary(ctx);
     rtm_cleanup();
 
     /* 2. rt_mutex 将 fair 持有者提升到高于 RT 中等优先级任务。 */
-    sched_enqueue(ctx->pi_l);
+    kt_sched_enqueue(ctx->pi_l);
     rtm_wait(&ctx->pi_l_wq, &ctx->pi_l_ready, "PI L lock");
     if (ctx->pi_m.owner != ctx->pi_l)
         panic("rt-mutex: PI L did not acquire mutex");
-    sched_enqueue(ctx->pi_h);
-    sched_enqueue(ctx->pi_med);
+    kt_sched_enqueue(ctx->pi_h);
+    kt_sched_enqueue(ctx->pi_med);
     rtm_wait(&ctx->pi_done_wq, &ctx->pi_done, "PI H");
     check_pi(ctx);
     rtm_cleanup();
 
     /* 3. H -> M -> L：两个持有者沿两条 rt_mutex 边依次继承。 */
-    sched_enqueue(ctx->chain_l);
+    kt_sched_enqueue(ctx->chain_l);
     rtm_wait(&ctx->chain_l_wq, &ctx->chain_l_ready, "chain L lock");
-    sched_enqueue(ctx->chain_m);
+    kt_sched_enqueue(ctx->chain_m);
     rtm_wait(&ctx->chain_m_wq, &ctx->chain_m_ready, "chain M lock");
-    sched_enqueue(ctx->chain_h);
-    sched_enqueue(ctx->chain_med);
+    kt_sched_enqueue(ctx->chain_h);
+    kt_sched_enqueue(ctx->chain_med);
     rtm_wait(&ctx->chain_done_wq, &ctx->chain_done, "chain H");
     check_chain(ctx);
 
@@ -500,28 +500,28 @@ static void rtm_controller_entry(void *arg)
     platform_exit(PLATFORM_EXIT_PASS);
 }
 
-NORETURN void selftest_rt_mutex(void)
+KT_NORETURN void selftest_rt_mutex(void)
 {
-    struct task *controller;
+    struct kt_task *controller;
 
-    if (CONFIG_SMP_CPUS != 1U)
+    if (KT_CONFIG_SMP_CPUS != 1U)
         panic("rt-mutex selftest requires SMP=1");
     if (arch_irq_enabled())
         panic("rt-mutex selftest requires a quiescent setup");
 
-    task_init_boot();
-    sched_init(&task_boot);
-    timer_start();
+    kt_task_init_boot();
+    kt_sched_init(&kt_task_boot);
+    kt_timer_start();
     if (arch_irq_enabled() || lapic_timer_masked())
         panic("rt-mutex selftest: timer/IF setup is wrong");
 
-    controller = task_create_rt_on(0U, TASK_SCHED_FIFO, SCHED_RT_PRIO_MAX,
+    controller = kt_task_create_rt_on(0U, KT_TASK_SCHED_FIFO, KT_SCHED_RT_PRIO_MAX,
                                    rtm_controller_entry, NULL,
                                    "rt-mutex-main");
     if (controller == NULL)
         panic("rt-mutex selftest: task pool exhausted");
     rtm_ctx.controller = controller;
-    sched_enqueue(controller);
-    sched_schedule();
+    kt_sched_enqueue(controller);
+    kt_sched_schedule();
     cpu_idle_loop();
 }

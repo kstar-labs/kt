@@ -1,18 +1,18 @@
 #include "selftest.h"
 
-#include "atomic.h"
+#include "kt/atomic.h"
 #include "console.h"
 #include "cpu.h"
 #include "lapic.h"
 #include "panic.h"
 #include "platform.h"
-#include "preempt.h"
-#include "sched.h"
-#include "sched_prio.h"
-#include "task.h"
-#include "timer.h"
+#include "kt/preempt.h"
+#include "kt/sched.h"
+#include "kt/sched_prio.h"
+#include "kt/task.h"
+#include "kt/timer.h"
 #include "trap.h"
-#include "types.h"
+#include "kt/types.h"
 #include "string.h"
 
 /*
@@ -21,7 +21,7 @@
  * 各类格式转换。
  */
 struct rc_ctx {
-    struct task *controller;
+    struct kt_task *controller;
 };
 
 static struct rc_ctx rc;
@@ -71,13 +71,13 @@ static void rc_check_atomic(void)
     uint32_t value = 0U;
     uint32_t old;
 
-    atomic_store_release_u32(&value, 100U);
-    if (atomic_load_acquire_u32(&value) != 100U)
+    kt_atomic_store_release_u32(&value, 100U);
+    if (kt_atomic_load_acquire_u32(&value) != 100U)
         panic("review-core: atomic store/load failed");
-    old = atomic_fetch_add_u32(&value, 23U);
+    old = kt_atomic_fetch_add_u32(&value, 23U);
     if (old != 100U || value != 123U)
         panic("review-core: atomic fetch_add old=%u value=%u", old, value);
-    old = atomic_exchange_u32(&value, 7U);
+    old = kt_atomic_exchange_u32(&value, 7U);
     if (old != 123U || value != 7U)
         panic("review-core: atomic exchange old=%u value=%u", old, value);
     console_write("TEST PASS: review-atomic-basic\n");
@@ -85,21 +85,21 @@ static void rc_check_atomic(void)
 
 static void rc_check_preempt(void)
 {
-    struct task *cur = sched_current();
+    struct kt_task *cur = kt_sched_current();
 
-    if (cur == NULL || cur->preempt_count != 0U || !preemptible())
+    if (cur == NULL || cur->preempt_count != 0U || !kt_preemptible())
         panic("review-core: bad initial preempt state");
-    preempt_disable();
-    preempt_disable();
-    if (cur->preempt_count != 2U || preemptible())
+    kt_preempt_disable();
+    kt_preempt_disable();
+    if (cur->preempt_count != 2U || kt_preemptible())
         panic("review-core: nested preempt_disable wrong count=%u",
               cur->preempt_count);
-    preempt_enable();
-    if (cur->preempt_count != 1U || preemptible())
+    kt_preempt_enable();
+    if (cur->preempt_count != 1U || kt_preemptible())
         panic("review-core: first preempt_enable wrong count=%u",
               cur->preempt_count);
-    preempt_enable();
-    if (cur->preempt_count != 0U || !preemptible())
+    kt_preempt_enable();
+    if (cur->preempt_count != 0U || !kt_preemptible())
         panic("review-core: final preempt_enable wrong count=%u",
               cur->preempt_count);
     console_write("TEST PASS: review-preempt-nested\n");
@@ -107,11 +107,11 @@ static void rc_check_preempt(void)
 
 static void rc_check_trap(void)
 {
-    uint32_t before = atomic_load_acquire_u32(&host_this_cpu()->breakpoint_count);
+    uint32_t before = kt_atomic_load_acquire_u32(&host_this_cpu()->breakpoint_count);
 
     trap_breakpoint_test();
     trap_breakpoint_test();
-    if (atomic_load_acquire_u32(&host_this_cpu()->breakpoint_count) != before + 2U)
+    if (kt_atomic_load_acquire_u32(&host_this_cpu()->breakpoint_count) != before + 2U)
         panic("review-core: breakpoint count did not advance by 2");
     console_write("TEST PASS: review-trap-breakpoint\n");
 }
@@ -141,7 +141,7 @@ static void rc_controller_entry(void *arg)
     if (this_cpu()->cpu_index != 0U)
         panic("review-core: controller ran on cpu %u",
               this_cpu()->cpu_index);
-    if (sched_current() != ctx->controller)
+    if (kt_sched_current() != ctx->controller)
         panic("review-core: controller pointer mismatch");
 
     rc_check_strings();
@@ -154,29 +154,29 @@ static void rc_controller_entry(void *arg)
     platform_exit(PLATFORM_EXIT_PASS);
 }
 
-NORETURN void selftest_review_core(void)
+KT_NORETURN void selftest_review_core(void)
 {
-    struct task *controller;
+    struct kt_task *controller;
 
-    if (CONFIG_SMP_CPUS != 1U)
+    if (KT_CONFIG_SMP_CPUS != 1U)
         panic("review-core selftest requires SMP=1");
     if (arch_irq_enabled())
         panic("review-core selftest requires a quiescent setup");
 
-    task_init_boot();
-    sched_init(&task_boot);
-    timer_start();
+    kt_task_init_boot();
+    kt_sched_init(&kt_task_boot);
+    kt_timer_start();
     if (arch_irq_enabled() || lapic_timer_masked())
         panic("review-core: timer/IF setup is wrong");
 
-    controller = task_create_rt_on(0U, TASK_SCHED_FIFO, SCHED_RT_PRIO_MAX,
+    controller = kt_task_create_rt_on(0U, KT_TASK_SCHED_FIFO, KT_SCHED_RT_PRIO_MAX,
                                    rc_controller_entry, &rc,
                                    "rc-controller");
     if (controller == NULL)
         panic("review-core: task pool exhausted");
     rc.controller = controller;
-    sched_enqueue(controller);
+    kt_sched_enqueue(controller);
 
-    sched_schedule();
+    kt_sched_schedule();
     cpu_idle_loop();
 }

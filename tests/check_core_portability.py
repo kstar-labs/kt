@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Ensure the scheduler core does not include architecture/host interfaces."""
+"""Ensure the task/time modules do not include architecture/host interfaces."""
 
 from pathlib import Path
 import re
@@ -10,27 +10,27 @@ ROOT = Path(__file__).resolve().parent.parent
 # Portable module headers. include/cpu.h is the x86_64 host-compatibility
 # wrapper and is intentionally excluded from this scan.
 MODULE_HEADERS = [
-    "include/atomic.h",
-    "include/hrtimer.h",
-    "include/kernel_cpu.h",
-    "include/kernel_port.h",
+    "include/kt/atomic.h",
+    "include/kt/hrtimer.h",
+    "include/kt/kernel_cpu.h",
+    "include/kt/kernel_port.h",
     "include/latency.h",
-    "include/list.h",
-    "include/mutex.h",
+    "include/kt/list.h",
+    "include/kt/mutex.h",
     "include/panic.h",
-    "include/preempt.h",
-    "include/rt_mutex.h",
-    "include/sched.h",
-    "include/sched_class.h",
-    "include/sched_prio.h",
-    "include/spinlock.h",
-    "include/task.h",
-    "include/task_ext.h",
-    "include/time.h",
-    "include/time_port.h",
-    "include/timer.h",
-    "include/types.h",
-    "include/waitqueue.h",
+    "include/kt/preempt.h",
+    "include/kt/rt_mutex.h",
+    "include/kt/sched.h",
+    "include/kt/sched_class.h",
+    "include/kt/sched_prio.h",
+    "include/kt/spinlock.h",
+    "include/kt/task.h",
+    "include/kt/task_ext.h",
+    "include/kt/time.h",
+    "include/kt/time_port.h",
+    "include/kt/timer.h",
+    "include/kt/types.h",
+    "include/kt/waitqueue.h",
 ]
 
 # The core may only use its port interface, never these direct host/arch

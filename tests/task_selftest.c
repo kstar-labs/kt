@@ -5,17 +5,17 @@
 #include "console.h"
 #include "cpu.h"
 #include "panic.h"
-#include "task.h"
-#include "types.h"
+#include "kt/task.h"
+#include "kt/types.h"
 
 #define TASK_SWITCH_ROUNDS 20U
 #define TASK_A_PATTERN     0xA5A5A5A5A5A5A5A5ULL
 #define TASK_B_PATTERN     0x5A5A5A5A5A5A5A5AULL
 
 struct switch_test_ctx {
-    struct task *boot;
-    struct task *a;
-    struct task *b;
+    struct kt_task *boot;
+    struct kt_task *a;
+    struct kt_task *b;
     uint32_t switches;
     uint32_t callee_checks;
 };
@@ -23,7 +23,7 @@ struct switch_test_ctx {
 static struct switch_test_ctx test_ctx;
 
 static void switch_task_body(struct switch_test_ctx *ctx,
-                             struct task *self, struct task *other,
+                             struct kt_task *self, struct kt_task *other,
                              uint64_t pattern)
 {
     for (;;) {
@@ -36,7 +36,7 @@ static void switch_task_body(struct switch_test_ctx *ctx,
         ctx->callee_checks++;
         ctx->switches++;
         if (ctx->switches >= TASK_SWITCH_ROUNDS)
-            task_switch(self, ctx->boot);
+            kt_task_switch(self, ctx->boot);
     }
 }
 
@@ -60,32 +60,32 @@ static void task_b_entry(void *arg)
 
 void selftest_phase2(void)
 {
-    struct task *a;
-    struct task *b;
+    struct kt_task *a;
+    struct kt_task *b;
 
-    if (CONFIG_SMP_CPUS != 1U)
+    if (KT_CONFIG_SMP_CPUS != 1U)
         panic("task-switch selftest requires SMP=1");
 
     if (arch_irq_enabled())
         panic("task-switch selftest requires interrupts disabled");
 
-    task_init_boot();
+    kt_task_init_boot();
 
-    test_ctx.boot = &task_boot;
+    test_ctx.boot = &kt_task_boot;
     test_ctx.a = NULL;
     test_ctx.b = NULL;
     test_ctx.switches = 0U;
     test_ctx.callee_checks = 0U;
 
-    a = task_create(task_a_entry, &test_ctx, "task-a");
-    b = task_create(task_b_entry, &test_ctx, "task-b");
+    a = kt_task_create(task_a_entry, &test_ctx, "task-a");
+    b = kt_task_create(task_b_entry, &test_ctx, "task-b");
     if (a == NULL || b == NULL)
         panic("task pool exhausted");
 
     test_ctx.a = a;
     test_ctx.b = b;
 
-    task_switch(&task_boot, a);
+    kt_task_switch(&kt_task_boot, a);
 
     if (arch_irq_enabled())
         panic("task switch enabled interrupts");
@@ -95,16 +95,16 @@ void selftest_phase2(void)
         panic("task switch rounds incomplete: switches=%u checks=%u",
               test_ctx.switches, test_ctx.callee_checks);
 
-    if (task_boot.state != TASK_STATE_RUNNING)
+    if (kt_task_boot.state != KT_TASK_STATE_RUNNING)
         panic("boot task is not RUNNING after switch-back");
-    if (a->state != TASK_STATE_READY || b->state != TASK_STATE_READY)
+    if (a->state != KT_TASK_STATE_READY || b->state != KT_TASK_STATE_READY)
         panic("task states are not READY after switch-back");
 
-    if (!task_check_canary(&task_boot))
+    if (!kt_task_check_canary(&kt_task_boot))
         panic("boot stack canary corrupted");
-    if (!task_check_canary(a))
+    if (!kt_task_check_canary(a))
         panic("task-a stack canary corrupted");
-    if (!task_check_canary(b))
+    if (!kt_task_check_canary(b))
         panic("task-b stack canary corrupted");
 
     console_printf("task: switches=%u callee_checks=%u\n",

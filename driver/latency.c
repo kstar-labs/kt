@@ -1,9 +1,9 @@
 #include "latency.h"
 
 #include "cpu.h"
-#include "task.h"
-#include "time.h"
-#include "types.h"
+#include "kt/task.h"
+#include "kt/time.h"
+#include "kt/types.h"
 
 static inline struct latency_stats *latency_stats_current(void)
 {
@@ -22,18 +22,18 @@ const struct latency_stats *latency_current_stats(void)
     return latency_stats_current();
 }
 
-void latency_mark_wake(struct task *task)
+void latency_mark_wake(struct kt_task *task)
 {
     uint64_t now;
 
     if (task == NULL)
         return;
-    now = time_now_ns();
+    now = kt_time_now_ns();
     if (now != 0U)
         task->timing.wake_ns = now;
 }
 
-void latency_mark_run(struct task *task, uint64_t now_ns)
+void latency_mark_run(struct kt_task *task, uint64_t now_ns)
 {
     struct latency_stats *stats;
     uint64_t delta;

@@ -3,15 +3,15 @@
 #include "multiboot.h"
 #include "panic.h"
 #include "platform.h"
-#include "sched.h"
+#include "kt/sched.h"
 #include "selftest.h"
 #include "string.h"
-#include "task.h"
-#include "timer.h"
+#include "kt/task.h"
+#include "kt/timer.h"
 #include "trap.h"
-#include "types.h"
+#include "kt/types.h"
 
-NORETURN void kernel_main(uint32_t magic, uint32_t info_phys)
+KT_NORETURN void kernel_main(uint32_t magic, uint32_t info_phys)
 {
     const struct multiboot_info *mbi;
     const char *cmdline = "";
@@ -94,51 +94,51 @@ NORETURN void kernel_main(uint32_t magic, uint32_t info_phys)
         str_contains(cmdline, "selftest=balance") && !balance_stress_selftest;
 
     /* 阶段 2/3/4/5/6 与 fair 自测刻意限定为单 CPU。 */
-    if (phase2_selftest && CONFIG_SMP_CPUS != 1U)
+    if (phase2_selftest && KT_CONFIG_SMP_CPUS != 1U)
         panic("task-switch selftest requires SMP=1");
-    if (phase3_selftest && CONFIG_SMP_CPUS != 1U)
+    if (phase3_selftest && KT_CONFIG_SMP_CPUS != 1U)
         panic("sched selftest requires SMP=1");
-    if (phase4_selftest && CONFIG_SMP_CPUS != 1U)
+    if (phase4_selftest && KT_CONFIG_SMP_CPUS != 1U)
         panic("preempt selftest requires SMP=1");
-    if (phase5_selftest && CONFIG_SMP_CPUS != 1U)
+    if (phase5_selftest && KT_CONFIG_SMP_CPUS != 1U)
         panic("lock selftest requires SMP=1");
-    if (phase6_selftest && CONFIG_SMP_CPUS != 1U)
+    if (phase6_selftest && KT_CONFIG_SMP_CPUS != 1U)
         panic("wait selftest requires SMP=1");
-    if (smp_selftest && CONFIG_SMP_CPUS < 2U)
+    if (smp_selftest && KT_CONFIG_SMP_CPUS < 2U)
         panic("smp selftest requires SMP>=2");
-    if (fair_selftest && CONFIG_SMP_CPUS != 1U)
+    if (fair_selftest && KT_CONFIG_SMP_CPUS != 1U)
         panic("fair selftest requires SMP=1");
-    if (rt_order_selftest && CONFIG_SMP_CPUS != 1U)
+    if (rt_order_selftest && KT_CONFIG_SMP_CPUS != 1U)
         panic("rt-order selftest requires SMP=1");
-    if (rt_mutex_selftest && CONFIG_SMP_CPUS != 1U)
+    if (rt_mutex_selftest && KT_CONFIG_SMP_CPUS != 1U)
         panic("rt-mutex selftest requires SMP=1");
-    if (rt_wake_selftest && CONFIG_SMP_CPUS != 1U)
+    if (rt_wake_selftest && KT_CONFIG_SMP_CPUS != 1U)
         panic("rt-wake selftest requires SMP=1");
-    if (rt_mutex_smp_selftest && CONFIG_SMP_CPUS < 3U)
+    if (rt_mutex_smp_selftest && KT_CONFIG_SMP_CPUS < 3U)
         panic("rt-mutex-smp selftest requires SMP>=3");
-    if (affinity_selftest && CONFIG_SMP_CPUS < 2U)
+    if (affinity_selftest && KT_CONFIG_SMP_CPUS < 2U)
         panic("affinity selftest requires SMP>=2");
-    if (review_affinity_selftest && CONFIG_SMP_CPUS < 2U)
+    if (review_affinity_selftest && KT_CONFIG_SMP_CPUS < 2U)
         panic("review-affinity selftest requires SMP>=2");
-    if (review_wait_selftest && CONFIG_SMP_CPUS != 1U)
+    if (review_wait_selftest && KT_CONFIG_SMP_CPUS != 1U)
         panic("review-wait selftest requires SMP=1");
-    if (review_timebase_selftest && CONFIG_SMP_CPUS != 1U)
+    if (review_timebase_selftest && KT_CONFIG_SMP_CPUS != 1U)
         panic("review-timebase selftest requires SMP=1");
-    if (review_lifecycle_selftest && CONFIG_SMP_CPUS < 4U)
+    if (review_lifecycle_selftest && KT_CONFIG_SMP_CPUS < 4U)
         panic("review-lifecycle selftest requires SMP>=4");
-    if (review_fair_selftest && CONFIG_SMP_CPUS != 1U)
+    if (review_fair_selftest && KT_CONFIG_SMP_CPUS != 1U)
         panic("review-fair selftest requires SMP=1");
-    if (review_rt_selftest && CONFIG_SMP_CPUS != 1U)
+    if (review_rt_selftest && KT_CONFIG_SMP_CPUS != 1U)
         panic("review-rt selftest requires SMP=1");
-    if (review_races_selftest && CONFIG_SMP_CPUS < 4U)
+    if (review_races_selftest && KT_CONFIG_SMP_CPUS < 4U)
         panic("review-races selftest requires SMP>=4");
-    if (review_core_selftest && CONFIG_SMP_CPUS != 1U)
+    if (review_core_selftest && KT_CONFIG_SMP_CPUS != 1U)
         panic("review-core selftest requires SMP=1");
-    if (review_units_selftest && CONFIG_SMP_CPUS != 1U)
+    if (review_units_selftest && KT_CONFIG_SMP_CPUS != 1U)
         panic("review-units selftest requires SMP=1");
-    if (balance_selftest && CONFIG_SMP_CPUS != 4U)
+    if (balance_selftest && KT_CONFIG_SMP_CPUS != 4U)
         panic("balance selftest requires SMP=4");
-    if (balance_stress_selftest && CONFIG_SMP_CPUS < 4U)
+    if (balance_stress_selftest && KT_CONFIG_SMP_CPUS < 4U)
         panic("balance-stress selftest requires SMP>=4");
 
     /*
@@ -261,9 +261,9 @@ NORETURN void kernel_main(uint32_t magic, uint32_t info_phys)
      * 占有 CPU。AP 已经在 cpu_ap_entry() 中拥有各自的调度器、
      * AP idle 任务和 LAPIC 定时器。
      */
-    task_init_boot();
-    sched_init(&task_boot);
-    timer_start();
+    kt_task_init_boot();
+    kt_sched_init(&kt_task_boot);
+    kt_timer_start();
     console_write("idle: no selftest requested; entering idle loop\n");
     cpu_idle_loop();
 }

@@ -2,12 +2,12 @@
 #define TASK_LAB_ARCH_X86_64_CPU_H
 
 #include "arch/x86_64/msr.h"
-#include "types.h"
+#include "kt/types.h"
 
-struct cpu;
+struct kt_cpu;
 
 /*
- * per-CPU 基址：IA32_GS_BASE 指向当前的 struct cpu。该结构体的第一个
+ * per-CPU 基址：IA32_GS_BASE 指向当前的 struct kt_cpu。该结构体的第一个
  * 字段是指向自身的指针（见 include/cpu.h），因此 this_cpu() 只需一次
  * GS 相对加载就能恢复该指针。
  */
@@ -16,9 +16,9 @@ static inline void arch_set_gs_base(uintptr_t base)
     msr_write(MSR_IA32_GS_BASE, (uint64_t)base);
 }
 
-static inline struct cpu *this_cpu(void)
+static inline struct kt_cpu *this_cpu(void)
 {
-    struct cpu *self;
+    struct kt_cpu *self;
 
     __asm__ volatile("movq %%gs:0, %0" : "=r"(self)::"memory");
     return self;

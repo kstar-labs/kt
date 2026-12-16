@@ -1,26 +1,26 @@
-#include "sched.h"
+#include "kt/sched.h"
 #include "sched_internal.h"
 
-#include "atomic.h"
-#include "hrtimer.h"
-#include "kernel_cpu.h"
-#include "kernel_port.h"
+#include "kt/atomic.h"
+#include "kt/hrtimer.h"
+#include "kt/kernel_cpu.h"
+#include "kt/kernel_port.h"
 #include "latency.h"
 #include "panic.h"
-#include "sched_class.h"
-#include "spinlock.h"
-#include "task.h"
-#include "time.h"
-#include "types.h"
+#include "kt/sched_class.h"
+#include "kt/spinlock.h"
+#include "kt/task.h"
+#include "kt/time.h"
+#include "kt/types.h"
 
 /* 阶段 8 的调度类优先级：RT > fair > idle。 */
-static const struct sched_class *const sched_classes[] = {
-    &sched_class_rt,
-    &sched_class_fair,
-    &sched_class_idle,
+static const struct kt_sched_class *const sched_classes[] = {
+    &kt_sched_class_rt,
+    &kt_sched_class_fair,
+    &kt_sched_class_idle,
 };
 
-void sched_class_enqueue_locked(struct cpu *cpu, struct task *task)
+void kt_sched_class_enqueue_locked(struct kt_cpu *cpu, struct kt_task *task)
 {
     if (cpu == NULL || task == NULL)
         panic("sched_class_enqueue: null cpu/task");
@@ -32,7 +32,7 @@ void sched_class_enqueue_locked(struct cpu *cpu, struct task *task)
         panic("sched_class_enqueue: idle task");
     if (task->sched.on_rq)
         panic("sched_class_enqueue: task %u is already on a run queue", task->id);
-    if (task->state != TASK_STATE_READY)
+    if (task->state != KT_TASK_STATE_READY)
         panic("sched_class_enqueue: task %u is not READY", task->id);
 
     task->sched.class->enqueue(cpu, task);
@@ -40,7 +40,7 @@ void sched_class_enqueue_locked(struct cpu *cpu, struct task *task)
         panic("sched_class_enqueue: class '%s' did not queue task %u", task->sched.class->name, task->id);
 }
 
-void sched_class_dequeue_locked(struct cpu *cpu, struct task *task)
+void kt_sched_class_dequeue_locked(struct kt_cpu *cpu, struct kt_task *task)
 {
     if (cpu == NULL || task == NULL)
         panic("sched_class_dequeue: null cpu/task");
@@ -54,7 +54,7 @@ void sched_class_dequeue_locked(struct cpu *cpu, struct task *task)
         panic("sched_class_dequeue: class '%s' did not dequeue task %u", task->sched.class->name, task->id);
 }
 
-void sched_lock_cpu_pair(struct cpu *a, struct cpu *b, struct sched_cpu_pair_lock *lock)
+void kt_sched_lock_cpu_pair(struct kt_cpu *a, struct kt_cpu *b, struct sched_cpu_pair_lock *lock)
 {
     if (a == NULL || b == NULL)
         panic("sched_lock_cpu_pair: null cpu");
@@ -70,18 +70,18 @@ void sched_lock_cpu_pair(struct cpu *a, struct cpu *b, struct sched_cpu_pair_loc
         lock->second = a;
     }
 
-    lock->flags = port_irq_save();
-    spin_lock(&lock->first->rq_lock);
+    lock->flags = kt_port_irq_save();
+    kt_spin_lock(&lock->first->rq_lock);
     if (lock->second != NULL)
-        spin_lock(&lock->second->rq_lock);
+        kt_spin_lock(&lock->second->rq_lock);
 }
 
-void sched_unlock_cpu_pair(struct sched_cpu_pair_lock *lock)
+void kt_sched_unlock_cpu_pair(struct sched_cpu_pair_lock *lock)
 {
     if (lock->second != NULL)
-        spin_unlock(&lock->second->rq_lock);
-    spin_unlock(&lock->first->rq_lock);
-    port_irq_restore(lock->flags);
+        kt_spin_unlock(&lock->second->rq_lock);
+    kt_spin_unlock(&lock->first->rq_lock);
+    kt_port_irq_restore(lock->flags);
 }
 
 /*
@@ -90,31 +90,31 @@ void sched_unlock_cpu_pair(struct sched_cpu_pair_lock *lock)
  * 该辅助函数会重试，直到它锁定的 CPU 仍是任务记录的 CPU。成功时中断
  * 保持关闭；*flags 保存恢复所需的状态。
  */
-static struct cpu *sched_lock_task_cpu(struct task *task, uint64_t *flags)
+static struct kt_cpu *sched_lock_task_cpu(struct kt_task *task, uint64_t *flags)
 {
     for (;;) {
         uint32_t index = task->cpu.affinity;
-        struct cpu *cpu;
+        struct kt_cpu *cpu;
 
-        if (index >= CONFIG_SMP_CPUS)
+        if (index >= KT_CONFIG_SMP_CPUS)
             return NULL;
-        cpu = &cpus[index];
+        cpu = &kt_cpus[index];
         if (cpu->idle_task == NULL || !cpu->online)
             return NULL;
 
-        *flags = port_irq_save();
-        spin_lock(&cpu->rq_lock);
+        *flags = kt_port_irq_save();
+        kt_spin_lock(&cpu->rq_lock);
         if (task->cpu.affinity == index)
             return cpu;
-        spin_unlock(&cpu->rq_lock);
-        port_irq_restore(*flags);
+        kt_spin_unlock(&cpu->rq_lock);
+        kt_port_irq_restore(*flags);
     }
 }
 
-static struct task *sched_pick_next_locked(struct cpu *cpu)
+static struct kt_task *sched_pick_next_locked(struct kt_cpu *cpu)
 {
-    for (uint32_t i = 0U; i < ARRAY_SIZE(sched_classes); i++) {
-        struct task *task = sched_classes[i]->pick_next(cpu);
+    for (uint32_t i = 0U; i < KT_ARRAY_SIZE(sched_classes); i++) {
+        struct kt_task *task = sched_classes[i]->pick_next(cpu);
 
         if (task != NULL)
             return task;
@@ -123,23 +123,23 @@ static struct task *sched_pick_next_locked(struct cpu *cpu)
     return NULL;
 }
 
-void sched_kick_cpu(struct cpu *cpu)
+void kt_sched_kick_cpu(struct kt_cpu *cpu)
 {
-    if (cpu == port_this_cpu())
+    if (cpu == kt_port_this_cpu())
         return;
     if (!cpu->online)
         return;
-    port_send_resched_ipi(cpu->cpu_index);
+    kt_port_send_resched_ipi(cpu->cpu_index);
 }
 
 /* 让本地 CPU 在当前临界区结束后接受一次重调度 trap。 */
 static void sched_kick_self(void)
 {
-    struct cpu *cpu = port_this_cpu();
+    struct kt_cpu *cpu = kt_port_this_cpu();
 
-    if (port_in_irq_context() || !cpu->online || cpu->idle_task == NULL)
+    if (kt_port_in_irq_context() || !cpu->online || cpu->idle_task == NULL)
         return;
-    port_send_resched_ipi(cpu->cpu_index);
+    kt_port_send_resched_ipi(cpu->cpu_index);
 }
 
 /*
@@ -148,19 +148,19 @@ static void sched_kick_self(void)
  * 更高 RT 优先级会抢占更低 RT 优先级。fair 任务的唤醒仍须等待 tick 或
  * trap 返回的调度点。
  */
-static bool sched_ready_preempts_current_locked(struct cpu *cpu, struct task *task)
+static bool sched_ready_preempts_current_locked(struct kt_cpu *cpu, struct kt_task *task)
 {
-    struct task *cur = cpu->current;
+    struct kt_task *cur = cpu->current;
 
-    if (task == NULL || task->state != TASK_STATE_READY || !task->sched.on_rq)
+    if (task == NULL || task->state != KT_TASK_STATE_READY || !task->sched.on_rq)
         return false;
     if (cur == NULL || cur == cpu->idle_task)
         return true;
-    if (!task_sched_is_rt(task))
+    if (!kt_task_sched_is_rt(task))
         return false;
 
     /*
-     * sched_schedule() 会在 rq_lock 下清除 on_cpu/switching_out 状态，
+     * kt_sched_schedule() 会在 rq_lock 下清除 on_cpu/switching_out 状态，
      * 然后在释放锁之后才发布 cpu->current = next。并发发生的 PI 提升可能
      * 在这个窗口内仍将即将切出的任务视为 current。这里保守地把这个过期的
      * current 当作可被 RT 任务抢占；如果此处漏发 IPI，刚刚被提升的持有者
@@ -168,50 +168,50 @@ static bool sched_ready_preempts_current_locked(struct cpu *cpu, struct task *ta
      */
     if (!cur->cpu.on_cpu || cur->cpu.switching_out)
         return true;
-    if (!task_sched_is_rt(cur))
+    if (!kt_task_sched_is_rt(cur))
         return true;
-    return task_effective_rt_prio(task) > task_effective_rt_prio(cur);
+    return kt_task_effective_rt_prio(task) > kt_task_effective_rt_prio(cur);
 }
 
-static void sched_detach_sleep_locked(struct cpu *cpu, struct task *task)
+static void sched_detach_sleep_locked(struct kt_cpu *cpu, struct kt_task *task)
 {
     if (!task->wait.timed)
         return;
-    if (!list_contains(&cpu->sleepq, &task->links.sleep))
+    if (!kt_list_contains(&cpu->sleepq, &task->links.sleep))
         panic("sched: task %u timeout not in cpu %u sleepq", task->id, cpu->cpu_index);
 
-    list_delete(&cpu->sleepq, &task->links.sleep);
+    kt_list_delete(&cpu->sleepq, &task->links.sleep);
     task->wait.timed = false;
     task->wait.deadline_ticks = 0U;
 }
 
-void sched_init(struct task *idle_task)
+void kt_sched_init(struct kt_task *idle_task)
 {
-    struct cpu *cpu = port_this_cpu();
+    struct kt_cpu *cpu = kt_port_this_cpu();
 
-    if (port_irq_enabled())
+    if (kt_port_irq_enabled())
         panic("sched_init: interrupts must be disabled");
     if (idle_task == NULL)
         panic("sched_init: null idle task");
     if (cpu->current != NULL || cpu->idle_task != NULL)
         panic("sched_init: scheduler already initialized on cpu %u", cpu->cpu_index);
-    if (idle_task->state != TASK_STATE_RUNNING)
+    if (idle_task->state != KT_TASK_STATE_RUNNING)
         panic("sched_init: idle task %u is not RUNNING", idle_task->id);
     if (idle_task->cpu.affinity != cpu->cpu_index)
         panic("sched_init: idle task affinity %u != cpu %u", idle_task->cpu.affinity, cpu->cpu_index);
-    if (idle_task->sched.class != &sched_class_idle)
+    if (idle_task->sched.class != &kt_sched_class_idle)
         panic("sched_init: idle task %u is not in the idle class", idle_task->id);
 
     if (cpu->finish_task != NULL || cpu->next_task != NULL)
         panic("sched_init: stale switch state on cpu %u", cpu->cpu_index);
 
-    spinlock_init(&cpu->rq_lock);
-    list_init(&cpu->runq);
-    for (uint32_t p = 0U; p < SCHED_RT_PRIO_LEVELS; p++)
-        list_init(&cpu->rt_queue[p]);
-    for (uint32_t w = 0U; w < ARRAY_SIZE(cpu->rt_bitmap); w++)
+    kt_spinlock_init(&cpu->rq_lock);
+    kt_list_init(&cpu->runq);
+    for (uint32_t p = 0U; p < KT_SCHED_RT_PRIO_LEVELS; p++)
+        kt_list_init(&cpu->rt_queue[p]);
+    for (uint32_t w = 0U; w < KT_ARRAY_SIZE(cpu->rt_bitmap); w++)
         cpu->rt_bitmap[w] = 0U;
-    list_init(&cpu->sleepq);
+    kt_list_init(&cpu->sleepq);
     cpu->current = idle_task;
     cpu->idle_task = idle_task;
     cpu->finish_task = NULL;
@@ -221,35 +221,35 @@ void sched_init(struct task *idle_task)
     idle_task->cpu.wake_pending = false;
 }
 
-struct task *sched_current(void)
+struct kt_task *kt_sched_current(void)
 {
-    /* 读取 port_this_cpu() 与 current 之间不能留下被抢占并迁移的窗口。 */
-    uint64_t flags = port_irq_save();
-    struct task *cur = port_this_cpu()->current;
+    /* 读取 kt_port_this_cpu() 与 current 之间不能留下被抢占并迁移的窗口。 */
+    uint64_t flags = kt_port_irq_save();
+    struct kt_task *cur = kt_port_this_cpu()->current;
 
-    port_irq_restore(flags);
+    kt_port_irq_restore(flags);
     return cur;
 }
 
-void sched_finish_switch(void)
+void kt_sched_finish_switch(void)
 {
-    struct cpu *cpu = port_this_cpu();
-    struct task *prev = cpu->finish_task;
+    struct kt_cpu *cpu = kt_port_this_cpu();
+    struct kt_task *prev = cpu->finish_task;
     uint64_t flags;
     bool dead;
 
     if (prev == NULL)
         return;
 
-    flags = port_irq_save();
-    spin_lock(&cpu->rq_lock);
+    flags = kt_port_irq_save();
+    kt_spin_lock(&cpu->rq_lock);
     if (cpu->finish_task != prev || !prev->cpu.switching_out || prev->cpu.affinity != cpu->cpu_index)
         panic("sched_finish_switch: corrupt switch state on cpu %u", cpu->cpu_index);
-    dead = prev->state == TASK_STATE_DEAD;
+    dead = prev->state == KT_TASK_STATE_DEAD;
     prev->cpu.switching_out = false;
     cpu->finish_task = NULL;
     cpu->next_task = NULL;
-    spin_unlock(&cpu->rq_lock);
+    kt_spin_unlock(&cpu->rq_lock);
 
     /*
      * DEAD 任务的栈/槽位只能在此签收之后复用。此时 next 任务已经在执行，
@@ -257,14 +257,14 @@ void sched_finish_switch(void)
      * 上面释放，而 join 等待队列锁是外层的条件锁（锁序为 condition -> rq）。
      */
     if (dead)
-        task_exit_ready(prev);
-    port_irq_restore(flags);
+        kt_task_exit_ready(prev);
+    kt_port_irq_restore(flags);
 }
 
-void sched_enqueue(struct task *task)
+void kt_sched_enqueue(struct kt_task *task)
 {
-    struct cpu *source;
-    struct cpu *target;
+    struct kt_cpu *source;
+    struct kt_cpu *target;
     struct sched_cpu_pair_lock pair;
     uint32_t source_cpu;
     uint32_t target_cpu;
@@ -273,78 +273,78 @@ void sched_enqueue(struct task *task)
 
     if (task == NULL)
         panic("sched_enqueue: null task");
-    if (task->cpu.affinity >= CONFIG_SMP_CPUS)
+    if (task->cpu.affinity >= KT_CONFIG_SMP_CPUS)
         panic("sched_enqueue: task %u invalid affinity %u", task->id, task->cpu.affinity);
     if (task->cpu.on_cpu)
         panic("sched_enqueue: task %u is still on_cpu", task->id);
-    if (task->state != TASK_STATE_READY)
+    if (task->state != KT_TASK_STATE_READY)
         panic("sched_enqueue: task %u is not READY", task->id);
     if (task->sched.on_rq)
         panic("sched_enqueue: task %u is already queued", task->id);
 
     /*
-     * 处于 READY 但尚未入队的任务，可能被并发的 task_set_affinity()/
-     * sched_set_pi_boost() 重新配置（例如任务刚创建、其指针已被共享）。
+     * 处于 READY 但尚未入队的任务，可能被并发的 kt_task_set_affinity()/
+     * kt_sched_set_pi_boost() 重新配置（例如任务刚创建、其指针已被共享）。
      * 在最终校验期间同时持有该任务记录的源 rq 和选定的目标 rq；如果源
      * CPU/亲和性或 pin/RT 策略发生变化，则重试。
      */
     for (;;) {
         source_cpu = task->cpu.affinity;
-        if (source_cpu >= CONFIG_SMP_CPUS)
+        if (source_cpu >= KT_CONFIG_SMP_CPUS)
             panic("sched_enqueue: task %u invalid affinity %u", task->id, source_cpu);
-        source = &cpus[source_cpu];
+        source = &kt_cpus[source_cpu];
         if (source->idle_task == NULL)
             panic("sched_enqueue: source cpu %u scheduler not initialized", source_cpu);
         if (!source->online)
             panic("sched_enqueue: source cpu %u is offline", source_cpu);
 
-        target_cpu = task->cpu.pinned ? source_cpu : sched_choose_cpu_unpinned();
-        if (task_sched_is_rt(task))
+        target_cpu = task->cpu.pinned ? source_cpu : kt_sched_choose_cpu_unpinned();
+        if (kt_task_sched_is_rt(task))
             target_cpu = task->cpu.affinity;
-        if (target_cpu >= CONFIG_SMP_CPUS)
+        if (target_cpu >= KT_CONFIG_SMP_CPUS)
             panic("sched_enqueue: invalid target cpu %u", target_cpu);
-        target = &cpus[target_cpu];
+        target = &kt_cpus[target_cpu];
         if (target->idle_task == NULL)
             panic("sched_enqueue: cpu %u scheduler not initialized", target->cpu_index);
         if (!target->online)
             panic("sched_enqueue: cpu %u is offline", target->cpu_index);
 
-        sched_lock_cpu_pair(source, target, &pair);
+        kt_sched_lock_cpu_pair(source, target, &pair);
 
         if (task->cpu.affinity != source_cpu) {
-            sched_unlock_cpu_pair(&pair);
+            kt_sched_unlock_cpu_pair(&pair);
             continue;
         }
         if (task->cpu.on_cpu)
             panic("sched_enqueue: task %u is still on_cpu", task->id);
-        if (task->state != TASK_STATE_READY)
+        if (task->state != KT_TASK_STATE_READY)
             panic("sched_enqueue: task %u is not READY", task->id);
         if (task->sched.on_rq)
             panic("sched_enqueue: task %u is already queued", task->id);
 
-        if ((task->cpu.pinned || task_sched_is_rt(task)) && task->cpu.affinity != target_cpu) {
-            sched_unlock_cpu_pair(&pair);
+        if ((task->cpu.pinned || kt_task_sched_is_rt(task)) && task->cpu.affinity != target_cpu) {
+            kt_sched_unlock_cpu_pair(&pair);
             continue;
         }
         if (task == target->current)
             panic("sched_enqueue: cannot queue current task %u", task->id);
 
         task->cpu.affinity = target_cpu;
-        sched_class_enqueue_locked(target, task);
-        atomic_store_release_u32(&target->need_resched, 1U);
-        kick = target != port_this_cpu();
+        kt_sched_class_enqueue_locked(target, task);
+        kt_atomic_store_release_u32(&target->need_resched, 1U);
+        kick = target != kt_port_this_cpu();
         local_preempt = !kick && sched_ready_preempts_current_locked(target, task);
-        sched_unlock_cpu_pair(&pair);
+        kt_sched_unlock_cpu_pair(&pair);
 
         if (kick)
-            sched_kick_cpu(target);
+            kt_sched_kick_cpu(target);
         else if (local_preempt)
             sched_kick_self();
         return;
     }
 }
 
-bool sched_wake_locked(struct cpu *cpu, struct task *task)
+bool kt_sched_wake_locked(struct kt_cpu *cpu, struct kt_task *task)
 {
     bool newly_woken = true;
 
@@ -352,11 +352,11 @@ bool sched_wake_locked(struct cpu *cpu, struct task *task)
         panic("sched_wake_locked: null cpu/task");
     if (task->cpu.affinity != cpu->cpu_index)
         panic("sched_wake_locked: task %u affinity mismatch", task->id);
-    if (task->state != TASK_STATE_BLOCKED)
+    if (task->state != KT_TASK_STATE_BLOCKED)
         return false;
 
     sched_detach_sleep_locked(cpu, task);
-    hrtimer_cancel_locked(cpu, task);
+    kt_hrtimer_cancel_locked(cpu, task);
 
     if (task->cpu.on_cpu) {
         if (task != cpu->current)
@@ -366,18 +366,18 @@ bool sched_wake_locked(struct cpu *cpu, struct task *task)
         task->cpu.wake_pending = true;
     } else {
         task->cpu.wake_pending = false;
-        task->state = TASK_STATE_READY;
+        task->state = KT_TASK_STATE_READY;
         latency_mark_wake(task);
-        sched_class_enqueue_locked(cpu, task);
+        kt_sched_class_enqueue_locked(cpu, task);
     }
-    atomic_store_release_u32(&cpu->need_resched, 1U);
+    kt_atomic_store_release_u32(&cpu->need_resched, 1U);
     return newly_woken;
 }
 
-bool sched_unblock(struct task *task)
+bool kt_sched_unblock(struct kt_task *task)
 {
-    struct cpu *source;
-    struct cpu *target;
+    struct kt_cpu *source;
+    struct kt_cpu *target;
     struct sched_cpu_pair_lock pair;
     uint32_t source_cpu;
     uint32_t target_cpu;
@@ -387,55 +387,55 @@ bool sched_unblock(struct task *task)
 
     if (task == NULL)
         panic("sched_unblock: null task");
-    if (task->cpu.affinity >= CONFIG_SMP_CPUS)
+    if (task->cpu.affinity >= KT_CONFIG_SMP_CPUS)
         panic("sched_unblock: task %u invalid affinity %u", task->id, task->cpu.affinity);
 
     /*
      * 调用方已经从等待结构中移除了该等待者。如果在选择唤醒目标期间，
-     * 并发的 task_set_affinity() 改变了它的 CPU，我们必须重试而不能返回：
+     * 并发的 kt_task_set_affinity() 改变了它的 CPU，我们必须重试而不能返回：
      * 之后等待队列无法重建这次待处理的唤醒。
      */
     for (;;) {
         source_cpu = task->cpu.affinity;
-        if (source_cpu >= CONFIG_SMP_CPUS)
+        if (source_cpu >= KT_CONFIG_SMP_CPUS)
             panic("sched_unblock: task %u invalid affinity %u", task->id, source_cpu);
-        source = &cpus[source_cpu];
+        source = &kt_cpus[source_cpu];
         if (source->idle_task == NULL)
             panic("sched_unblock: cpu %u scheduler not initialized", source->cpu_index);
         if (!source->online)
             panic("sched_unblock: cpu %u is offline", source->cpu_index);
 
         target_cpu = source_cpu;
-        if (!task->cpu.pinned && !task_sched_is_rt(task) && task->state == TASK_STATE_BLOCKED && !task->cpu.on_cpu &&
+        if (!task->cpu.pinned && !kt_task_sched_is_rt(task) && task->state == KT_TASK_STATE_BLOCKED && !task->cpu.on_cpu &&
             !task->cpu.switching_out && task->timing.hrtimer_deadline_ns == 0U)
-            target_cpu = sched_choose_cpu_unpinned();
-        if (target_cpu >= CONFIG_SMP_CPUS)
+            target_cpu = kt_sched_choose_cpu_unpinned();
+        if (target_cpu >= KT_CONFIG_SMP_CPUS)
             panic("sched_unblock: invalid target cpu %u", target_cpu);
-        target = &cpus[target_cpu];
+        target = &kt_cpus[target_cpu];
         if (target->idle_task == NULL)
             panic("sched_unblock: cpu %u scheduler not initialized", target->cpu_index);
         if (!target->online)
             panic("sched_unblock: cpu %u is offline", target->cpu_index);
 
-        sched_lock_cpu_pair(source, target, &pair);
+        kt_sched_lock_cpu_pair(source, target, &pair);
         if (task->cpu.affinity != source_cpu) {
-            bool still_blocked = task->state == TASK_STATE_BLOCKED;
+            bool still_blocked = task->state == KT_TASK_STATE_BLOCKED;
 
-            sched_unlock_cpu_pair(&pair);
+            kt_sched_unlock_cpu_pair(&pair);
             if (still_blocked)
                 continue;
             return false;
         }
-        if (task->state != TASK_STATE_BLOCKED) {
-            sched_unlock_cpu_pair(&pair);
+        if (task->state != KT_TASK_STATE_BLOCKED) {
+            kt_sched_unlock_cpu_pair(&pair);
             return false;
         }
         break;
     }
 
-    if (task->cpu.on_cpu || task->cpu.pinned || task_sched_is_rt(task) || task->cpu.switching_out ||
+    if (task->cpu.on_cpu || task->cpu.pinned || kt_task_sched_is_rt(task) || task->cpu.switching_out ||
         task->timing.hrtimer_deadline_ns != 0U || target == source) {
-        woke = sched_wake_locked(source, task);
+        woke = kt_sched_wake_locked(source, task);
         if (woke)
             target_cpu = source->cpu_index;
     } else {
@@ -445,32 +445,32 @@ bool sched_unblock(struct task *task)
          */
         sched_detach_sleep_locked(source, task);
         task->cpu.affinity = target_cpu;
-        woke = sched_wake_locked(target, task);
+        woke = kt_sched_wake_locked(target, task);
         if (!woke)
             panic("sched_unblock: target wake failed for task %u", task->id);
     }
 
     if (woke) {
-        if (target_cpu != port_this_cpu()->cpu_index) {
+        if (target_cpu != kt_port_this_cpu()->cpu_index) {
             kick = true;
         } else {
-            local_preempt = sched_ready_preempts_current_locked(&cpus[target_cpu], task);
+            local_preempt = sched_ready_preempts_current_locked(&kt_cpus[target_cpu], task);
         }
     }
 
-    sched_unlock_cpu_pair(&pair);
+    kt_sched_unlock_cpu_pair(&pair);
     if (kick)
-        sched_kick_cpu(&cpus[target_cpu]);
+        kt_sched_kick_cpu(&kt_cpus[target_cpu]);
     else if (local_preempt)
         sched_kick_self();
     return woke;
 }
 
-void sched_set_pi_boost(struct task *task, uint8_t priority)
+void kt_sched_set_pi_boost(struct kt_task *task, uint8_t priority)
 {
-    struct cpu *cpu;
-    const struct sched_class *old_class;
-    const struct sched_class *new_class;
+    struct kt_cpu *cpu;
+    const struct kt_sched_class *old_class;
+    const struct kt_sched_class *new_class;
     uint64_t flags;
     bool old_rt;
     bool new_rt;
@@ -483,9 +483,9 @@ void sched_set_pi_boost(struct task *task, uint8_t priority)
 
     if (task == NULL)
         panic("sched_set_pi_boost: null task");
-    if (priority > SCHED_RT_PRIO_MAX)
+    if (priority > KT_SCHED_RT_PRIO_MAX)
         panic("sched_set_pi_boost: invalid priority %u", priority);
-    if (task->sched.class == &sched_class_idle)
+    if (task->sched.class == &kt_sched_class_idle)
         panic("sched_set_pi_boost: idle task %u", task->id);
     if (task->pi.priority == priority)
         return;
@@ -494,163 +494,163 @@ void sched_set_pi_boost(struct task *task, uint8_t priority)
     if (cpu == NULL) {
         uint32_t cpu_index = task->cpu.affinity;
 
-        if (cpu_index >= CONFIG_SMP_CPUS)
+        if (cpu_index >= KT_CONFIG_SMP_CPUS)
             panic("sched_set_pi_boost: task %u invalid cpu %u", task->id, cpu_index);
         panic("sched_set_pi_boost: cpu %u is not ready", cpu_index);
     }
 
     old_class = task->sched.class;
-    old_rt = task_sched_is_rt(task);
-    old_prio = task_effective_rt_prio(task);
+    old_rt = kt_task_sched_is_rt(task);
+    old_prio = kt_task_effective_rt_prio(task);
 
-    new_rt = task->sched.policy != TASK_SCHED_NORMAL || priority != 0U;
-    new_prio = task_effective_rt_prio_with_pi(task, priority);
-    new_class = new_rt ? &sched_class_rt : &sched_class_fair;
+    new_rt = task->sched.policy != KT_TASK_SCHED_NORMAL || priority != 0U;
+    new_prio = kt_task_effective_rt_prio_with_pi(task, priority);
+    new_class = new_rt ? &kt_sched_class_rt : &kt_sched_class_fair;
     lowered = old_rt && (!new_rt || new_prio < old_prio);
     changed = old_class != new_class || (new_rt && old_prio != new_prio);
-    requeue = changed && task->state == TASK_STATE_READY && task->sched.on_rq && !task->cpu.on_cpu;
+    requeue = changed && task->state == KT_TASK_STATE_READY && task->sched.on_rq && !task->cpu.on_cpu;
 
     /*
      * 先出队再修改 pi.priority，这样旧优先级队列仍然可确定；随后更新
      * 调度类/优先级并重新入队。
      */
     if (requeue)
-        sched_class_dequeue_locked(cpu, task);
+        kt_sched_class_dequeue_locked(cpu, task);
     task->pi.priority = priority;
     task->sched.class = new_class;
-    if (task->sched.policy == TASK_SCHED_RR && task->pi.priority <= task->sched.rt_priority &&
+    if (task->sched.policy == KT_TASK_SCHED_RR && task->pi.priority <= task->sched.rt_priority &&
         task->sched.rt_slice == 0U)
-        task->sched.rt_slice = SCHED_RR_QUANTUM_TICKS;
+        task->sched.rt_slice = KT_SCHED_RR_QUANTUM_TICKS;
     if (requeue) {
         task->sched.rt_requeue_head = false;
-        sched_class_enqueue_locked(cpu, task);
+        kt_sched_class_enqueue_locked(cpu, task);
     }
 
     if (changed) {
-        if (task->state == TASK_STATE_READY)
+        if (task->state == KT_TASK_STATE_READY)
             local_kick = sched_ready_preempts_current_locked(cpu, task);
-        else if (task->state == TASK_STATE_RUNNING && lowered)
+        else if (task->state == KT_TASK_STATE_RUNNING && lowered)
             local_kick = true;
     }
     if (local_kick)
-        atomic_store_release_u32(&cpu->need_resched, 1U);
+        kt_atomic_store_release_u32(&cpu->need_resched, 1U);
 
-    spin_unlock(&cpu->rq_lock);
-    port_irq_restore(flags);
+    kt_spin_unlock(&cpu->rq_lock);
+    kt_port_irq_restore(flags);
 
     if (local_kick) {
-        if (cpu == port_this_cpu())
+        if (cpu == kt_port_this_cpu())
             sched_kick_self();
         else
-            sched_kick_cpu(cpu);
+            kt_sched_kick_cpu(cpu);
     }
 }
 
-void sched_request_resched(void)
+void kt_sched_request_resched(void)
 {
-    struct cpu *cpu = port_this_cpu();
+    struct kt_cpu *cpu = kt_port_this_cpu();
 
-    atomic_store_release_u32(&cpu->need_resched, 1U);
+    kt_atomic_store_release_u32(&cpu->need_resched, 1U);
 }
 
-bool sched_need_resched(void)
+bool kt_sched_need_resched(void)
 {
-    struct cpu *cpu = port_this_cpu();
+    struct kt_cpu *cpu = kt_port_this_cpu();
 
-    return atomic_load_acquire_u32(&cpu->need_resched) != 0U;
+    return kt_atomic_load_acquire_u32(&cpu->need_resched) != 0U;
 }
 
 /*
  * timer tick 记账。运行于 timer IRQ 上下文，且从不调度；当当前调度类
  * 需要进行重调度判断时返回 true（fair 记账、RR 时间片耗尽或 idle）。
- * sched_tick_event() 会根据返回值请求重调度。
+ * kt_sched_tick_event() 会根据返回值请求重调度。
  */
-bool sched_tick(void)
+bool kt_sched_tick(void)
 {
-    struct cpu *cpu = port_this_cpu();
-    struct task *cur;
+    struct kt_cpu *cpu = kt_port_this_cpu();
+    struct kt_task *cur;
     uint64_t flags;
     bool need = false;
 
     if (cpu->idle_task == NULL)
         return false;
 
-    flags = port_irq_save();
-    spin_lock(&cpu->rq_lock);
+    flags = kt_port_irq_save();
+    kt_spin_lock(&cpu->rq_lock);
     cur = cpu->current;
-    if (cur != NULL && cur->state == TASK_STATE_RUNNING && cur->sched.class != NULL && cur->sched.class->tick != NULL)
+    if (cur != NULL && cur->state == KT_TASK_STATE_RUNNING && cur->sched.class != NULL && cur->sched.class->tick != NULL)
         need = cur->sched.class->tick(cpu, cur);
-    spin_unlock(&cpu->rq_lock);
-    port_irq_restore(flags);
+    kt_spin_unlock(&cpu->rq_lock);
+    kt_port_irq_restore(flags);
     return need;
 }
 
-void sched_tick_event(void)
+void kt_sched_tick_event(void)
 {
-    task_sleep_tick();
-    if (sched_tick())
-        sched_request_resched();
+    kt_task_sleep_tick();
+    if (kt_sched_tick())
+        kt_sched_request_resched();
 }
 
-bool task_set_weight(struct task *task, uint32_t weight)
+bool kt_task_set_weight(struct kt_task *task, uint32_t weight)
 {
-    struct cpu *target;
+    struct kt_cpu *target;
     uint64_t flags;
 
     if (task == NULL)
         panic("task_set_weight: null task");
-    if (weight < SCHED_WEIGHT_MIN || weight > SCHED_WEIGHT_MAX)
+    if (weight < KT_SCHED_WEIGHT_MIN || weight > KT_SCHED_WEIGHT_MAX)
         panic("task_set_weight: invalid weight %u", weight);
-    if (task->state == TASK_STATE_DEAD || task->state == TASK_STATE_NEW)
+    if (task->state == KT_TASK_STATE_DEAD || task->state == KT_TASK_STATE_NEW)
         return false;
-    if (task->sched.class != &sched_class_fair)
+    if (task->sched.class != &kt_sched_class_fair)
         return false;
 
     target = sched_lock_task_cpu(task, &flags);
     if (target == NULL)
         return false;
 
-    if (task->state == TASK_STATE_DEAD || task->state == TASK_STATE_NEW || task->sched.class != &sched_class_fair) {
-        spin_unlock(&target->rq_lock);
-        port_irq_restore(flags);
+    if (task->state == KT_TASK_STATE_DEAD || task->state == KT_TASK_STATE_NEW || task->sched.class != &kt_sched_class_fair) {
+        kt_spin_unlock(&target->rq_lock);
+        kt_port_irq_restore(flags);
         return false;
     }
 
     task->sched.weight = weight;
-    spin_unlock(&target->rq_lock);
-    port_irq_restore(flags);
+    kt_spin_unlock(&target->rq_lock);
+    kt_port_irq_restore(flags);
     return true;
 }
 
-void sched_yield(void)
+void kt_sched_yield(void)
 {
-    uint64_t flags = port_irq_save();
-    struct cpu *cpu = port_this_cpu();
+    uint64_t flags = kt_port_irq_save();
+    struct kt_cpu *cpu = kt_port_this_cpu();
 
     if (cpu->current != NULL)
         cpu->current->sched.yield_requested = true;
-    sched_schedule();
-    port_irq_restore(flags);
+    kt_sched_schedule();
+    kt_port_irq_restore(flags);
 }
 
-void sched_schedule(void)
+void kt_sched_schedule(void)
 {
-    uint64_t flags = port_irq_save();
-    struct cpu *cpu = port_this_cpu();
-    struct task *prev;
-    struct task *next;
+    uint64_t flags = kt_port_irq_save();
+    struct kt_cpu *cpu = kt_port_this_cpu();
+    struct kt_task *prev;
+    struct kt_task *next;
 
-    if (port_in_irq_context())
+    if (kt_port_in_irq_context())
         panic("sched_schedule: called from IRQ context");
     if (cpu->current == NULL || cpu->idle_task == NULL)
         panic("sched_schedule: scheduler not initialized");
     if (cpu->current->preempt_count != 0U)
         panic("sched_schedule: task %u has preempt_count=%u", cpu->current->id, cpu->current->preempt_count);
 
-    spin_lock(&cpu->rq_lock);
+    kt_spin_lock(&cpu->rq_lock);
     if (cpu->finish_task != NULL)
         panic("sched_schedule: previous switch not finished");
-    atomic_store_release_u32(&cpu->need_resched, 0U);
+    kt_atomic_store_release_u32(&cpu->need_resched, 0U);
 
     prev = cpu->current;
     if (prev->cpu.switching_out)
@@ -662,7 +662,7 @@ void sched_schedule(void)
     if (prev->sched.on_rq)
         panic("sched_schedule: current task %u is on a run queue", prev->id);
 
-    if (prev->state == TASK_STATE_RUNNING) {
+    if (prev->state == KT_TASK_STATE_RUNNING) {
         bool yield = prev->sched.yield_requested;
 
         if (prev->cpu.wake_pending)
@@ -670,35 +670,35 @@ void sched_schedule(void)
         prev->sched.yield_requested = false;
         prev->sched.rt_requeue_head = false;
         if (prev != cpu->idle_task) {
-            if (prev->sched.class == &sched_class_rt) {
+            if (prev->sched.class == &kt_sched_class_rt) {
                 bool tail = yield;
 
-                if (task_rt_is_rr_effective(prev) && prev->sched.rt_slice == 0U)
+                if (kt_task_rt_is_rr_effective(prev) && prev->sched.rt_slice == 0U)
                     tail = true;
                 prev->sched.rt_requeue_head = !tail;
-            } else if (yield && prev->sched.class == &sched_class_fair) {
+            } else if (yield && prev->sched.class == &kt_sched_class_fair) {
                 /*
                  * fair_enqueue 需要区分普通重新入队和显式 yield：后者必须
                  * 排到当前其他可运行 fair 任务之后，否则低 vruntime 会让
-                 * sched_yield() 立即重新选中自己。
+                 * kt_sched_yield() 立即重新选中自己。
                  */
                 prev->sched.yield_requested = true;
             }
-            prev->state = TASK_STATE_READY;
-            sched_class_enqueue_locked(cpu, prev);
+            prev->state = KT_TASK_STATE_READY;
+            kt_sched_class_enqueue_locked(cpu, prev);
         }
-    } else if (prev->state == TASK_STATE_BLOCKED) {
+    } else if (prev->state == KT_TASK_STATE_BLOCKED) {
         prev->sched.yield_requested = false;
         prev->sched.rt_requeue_head = false;
         if (prev->cpu.wake_pending) {
             prev->cpu.wake_pending = false;
-            prev->state = TASK_STATE_READY;
-            sched_class_enqueue_locked(cpu, prev);
+            prev->state = KT_TASK_STATE_READY;
+            kt_sched_class_enqueue_locked(cpu, prev);
         }
-    } else if (prev->state == TASK_STATE_DEAD) {
+    } else if (prev->state == KT_TASK_STATE_DEAD) {
         /*
-         * task_exit() 绝不能让已死亡的任务重新变为可运行。它的栈和槽位
-         * 会一直保留，直到下一个任务在 sched_finish_switch() 中发布
+         * kt_task_exit() 绝不能让已死亡的任务重新变为可运行。它的栈和槽位
+         * 会一直保留，直到下一个任务在 kt_sched_finish_switch() 中发布
          * exit.done。
          */
         prev->sched.yield_requested = false;
@@ -709,15 +709,15 @@ void sched_schedule(void)
 
     next = sched_pick_next_locked(cpu);
     if (next == prev) {
-        if (prev->state == TASK_STATE_DEAD)
+        if (prev->state == KT_TASK_STATE_DEAD)
             panic("sched_schedule: DEAD task %u selected again", prev->id);
-        next->state = TASK_STATE_RUNNING;
-        spin_unlock(&cpu->rq_lock);
-        port_irq_restore(flags);
+        next->state = KT_TASK_STATE_RUNNING;
+        kt_spin_unlock(&cpu->rq_lock);
+        kt_port_irq_restore(flags);
         return;
     }
 
-    if (next->state != TASK_STATE_READY)
+    if (next->state != KT_TASK_STATE_READY)
         panic("sched_schedule: next task %u is not READY", next->id);
     if (next->sched.on_rq)
         panic("sched_schedule: next task %u is still queued", next->id);
@@ -727,33 +727,33 @@ void sched_schedule(void)
         panic("sched_schedule: next task %u is still on_cpu/pending", next->id);
 
     if (prev == cpu->idle_task)
-        prev->state = TASK_STATE_READY;
+        prev->state = KT_TASK_STATE_READY;
 
-    latency_mark_run(next, time_now_ns());
+    latency_mark_run(next, kt_time_now_ns());
     latency_switch();
 
     prev->cpu.switching_out = true;
     cpu->finish_task = prev;
     prev->cpu.on_cpu = false;
-    next->state = TASK_STATE_RUNNING;
+    next->state = KT_TASK_STATE_RUNNING;
     next->cpu.on_cpu = true;
     next->cpu.wake_pending = false;
     /*
-     * 在释放 rq_lock 之前登记 next。current 仍必须是 prev（spin_unlock 的
-     * preempt_enable 要递减 prev 的计数），但负载扫描需要看到这个已经出队、
+     * 在释放 rq_lock 之前登记 next。current 仍必须是 prev（kt_spin_unlock 的
+     * kt_preempt_enable 要递减 prev 的计数），但负载扫描需要看到这个已经出队、
      * 即将运行的 fair 任务；否则切换窗口里整颗 CPU 会短暂显示为空载。
      */
     cpu->next_task = next;
-    spin_unlock(&cpu->rq_lock);
+    kt_spin_unlock(&cpu->rq_lock);
     /*
-     * spin_unlock() 会为旧的 current 任务调用 preempt_enable()，因此释放锁
+     * kt_spin_unlock() 会为旧的 current 任务调用 kt_preempt_enable()，因此释放锁
      * 之前 current 指针必须仍然是 `prev`。新选中的任务已经处于
      * RUNNING/on_cpu，所以远端唤醒者在这个极短窗口内不会尝试修改它们。
      * 但另一个 READY 任务的 PI 提升仍可能观察到这个过期指针；抢占辅助
      * 函数会保守地处理正在切出的 current。
      */
     cpu->current = next;
-    task_switch_raw(prev, next);
-    sched_finish_switch();
-    port_irq_restore(flags);
+    kt_task_switch_raw(prev, next);
+    kt_sched_finish_switch();
+    kt_port_irq_restore(flags);
 }

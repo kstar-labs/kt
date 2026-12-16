@@ -1,7 +1,7 @@
 #ifndef TASK_LAB_ARCH_X86_64_IO_H
 #define TASK_LAB_ARCH_X86_64_IO_H
 
-#include "types.h"
+#include "kt/types.h"
 
 /*
  * x86 端口 I/O。手写汇编只允许出现在 arch/x86_64 下；本头文件是

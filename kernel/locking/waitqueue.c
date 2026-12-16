@@ -1,164 +1,164 @@
-#include "waitqueue.h"
+#include "kt/waitqueue.h"
 
-#include "atomic.h"
-#include "kernel_cpu.h"
-#include "kernel_port.h"
-#include "list.h"
+#include "kt/atomic.h"
+#include "kt/kernel_cpu.h"
+#include "kt/kernel_port.h"
+#include "kt/list.h"
 #include "panic.h"
-#include "sched.h"
-#include "task.h"
-#include "timer.h"
-#include "types.h"
+#include "kt/sched.h"
+#include "kt/task.h"
+#include "kt/timer.h"
+#include "kt/types.h"
 
-void wait_queue_init(wait_queue_t *wq)
+void kt_wait_queue_init(kt_wait_queue_t *wq)
 {
     if (wq == NULL)
         panic("wait_queue_init: null queue");
 
-    spinlock_init(&wq->lock);
-    list_init(&wq->waiters);
+    kt_spinlock_init(&wq->lock);
+    kt_list_init(&wq->waiters);
 }
 
-bool wait_queue_wait(wait_queue_t *wq, wait_condition_fn cond, void *arg, uint32_t timeout_ticks)
+bool kt_wait_queue_wait(kt_wait_queue_t *wq, kt_wait_condition_fn cond, void *arg, uint32_t timeout_ticks)
 {
-    struct cpu *cpu = NULL;
-    struct task *cur;
+    struct kt_cpu *cpu = NULL;
+    struct kt_task *cur;
     uint32_t deadline = 0U;
     bool timed;
     uint64_t flags;
 
     if (wq == NULL || cond == NULL)
         panic("wait_queue_wait: null queue/condition");
-    task_assert_can_block("wait_queue_wait");
+    kt_task_assert_can_block("wait_queue_wait");
 
-    cur = sched_current();
+    cur = kt_sched_current();
     timed = timeout_ticks != 0U;
     if (timed) {
-        uint64_t irq_flags = port_irq_save();
+        uint64_t irq_flags = kt_port_irq_save();
 
         /* 初始 deadline 使用当前 CPU 的 tick 域；迁移后的重基在 wq 锁内完成。 */
-        cpu = port_this_cpu();
-        deadline = timer_ticks_current() + timeout_ticks;
-        port_irq_restore(irq_flags);
+        cpu = kt_port_this_cpu();
+        deadline = kt_timer_ticks_current() + timeout_ticks;
+        kt_port_irq_restore(irq_flags);
     }
 
     for (;;) {
-        spin_lock_irqsave(&wq->lock, &flags);
+        kt_spin_lock_irqsave(&wq->lock, &flags);
 
         /*
          * 超时唤醒会保留等待者节点（tick 路径从不获取等待队列锁）；信号
          * 唤醒则会移除它。在再次检查条件之前，无条件清理任何残留节点。
          */
-        if (list_contains(&wq->waiters, &cur->links.wait))
-            list_delete(&wq->waiters, &cur->links.wait);
+        if (kt_list_contains(&wq->waiters, &cur->links.wait))
+            kt_list_delete(&wq->waiters, &cur->links.wait);
         cur->wait.queue = NULL;
 
         if (cond(arg)) {
-            spin_unlock_irqrestore(&wq->lock, flags);
+            kt_spin_unlock_irqrestore(&wq->lock, flags);
             return true;
         }
         if (timed) {
-            struct cpu *now_cpu = port_this_cpu();
+            struct kt_cpu *now_cpu = kt_port_this_cpu();
 
             /* 阻塞期间可能已被迁移；在重新入 sleepq 前把剩余时间换算到当前 CPU。 */
             if (now_cpu != cpu) {
-                uint32_t old_now = timer_ticks_of(cpu->cpu_index);
-                uint32_t remaining = timer_tick_reached(old_now, deadline) ? 0U : deadline - old_now;
+                uint32_t old_now = kt_timer_ticks_of(cpu->cpu_index);
+                uint32_t remaining = kt_timer_tick_reached(old_now, deadline) ? 0U : deadline - old_now;
 
                 cpu = now_cpu;
-                deadline = timer_ticks_current() + remaining;
+                deadline = kt_timer_ticks_current() + remaining;
             }
-            if (timer_tick_reached(timer_ticks_current(), deadline)) {
-                spin_unlock_irqrestore(&wq->lock, flags);
+            if (kt_timer_tick_reached(kt_timer_ticks_current(), deadline)) {
+                kt_spin_unlock_irqrestore(&wq->lock, flags);
                 return false;
             }
         }
-        if (cur->state != TASK_STATE_RUNNING)
+        if (cur->state != KT_TASK_STATE_RUNNING)
             panic("wait_queue_wait: task %u is not RUNNING", cur->id);
 
-        task_prepare_block(&wq->waiters, wq, timed, deadline);
-        spin_unlock_irqrestore(&wq->lock, flags);
+        kt_task_prepare_block(&wq->waiters, wq, timed, deadline);
+        kt_spin_unlock_irqrestore(&wq->lock, flags);
 
-        task_block();
+        kt_task_block();
     }
 }
 
-void wait_queue_update(wait_queue_t *wq, wait_update_fn update, void *arg)
+void kt_wait_queue_update(kt_wait_queue_t *wq, kt_wait_update_fn update, void *arg)
 {
     uint64_t flags;
 
     if (wq == NULL)
         panic("wait_queue_update: null queue");
-    spin_lock_irqsave(&wq->lock, &flags);
+    kt_spin_lock_irqsave(&wq->lock, &flags);
     if (update != NULL)
         update(arg);
-    spin_unlock_irqrestore(&wq->lock, flags);
+    kt_spin_unlock_irqrestore(&wq->lock, flags);
 }
 
-static void wait_queue_wake_one_locked(wait_queue_t *wq)
+static void wait_queue_wake_one_locked(kt_wait_queue_t *wq)
 {
     /*
      * 超时唤醒不获取 wait 队列锁，所以已超时、已经 READY 的等待者会暂时
      * 残留节点。signal_one 不能把它的移除误算成一次有效唤醒，否则后面的
      * 真实等待者会丢失这次 signal；跳过 stale 节点直到真正唤醒一个任务。
      */
-    while (!list_is_empty(&wq->waiters)) {
-        list_node_t *node = list_delete_first(&wq->waiters);
-        struct task *waiter = list_node_parent(node, struct task, links.wait);
+    while (!kt_list_is_empty(&wq->waiters)) {
+        kt_list_node_t *node = kt_list_delete_first(&wq->waiters);
+        struct kt_task *waiter = kt_list_node_parent(node, struct kt_task, links.wait);
 
         waiter->wait.queue = NULL;
-        if (task_unblock(waiter))
+        if (kt_task_unblock(waiter))
             return;
     }
 }
 
-void wait_queue_wake_one(wait_queue_t *wq)
+void kt_wait_queue_wake_one(kt_wait_queue_t *wq)
 {
     uint64_t flags;
 
     if (wq == NULL)
         panic("wait_queue_wake_one: null queue");
-    spin_lock_irqsave(&wq->lock, &flags);
+    kt_spin_lock_irqsave(&wq->lock, &flags);
     wait_queue_wake_one_locked(wq);
-    spin_unlock_irqrestore(&wq->lock, flags);
+    kt_spin_unlock_irqrestore(&wq->lock, flags);
 }
 
-void wait_queue_wake_all(wait_queue_t *wq)
+void kt_wait_queue_wake_all(kt_wait_queue_t *wq)
 {
     uint64_t flags;
 
     if (wq == NULL)
         panic("wait_queue_wake_all: null queue");
-    spin_lock_irqsave(&wq->lock, &flags);
-    while (!list_is_empty(&wq->waiters))
+    kt_spin_lock_irqsave(&wq->lock, &flags);
+    while (!kt_list_is_empty(&wq->waiters))
         wait_queue_wake_one_locked(wq);
-    spin_unlock_irqrestore(&wq->lock, flags);
+    kt_spin_unlock_irqrestore(&wq->lock, flags);
 }
 
-void wait_queue_signal_one(wait_queue_t *wq, wait_update_fn update, void *arg)
+void kt_wait_queue_signal_one(kt_wait_queue_t *wq, kt_wait_update_fn update, void *arg)
 {
     uint64_t flags;
 
     if (wq == NULL)
         panic("wait_queue_signal_one: null queue");
-    spin_lock_irqsave(&wq->lock, &flags);
+    kt_spin_lock_irqsave(&wq->lock, &flags);
     if (update != NULL)
         update(arg);
-    if (!list_is_empty(&wq->waiters))
+    if (!kt_list_is_empty(&wq->waiters))
         wait_queue_wake_one_locked(wq);
-    spin_unlock_irqrestore(&wq->lock, flags);
+    kt_spin_unlock_irqrestore(&wq->lock, flags);
 }
 
-void wait_queue_signal_all(wait_queue_t *wq, wait_update_fn update, void *arg)
+void kt_wait_queue_signal_all(kt_wait_queue_t *wq, kt_wait_update_fn update, void *arg)
 {
     uint64_t flags;
 
     if (wq == NULL)
         panic("wait_queue_signal_all: null queue");
-    spin_lock_irqsave(&wq->lock, &flags);
+    kt_spin_lock_irqsave(&wq->lock, &flags);
     if (update != NULL)
         update(arg);
-    while (!list_is_empty(&wq->waiters))
+    while (!kt_list_is_empty(&wq->waiters))
         wait_queue_wake_one_locked(wq);
-    spin_unlock_irqrestore(&wq->lock, flags);
+    kt_spin_unlock_irqrestore(&wq->lock, flags);
 }

@@ -1,7 +1,7 @@
 #ifndef TASK_LAB_DELAY_H
 #define TASK_LAB_DELAY_H
 
-#include "types.h"
+#include "kt/types.h"
 
 /*
  * 启动期的忙等延迟。它们不属于定时器中断子系统：

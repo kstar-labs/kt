@@ -1,9 +1,9 @@
 #ifndef TASK_LAB_WAIT_H
 #define TASK_LAB_WAIT_H
 
-#include "atomic.h"
+#include "kt/atomic.h"
 #include "delay.h"
-#include "types.h"
+#include "kt/types.h"
 
 /*
  * BSP 启动期等待辅助函数：采样由另一个 CPU 发布的字段，并在 timeout_ms
@@ -14,11 +14,11 @@ static inline bool wait_u32_at_least(const uint32_t *field, uint32_t target,
                                      uint32_t timeout_ms)
 {
     for (uint32_t elapsed = 0; elapsed < timeout_ms; elapsed++) {
-        if (atomic_load_acquire_u32(field) >= target)
+        if (kt_atomic_load_acquire_u32(field) >= target)
             return true;
         arch_delay_ms(1);
     }
-    return atomic_load_acquire_u32(field) >= target;
+    return kt_atomic_load_acquire_u32(field) >= target;
 }
 
 #endif /* TASK_LAB_WAIT_H */

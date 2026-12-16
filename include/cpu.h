@@ -1,7 +1,7 @@
 #ifndef TASK_LAB_CPU_H
 #define TASK_LAB_CPU_H
 
-#include "kernel_cpu.h"
+#include "kt/kernel_cpu.h"
 
 #include "arch.h"
 #include "latency.h"
@@ -32,7 +32,7 @@ struct host_cpu {
     struct latency_stats latency;
 };
 
-extern struct host_cpu host_cpus[MAX_CPUS];
+extern struct host_cpu host_cpus[KT_MAX_CPUS];
 
 /* 当前 CPU 的宿主状态；以运行时每 CPU 索引定位。 */
 static inline struct host_cpu *host_this_cpu(void)
@@ -41,7 +41,7 @@ static inline struct host_cpu *host_this_cpu(void)
 }
 
 /* 给定运行时 CPU 对象对应的宿主状态。 */
-static inline struct host_cpu *host_cpu_of(const struct cpu *cpu)
+static inline struct host_cpu *host_cpu_of(const struct kt_cpu *cpu)
 {
     return &host_cpus[cpu->cpu_index];
 }
@@ -67,13 +67,13 @@ void cpu_init_bsp(void);
  */
 void smp_set_ap_scheduler(bool enable);
 
-/* 启动 cpus[1..CONFIG_SMP_CPUS-1] 并等待每个 CPU 报告 online。 */
+/* 启动 kt_cpus[1..KT_CONFIG_SMP_CPUS-1] 并等待每个 CPU 报告 online。 */
 void smp_start_secondaries(void);
 
 /* AP 的 C 入口，由低地址 trampoline 以 AP 索引调用。 */
-NORETURN void cpu_ap_entry(uint32_t cpu_index);
+KT_NORETURN void cpu_ap_entry(uint32_t cpu_index);
 
 /* 永不返回：开启中断并在每 CPU idle 循环中等待。 */
-NORETURN void cpu_idle_loop(void);
+KT_NORETURN void cpu_idle_loop(void);
 
 #endif /* TASK_LAB_CPU_H */

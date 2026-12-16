@@ -1,74 +1,74 @@
-#include "kernel_port.h"
+#include "kt/kernel_port.h"
 
 #include "arch/x86_64/switch.h"
 #include "cpu.h"
 #include "lapic.h"
 #include "panic.h"
 #include "trap.h"
-#include "types.h"
+#include "kt/types.h"
 
 extern uint8_t boot_stack_bottom[];
 extern uint8_t boot_stack_top[];
 
-uint64_t port_irq_save(void)
+uint64_t kt_port_irq_save(void)
 {
     return arch_irq_save();
 }
 
-void port_irq_restore(uint64_t flags)
+void kt_port_irq_restore(uint64_t flags)
 {
     arch_irq_restore(flags);
 }
 
-void port_irq_enable(void)
+void kt_port_irq_enable(void)
 {
     arch_irq_enable();
 }
 
-bool port_irq_enabled(void)
+bool kt_port_irq_enabled(void)
 {
     return arch_irq_enabled();
 }
 
-bool port_irq_flags_enabled(uint64_t flags)
+bool kt_port_irq_flags_enabled(uint64_t flags)
 {
     return arch_irq_flags_enabled(flags);
 }
 
-void port_cpu_relax(void)
+void kt_port_cpu_relax(void)
 {
     arch_cpu_relax();
 }
 
-struct cpu *port_this_cpu(void)
+struct kt_cpu *kt_port_this_cpu(void)
 {
     return this_cpu();
 }
 
-bool port_in_irq_context(void)
+bool kt_port_in_irq_context(void)
 {
     return in_irq_context();
 }
 
-void port_context_switch(struct task *prev, struct task *next)
+void kt_port_context_switch(struct kt_task *prev, struct kt_task *next)
 {
     arch_context_switch(prev, next);
 }
 
-void port_task_init_context(struct task *task)
+void kt_port_task_init_context(struct kt_task *task)
 {
     arch_task_init_context(task);
 }
 
-void port_send_resched_ipi(uint32_t cpu_index)
+void kt_port_send_resched_ipi(uint32_t cpu_index)
 {
-    if (cpu_index >= CONFIG_SMP_CPUS || cpu_index >= MAX_CPUS)
+    if (cpu_index >= KT_CONFIG_SMP_CPUS || cpu_index >= KT_MAX_CPUS)
         panic("port_send_resched_ipi: invalid cpu %u", cpu_index);
 
     lapic_send_ipi(host_cpus[cpu_index].apic_id, (uint8_t)TRAP_VECTOR_RESCHED);
 }
 
-void port_boot_stack_bounds(uintptr_t *stack_low, uintptr_t *stack_high)
+void kt_port_boot_stack_bounds(uintptr_t *stack_low, uintptr_t *stack_high)
 {
     if (stack_low == NULL || stack_high == NULL)
         panic("port_boot_stack_bounds: null output");

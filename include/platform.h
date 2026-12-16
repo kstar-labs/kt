@@ -1,7 +1,7 @@
 #ifndef TASK_LAB_PLATFORM_H
 #define TASK_LAB_PLATFORM_H
 
-#include "types.h"
+#include "kt/types.h"
 
 /*
  * 机器级终止钩子。
@@ -16,7 +16,7 @@
 #define PLATFORM_EXIT_PASS 0U
 #define PLATFORM_EXIT_FAIL 1U
 
-NORETURN void platform_exit(uint32_t status);
-NORETURN void platform_halt(void);
+KT_NORETURN void platform_exit(uint32_t status);
+KT_NORETURN void platform_halt(void);
 
 #endif /* TASK_LAB_PLATFORM_H */

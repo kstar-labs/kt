@@ -17,17 +17,17 @@
 
 #ifndef __ASSEMBLER__
 
-#include "types.h"
+#include "kt/types.h"
 
 struct ap_boot_mailbox {
     uint64_t stack_top;
     uint32_t cpu_index;
-} PACKED;
+} KT_PACKED;
 
-STATIC_ASSERT(offsetof(struct ap_boot_mailbox, stack_top) ==
+KT_STATIC_ASSERT(offsetof(struct ap_boot_mailbox, stack_top) ==
                    AP_BOOT_MAILBOX_STACK_TOP_OFF,
                "mailbox stack_top offset");
-STATIC_ASSERT(offsetof(struct ap_boot_mailbox, cpu_index) ==
+KT_STATIC_ASSERT(offsetof(struct ap_boot_mailbox, cpu_index) ==
                    AP_BOOT_MAILBOX_CPU_INDEX_OFF,
                "mailbox cpu_index offset");
 

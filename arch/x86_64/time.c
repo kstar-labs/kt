@@ -1,9 +1,9 @@
-#include "time.h"
+#include "kt/time.h"
 
 #include "arch/x86_64/cpu.h"
 #include "arch/x86_64/io.h"
 #include "delay.h"
-#include "types.h"
+#include "kt/types.h"
 
 /*
  * x86_64 启动期忙等延迟。它独立于基于中断的定时器：AP 启动与 LAPIC
@@ -40,8 +40,8 @@ static void pit_wait_count(uint32_t count)
 
 void arch_delay_us(uint32_t us)
 {
-    if (time_highres_available()) {
-        uint64_t hz = time_tsc_frequency();
+    if (kt_time_highres_available()) {
+        uint64_t hz = kt_time_tsc_frequency();
         uint64_t start = arch_read_tsc();
         uint64_t delta = (hz / 1000000ULL) * (uint64_t)us +
                          ((hz % 1000000ULL) * (uint64_t)us) / 1000000ULL;

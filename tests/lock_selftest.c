@@ -1,29 +1,29 @@
 #include "selftest.h"
 
-#include "atomic.h"
+#include "kt/atomic.h"
 #include "console.h"
 #include "cpu.h"
 #include "delay.h"
 #include "lapic.h"
-#include "list.h"
+#include "kt/list.h"
 #include "panic.h"
 #include "platform.h"
-#include "preempt.h"
-#include "sched.h"
-#include "spinlock.h"
-#include "task.h"
-#include "timer.h"
+#include "kt/preempt.h"
+#include "kt/sched.h"
+#include "kt/spinlock.h"
+#include "kt/task.h"
+#include "kt/timer.h"
 #include "trap.h"
-#include "types.h"
+#include "kt/types.h"
 
 #define LOCK_TEST_TASKS       2U
 #define LOCK_TEST_HOLD_TICKS  5U
 #define LOCK_TEST_IRQSAVE_MS  10U
 
 /* IRQ flags 必须保存在调用点，而不是锁对象中。 */
-STATIC_ASSERT(sizeof(spinlock_t) == sizeof(uint32_t),
+KT_STATIC_ASSERT(sizeof(kt_spinlock_t) == sizeof(uint32_t),
                "spinlock_t must contain only the lock word");
-STATIC_ASSERT(offsetof(spinlock_t, lock) == 0,
+KT_STATIC_ASSERT(offsetof(kt_spinlock_t, lock) == 0,
                "spinlock_t lock word must be the only member");
 
 struct lock_test_ctx {
@@ -33,29 +33,29 @@ struct lock_test_ctx {
     volatile uint32_t b_hold_delta;
     volatile uint32_t b_ticks_after_hold;
     volatile uint32_t normal_hold_ticks;
-    struct task *a;
-    struct task *b;
+    struct kt_task *a;
+    struct kt_task *b;
 };
 
-static spinlock_t test_lock = SPINLOCK_INIT;
+static kt_spinlock_t test_lock = KT_SPINLOCK_INIT;
 static struct lock_test_ctx lock_ctx;
 
 static void verify_phase5(struct lock_test_ctx *ctx)
 {
-    struct cpu *cpu = this_cpu();
+    struct kt_cpu *cpu = this_cpu();
     struct host_cpu *hcpu = host_cpu_of(cpu);
-    struct task *a = ctx->a;
-    struct task *b = ctx->b;
+    struct kt_task *a = ctx->a;
+    struct kt_task *b = ctx->b;
 
     if (in_irq_context() || hcpu->irq_depth != 0U)
         panic("lock test: completion is in IRQ context");
-    if (!preemptible())
+    if (!kt_preemptible())
         panic("lock test: current task is still non-preemptible");
     if (!arch_irq_enabled())
         panic("lock test: interrupts disabled at completion");
     if (lapic_timer_masked())
         panic("lock test: LAPIC timer became masked");
-    if (timer_ticks_of(cpu->cpu_index) <= ctx->b_ticks_after_hold)
+    if (kt_timer_ticks_of(cpu->cpu_index) <= ctx->b_ticks_after_hold)
         panic("lock test: pending irqsave tick was not delivered");
     if (ctx->normal_hold_ticks < LOCK_TEST_HOLD_TICKS)
         panic("lock test: normal spinlock hold saw too few ticks");
@@ -67,48 +67,48 @@ static void verify_phase5(struct lock_test_ctx *ctx)
         panic("lock test: lock object still held");
     if (a->preempt_count != 0U || b->preempt_count != 0U)
         panic("lock test: preempt_count leaked");
-    if (cpu->current != a || sched_current() != a)
+    if (cpu->current != a || kt_sched_current() != a)
         panic("lock test: current task mismatch");
-    if (a->state != TASK_STATE_RUNNING ||
-        list_contains(&cpu->runq, &a->links.run))
+    if (a->state != KT_TASK_STATE_RUNNING ||
+        kt_list_contains(&cpu->runq, &a->links.run))
         panic("lock test: current task state is wrong");
-    if (b->state != TASK_STATE_READY ||
-        !list_contains(&cpu->runq, &b->links.run))
+    if (b->state != KT_TASK_STATE_READY ||
+        !kt_list_contains(&cpu->runq, &b->links.run))
         panic("lock test: other task is not queued");
-    if (task_boot.state != TASK_STATE_READY ||
-        list_contains(&cpu->runq, &task_boot.links.run))
+    if (kt_task_boot.state != KT_TASK_STATE_READY ||
+        kt_list_contains(&cpu->runq, &kt_task_boot.links.run))
         panic("lock test: boot/idle task state is wrong");
-    if (list_count(&cpu->runq) != 1)
+    if (kt_list_count(&cpu->runq) != 1)
         panic("lock test: runq count=%d, expected 1",
-              list_count(&cpu->runq));
+              kt_list_count(&cpu->runq));
 
-    if (!task_check_canary(&task_boot))
+    if (!kt_task_check_canary(&kt_task_boot))
         panic("lock test: boot/idle stack canary corrupted");
-    if (!task_check_canary(a) || !task_check_canary(b))
+    if (!kt_task_check_canary(a) || !kt_task_check_canary(b))
         panic("lock test: task stack canary corrupted");
 }
 
 static void lock_worker_a_entry(void *arg)
 {
     struct lock_test_ctx *ctx = arg;
-    struct cpu *cpu = this_cpu();
+    struct kt_cpu *cpu = this_cpu();
     uint32_t start;
     uint32_t before_b;
     uint32_t elapsed;
 
-    spin_lock(&test_lock);
-    if (preemptible())
+    kt_spin_lock(&test_lock);
+    if (kt_preemptible())
         panic("lock test: preemptible inside normal spinlock");
     if (!arch_irq_enabled())
         panic("lock test: normal spinlock disabled interrupts");
-    if (sched_current() != ctx->a || ctx->a->preempt_count != 1U)
+    if (kt_sched_current() != ctx->a || ctx->a->preempt_count != 1U)
         panic("lock test: normal spinlock did not disable preemption");
 
     ctx->b_go = 1U;
     before_b = ctx->b_runs;
-    start = timer_ticks_of(cpu->cpu_index);
+    start = kt_timer_ticks_of(cpu->cpu_index);
     do {
-        elapsed = timer_ticks_of(cpu->cpu_index) - start;
+        elapsed = kt_timer_ticks_of(cpu->cpu_index) - start;
         arch_cpu_relax();
     } while (elapsed < LOCK_TEST_HOLD_TICKS);
     ctx->normal_hold_ticks = elapsed;
@@ -116,7 +116,7 @@ static void lock_worker_a_entry(void *arg)
     if (ctx->b_runs != before_b)
         panic("lock test: task switched while holding normal spinlock");
 
-    spin_unlock(&test_lock);
+    kt_spin_unlock(&test_lock);
 
     /*
      * 持普通锁期间 timer 置位了 need_resched。spinlock 解锁后必须已经将
@@ -126,7 +126,7 @@ static void lock_worker_a_entry(void *arg)
         panic("lock test: preempt_enable did not schedule after unlock");
 
     while (ctx->b_irqsave_done == 0U)
-        sched_yield();
+        kt_sched_yield();
 
     verify_phase5(ctx);
 
@@ -147,7 +147,7 @@ static void lock_worker_b_entry(void *arg)
 
     for (;;) {
         if (ctx->b_go == 0U) {
-            sched_yield();
+            kt_sched_yield();
             continue;
         }
 
@@ -157,22 +157,22 @@ static void lock_worker_b_entry(void *arg)
             uint32_t after;
 
             ctx->b_runs++;
-            spin_lock_irqsave(&test_lock, &flags);
-            if (preemptible())
+            kt_spin_lock_irqsave(&test_lock, &flags);
+            if (kt_preemptible())
                 panic("lock test: preemptible inside irqsave spinlock");
             if (arch_irq_enabled())
                 panic("lock test: irqsave spinlock left IF enabled");
-            if (sched_current()->preempt_count != 1U)
+            if (kt_sched_current()->preempt_count != 1U)
                 panic("lock test: irqsave spinlock preempt_count wrong");
 
-            before = timer_ticks_current();
+            before = kt_timer_ticks_current();
             arch_delay_ms(LOCK_TEST_IRQSAVE_MS);
-            after = timer_ticks_current();
+            after = kt_timer_ticks_current();
             ctx->b_hold_delta = after - before;
             ctx->b_ticks_after_hold = after;
             ctx->b_irqsave_done = 1U;
 
-            spin_unlock_irqrestore(&test_lock, flags);
+            kt_spin_unlock_irqrestore(&test_lock, flags);
             continue;
         }
 
@@ -184,22 +184,22 @@ static void lock_worker_b_entry(void *arg)
     }
 }
 
-NORETURN void selftest_phase5(void)
+KT_NORETURN void selftest_phase5(void)
 {
     static const char *const names[LOCK_TEST_TASKS] = {
         "lock-a", "lock-b"
     };
-    struct task *a;
-    struct task *b;
+    struct kt_task *a;
+    struct kt_task *b;
 
-    if (CONFIG_SMP_CPUS != 1U)
+    if (KT_CONFIG_SMP_CPUS != 1U)
         panic("lock selftest requires SMP=1");
     if (arch_irq_enabled())
         panic("lock selftest requires a quiescent setup");
 
-    task_init_boot();
-    sched_init(&task_boot);
-    timer_start();
+    kt_task_init_boot();
+    kt_sched_init(&kt_task_boot);
+    kt_timer_start();
 
     if (lapic_timer_masked())
         panic("lock selftest: timer is masked after start");
@@ -215,8 +215,8 @@ NORETURN void selftest_phase5(void)
     lock_ctx.a = NULL;
     lock_ctx.b = NULL;
 
-    a = task_create(lock_worker_a_entry, &lock_ctx, names[0]);
-    b = task_create(lock_worker_b_entry, &lock_ctx, names[1]);
+    a = kt_task_create(lock_worker_a_entry, &lock_ctx, names[0]);
+    b = kt_task_create(lock_worker_b_entry, &lock_ctx, names[1]);
     if (a == NULL || b == NULL)
         panic("lock selftest: task pool exhausted");
     lock_ctx.a = a;
@@ -226,9 +226,9 @@ NORETURN void selftest_phase5(void)
      * B 先运行，并在等待 b_go 时主动让出；随后 A 运行并获取普通 spinlock。
      * A 解锁时，B 就是队列中的下一个任务。
      */
-    sched_enqueue(b);
-    sched_enqueue(a);
+    kt_sched_enqueue(b);
+    kt_sched_enqueue(a);
 
-    sched_schedule();
+    kt_sched_schedule();
     panic("lock selftest: control returned to idle without workers");
 }

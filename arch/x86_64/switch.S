@@ -8,7 +8,7 @@
 
 .section .text
 .code64
-.extern task_bootstrap
+.extern kt_task_bootstrap
 
 .globl arch_context_switch
 .type arch_context_switch, @function
@@ -36,7 +36,7 @@ arch_context_switch:
 /*
  * 新任务开始执行时，由 arch_context_switch 末尾的 `ret` 进入此处。
  * 构造好的栈帧让进入时 RSP 保持 16 字节对齐，并把任务指针放在
- * R12。随后通过普通 C 调用启动 task_bootstrap()。
+ * R12。随后通过普通 C 调用启动 kt_task_bootstrap()。
  */
 .globl task_entry_trampoline
 .type task_entry_trampoline, @function
@@ -46,9 +46,9 @@ task_entry_trampoline:
     ud2
 1:
     movq %r12, %rdi
-    call task_bootstrap
+    call kt_task_bootstrap
 
-    /* task_bootstrap 从不返回；执行到这里就是致命 bug。 */
+    /* kt_task_bootstrap 从不返回；执行到这里就是致命 bug。 */
 2:
     cli
     hlt
