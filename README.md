@@ -904,6 +904,13 @@ logs/                    里程碑原始测试日志快照
   `rq_lock` 前设置 `prev->cpu.switching_out`/`cpu->finish_task`，next 任务在
   `sched_finish_switch()` 签收后才允许该 READY 任务被迁移；RUNNING 任务仍不做
   远程迁移。
+- 任务可在任意两条指令之间被抢占并迁移，所以凡是读取 `this_cpu()`/`cpu->current`
+  并据此选择 `rq_lock`、sleepq、hrtimerq 或 tick 域的路径，都必须先在本地关
+  中断再取同一份 CPU/current 快照。`sched_current()`、阻塞前的上下文校验、
+  `task_exit()`、`task_block()`、tick/hrtimer 睡眠入口及唤醒清理、
+  `wait_queue_wait()` 的 timeout 初始基准与重基均遵循此规则；否则可能在两次
+  读取之间切到另一 CPU 后用旧 CPU 的 current、队列或 deadline。定时等待的
+  局部 deadline 在每次重新入 sleepq 前、持有 wq 锁时按当前 CPU 重基。
 - 中断入口只做计数/EOI、处理本 CPU sleepq 的超时、按当前类 tick 结果/事件
   设置 `need_resched` 或 panic，不在 ISR 内切换；trap 返回钩子消费 `need_resched`，
   `sched_schedule()` 拒绝 IRQ
