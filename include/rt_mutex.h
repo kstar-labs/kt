@@ -9,7 +9,7 @@ struct task;
 /*
  * 支持优先级继承的睡眠 mutex（阶段 8）。
  *
- * 所有 PI 状态由 rt_mutex.c 中的一把全局自旋锁保护。加锁顺序为 rt_mutex 全局
+ * 所有 PI 状态由 mutex_rt.c 中的一把全局自旋锁保护。加锁顺序为 rt_mutex 全局
  * PI 锁 -> rq_lock；调度器从不获取 PI 锁。任务通过 m->held_node（位于
  * task.pi.held_locks）持有 mutex，并通过 task.links.wait 最多等待一个 mutex。
  *

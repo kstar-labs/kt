@@ -95,7 +95,7 @@ C_SRCS   := \
 	kernel/preempt.c \
 	kernel/waitqueue.c \
 	kernel/mutex.c \
-	kernel/rt_mutex.c \
+	kernel/mutex_rt.c \
 	tests/selftest.c \
 	tests/task_selftest.c \
 	tests/sched_selftest.c \
