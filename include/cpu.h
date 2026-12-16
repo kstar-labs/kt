@@ -15,9 +15,9 @@
 /*
  * task-lab 参考宿主的每 CPU 状态。
  *
- * 这些字段不属于可移植的任务运行时：APIC ID、trap/IRQ 嵌套、tick/one-shot
- * 定时器硬件、诊断计数和 latency 统计由宿主内核拥有。运行时只通过
- * port_* 接口观察 IRQ 上下文、发送 IPI 等。
+ * 这些字段不属于可移植的任务运行时：APIC ID、trap/IRQ 嵌套、诊断计数和
+ * latency 统计由宿主内核拥有。时间模块的 tick/hrtimer 状态和高精度时钟、
+ * 定时器硬件分别由时间模块和 time_port 管理。
  */
 struct host_cpu {
     uint32_t apic_id;
@@ -29,9 +29,6 @@ struct host_cpu {
     uint32_t irq_depth;
     uint32_t trap_sched_count;
     uint32_t resched_ipi_count;
-    uint64_t timer_next_tick_ns;
-    uint64_t timer_armed_deadline_ns;
-    uint32_t timer_oneshot;
     struct latency_stats latency;
 };
 

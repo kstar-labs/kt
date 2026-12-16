@@ -228,7 +228,7 @@ static void smp_controller_entry(void *arg)
         bool all_ticking = true;
 
         for (uint32_t i = 0; i < CONFIG_SMP_CPUS; i++) {
-            if (atomic_load_acquire_u32(&cpus[i].timer_ticks) == 0U) {
+            if (timer_ticks_of(i) == 0U) {
                 all_ticking = false;
                 break;
             }
@@ -279,7 +279,7 @@ static void smp_controller_entry(void *arg)
         if (!atomic_load_acquire_u32(&cpus[i].online) ||
             cpus[i].idle_task == NULL)
             panic("smp: cpu %u is not ready", i);
-        if (atomic_load_acquire_u32(&cpus[i].timer_ticks) == 0U)
+        if (timer_ticks_of(i) == 0U)
             panic("smp: cpu %u timer never ticked", i);
         if (!task_check_canary(cpus[i].idle_task))
             panic("smp: cpu %u idle stack canary corrupted", i);

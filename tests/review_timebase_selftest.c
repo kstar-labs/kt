@@ -134,7 +134,7 @@ static bool rv_hrtimer_empty(void)
 
     flags = arch_irq_save();
     spin_lock(&cpus[0].rq_lock);
-    empty = list_is_empty(&cpus[0].hrtimerq);
+    empty = hrtimer_queue_empty(&cpus[0]);
     spin_unlock(&cpus[0].rq_lock);
     arch_irq_restore(flags);
     return empty;
@@ -142,7 +142,7 @@ static bool rv_hrtimer_empty(void)
 
 static bool rv_wait_hrtimer_armed(struct task *task, uint32_t timeout_ticks)
 {
-    uint32_t start = atomic_load_acquire_u32(&cpus[0].timer_ticks);
+    uint32_t start = timer_ticks_of(0);
 
     for (;;) {
         uint64_t flags = arch_irq_save();
@@ -157,7 +157,7 @@ static bool rv_wait_hrtimer_armed(struct task *task, uint32_t timeout_ticks)
 
         if (armed)
             return true;
-        now = atomic_load_acquire_u32(&cpus[0].timer_ticks);
+        now = timer_ticks_of(0);
         if (timer_tick_reached(now, start + timeout_ticks))
             return false;
         task_sleep_ticks(1U);

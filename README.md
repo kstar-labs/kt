@@ -12,10 +12,12 @@ Avatar OS task 专项学习项目：用 **x86_64 + QEMU/KVM** 做一个 kernel-o
 任务生命周期：`TASK_STATE_DEAD`、任务入口返回、`task_exit()`、`task_join()` 与
 静态槽回收（ADR 0015）。任务执行域扩展（task_ext）第一阶段骨架也已加入：
 kernel-thread 任务挂显式执行域扩展，调度属性通过 `task_attr` 与执行域创建
-分离；user thread/vCPU 域仅保留结构占位。架构无关运行时第一阶段也已落地：
+分离；user thread/vCPU 域仅保留结构占位。架构无关运行时也已落地：
 任务/调度/锁核心通过 kernel_cpu.h 和 kernel_port.h 访问宿主，不再包含 x86_64、
-trap 或 LAPIC 头；参考 port 位于 port/x86_64/。宿主硬件、异常、timer 硬件、
-诊断和 latency 状态也已从运行时 struct cpu 拆到 task-lab 的 struct host_cpu。**
+trap 或 LAPIC 头；参考 port 位于 port/x86_64/。宿主 APIC、trap/IRQ 统计、诊断和
+latency 状态在 task-lab 的 struct host_cpu 中；高精度时钟、tick/hrtimer 逻辑由
+独立 time/ 模块拥有，硬件时钟读取、one-shot 定时器编程和定时器中断入口在
+port/x86_64/time_port.c。**
 里程碑 tag：
 
 - `phase1a-1-boot-serial`：BSP 到 C、串口、测试基线；
@@ -444,13 +446,13 @@ CPU hotplug 和运行中任务迁移等后续内容尚未开始。任务退出/j
   `task_ext` 目前只有 kernel-thread 域有实际创建和生命周期实现；uthread/vcpu
   扩展只保留类型骨架，trap/VM-exit 钩子、process/VM/vCPU owner 对象及用户态
   返回路径尚未实现。
-- 调度器核心已经通过 `port_*` 与架构解耦；宿主硬件、异常、timer、诊断和
-  latency 状态在 task-lab 的 `struct host_cpu` 中。运行时 `struct cpu` 保留的
-  `self`/`cpu_index`/`online`/`need_resched`/`timer_ticks` 也已通过
-  `sched_cpu_bind()`/`sched_cpu_set_online()`/`sched_request_resched()`/
-  `sched_tick_event()` 事件接口更新，宿主不再直接写这些字段。time/hrtimer
-  后续会整理成独立时间配套模块，任务/栈/ext 暂保留静态池，公共符号命名空间
-  也待统一。porting contract 见 [docs/porting.md](docs/porting.md)。
+- 调度器核心和时间模块已经通过 `port_*`/`time_port` 与架构解耦；宿主 APIC、
+  异常、诊断和 latency 状态在 `struct host_cpu`。运行时 `struct cpu` 的
+  `self`/`cpu_index`/`online`/`need_resched` 分别由 `sched_cpu_bind()`、
+  `sched_cpu_set_online()`、`sched_request_resched()` 维护。tick 计数、虚拟定时器
+  和 hrtimer 队列由独立 `time/` 模块拥有，硬件时钟读取、one-shot 编程和定时器
+  中断入口在 `port/x86_64/time_port.c`。任务/栈/ext 暂保留静态池，公共符号
+  命名空间也待统一。porting contract 见 [docs/porting.md](docs/porting.md)。
 - 低地址 `0x7000..0x7FFF` 被 AP trampoline/mailbox 占用；未来分配器必须避开。
 - GDT/页表/IDT 目前是共享的全局结构；没有每 CPU 的 TSS 或页表。
 - 调度器当前有 RT、fair 与 idle 三个类；fair 是简化的 weight+vruntime，RT
@@ -897,9 +899,15 @@ main 上带回归验证）：
 - 新增 `include/kernel_cpu.h`：核心使用的每 CPU 调度状态；`include/cpu.h` 变成
   x86_64 宿主兼容头，负责把 `this_cpu()`、启动接口、`struct host_cpu` 和宿主
   CPU bring-up 暴露给当前集成代码与测试。
-- 宿主硬件、异常、timer 硬件、诊断和 latency 状态已从运行时 `struct cpu` 移到
-  `struct host_cpu`；宿主通过 `host_this_cpu()`/`host_cpu_of()` 访问，运行时
-  每 CPU 结构只保留调度器需要的数据。
+- 宿主 APIC、异常/IRQ 计数、诊断和 latency 状态已从运行时 `struct cpu` 移到
+  `struct host_cpu`；宿主通过 `host_this_cpu()`/`host_cpu_of()` 访问。
+- 独立时间模块位于 `time/`：`time/time.c` 负责时钟换算和回退，
+  `time/timer.c` 拥有每 CPU tick 计数、虚拟定时器和 tick/hrtimer 事件，
+  `time/hrtimer.c` 拥有每 CPU hrtimer 队列。时间状态放在
+  `time/time_internal.h` 的 `struct time_cpu`，不再寄居调度器 `struct cpu`。
+- 新增 `include/time_port.h` 与 `port/x86_64/time_port.c`：硬件时钟探测/读取、
+  one-shot/periodic 定时器编程和定时器中断入口留在 port；时间模块不包含
+  arch/trap/lapic 头。latency 观测实现移到宿主侧 `driver/latency.c`。
 - 新增 `port/x86_64/kernel_port.c`：x86_64 参考 port。上下文切换、IRQ、IPI、
   boot/idle 栈等接口都在这一个文件中适配到现有 x86_64 实现。
 - `kernel/task.c`、`kernel/task_ext.c`、`kernel/sched/*.c`、
@@ -909,8 +917,9 @@ main 上带回归验证）：
 - 新增 `kernel/kernel_cpu.c`，由运行时持有 `cpus[MAX_CPUS]` 数组；宿主通过
   `sched_cpu_bind()` 绑定运行时 CPU，再配置 `port_this_cpu()` 基址。
 - 宿主对运行时每 CPU 状态的写入统一走事件 API：`sched_cpu_bind()`、
-  `sched_cpu_set_online()`、`sched_request_resched()`、`sched_tick_event()`；
-  trap 返回路径通过 `sched_need_resched()` 查询待处理的重调度请求。
+  `sched_cpu_set_online()`、`sched_request_resched()`；trap 返回路径通过
+  `sched_need_resched()` 查询待处理的重调度请求。时间模块在真实 tick 上调用
+  `sched_tick_event()` 进入调度侧处理。
 
 完整的 port API、宿主必须交付的 tick/trap/IPI/idle 事件、当前时间/内存依赖和
 后续拆分计划见 [docs/porting.md](docs/porting.md)。
@@ -948,16 +957,16 @@ main 上带回归验证）：
 
 ```text
 TASK_LEARNING_PLAN.md    学习计划
-include/                 公共契约头（cpu/kernel_cpu/kernel_port/sched/sched_class/sched_prio/rt_mutex/task/task_ext/time/latency/list/trap/lapic/timer/preempt/spinlock/...）与 arch/x86_64/ 架构原语
+include/                 公共契约头（cpu/kernel_cpu/kernel_port/time_port/sched/sched_class/sched_prio/rt_mutex/task/task_ext/time/latency/list/trap/lapic/timer/preempt/spinlock/...）与 arch/x86_64/ 架构原语
 arch/x86_64/             启动、异常入口、AP trampoline、LAPIC、TSC/PIT 与忙等延迟、task switch、链接脚本、CPU bring-up
-port/x86_64/             参考架构端口：IRQ flags、当前 CPU、上下文切换、reschedule IPI、启动栈
-driver/                  串口与 console 驱动
+port/x86_64/             参考架构端口：IRQ flags、当前 CPU、上下文切换、reschedule IPI、启动栈；time_port.c 提供时钟/定时器硬件
+driver/                  串口、console 与 latency 观测
 init/                    内核入口与 cmdline/selftest 分派
 kernel/                  task.c、task_ext.c、kernel_cpu.c
 kernel/sched/            调度状态机、调度类、抢占控制与内部接口
 kernel/locking/          spinlock、waitqueue、mutex、mutex_rt
 lib/                     string/mem 与 panic
-time/                    时间基准、tick timer、hrtimer、延迟观测
+time/                    独立时间模块：时钟换算、tick timer、hrtimer
 tests/                   selftest 任务（task/sched/preempt/lock/wait/smp/class_coexist/fair/affinity/balance/stress/perf/rt_order/rt_wake/rt_mutex/rt_mutex_smp/task_exit/review_*）、portability 检查脚本与 QEMU harness
 docs/adr/                设计决策（0001 启动；0002 SMP；0003 console 锁时机；0004 task switch；0005 协作调度；0006 timer/抢占；0007 抢占控制/spinlock；0008 睡眠/等待队列/mutex；0009 SMP 调度基础；0010 fair 调度与 affinity；0011 迁移/负载均衡；0012 时间基准/hrtimer/观测；0013 RT 类/rt_mutex PI；0014 task 状态分组；0015 任务退出/join/槽回收）
 docs/review/             commit 审查账本（commit-audit.md）
@@ -982,13 +991,16 @@ logs/                    里程碑原始测试日志快照
   核心源码不得直接包含 arch/trap/lapic 头或直接调用架构入口。
 - 编译关闭 red zone、SSE/MMX/x87，避免内核隐式依赖 FPU/SIMD 上下文。
 - 手写汇编只在 `arch/x86_64/`；通用 C 代码不写 inline asm。
-- 每 CPU 状态分成两层：可移植运行时状态在 `struct cpu`，通过 `port_this_cpu()`
-  （参考宿主使用 GS 基址）访问；task-lab 宿主的硬件、异常、timer 硬件、诊断
-  和 latency 状态在 `struct host_cpu`，通过 `host_this_cpu()`/`host_cpu_of()`
-  访问。current/idle/各调度类队列（fair `runq` + RT per-priority 队列）、
-  `rq_lock`/sleepq、`need_resched`/`timer_ticks`/`online` 在 `struct cpu`；
-  `irq_depth`/trap/IPI 计数、timer 硬件状态和 latency 在 `struct host_cpu`；
-  `preempt_count` 必须放在 `struct task`，任务切换后跟随任务。
+- 每 CPU 状态分成三层：可移植调度运行时状态在 `struct cpu`，通过
+  `port_this_cpu()`（参考宿主使用 GS 基址）访问；参考宿主的 APIC、异常/IRQ
+  计数、诊断和 latency 状态在 `struct host_cpu`，通过
+  `host_this_cpu()`/`host_cpu_of()` 访问；时间模块的 tick 计数、虚拟定时器和
+  hrtimer 队列在 `struct time_cpu`，通过 `timer_ticks_current()`/
+  `timer_ticks_of()` 和 hrtimer 接口访问。current/idle/各调度类队列
+  （fair `runq` + RT per-priority 队列）、`rq_lock`/sleepq、
+  `need_resched`/`online` 在 `struct cpu`；`irq_depth`/trap/IPI 计数和 latency
+  在 `struct host_cpu`；`preempt_count` 必须放在 `struct task`，任务切换后
+  跟随任务。
 - 每个任务属于一个 `sched.class`（当前 RT、fair 或 idle；NORMAL 被 PI 提升时
   临时进入 RT），并有 `cpu.affinity` 与 `cpu.pinned`。`task_create()`/
   `task_create_on()` 默认 pinned；
@@ -999,7 +1011,8 @@ logs/                    里程碑原始测试日志快照
   RUNNING 任务不在队列上，idle task 永不入队；调度器只通过
   `task_switch_raw()` 切换。pinned 任务不自动迁移；unpinned 任务在创建/唤醒
   放置或 idle pull 时按负载移动。BLOCKED 的高精度睡眠任务挂在
-  `cpu.hrtimerq`；活跃 hrtimer 任务不迁移，`sched_wake_locked()` 负责取消节点。
+  时间模块的每 CPU hrtimer 队列；活跃 hrtimer 任务不迁移，
+  `sched_wake_locked()` 负责取消节点。
   任务可变状态按职责分组（见 ADR 0014 与 ADR 0015）：`cpu`（亲和/切换握手）、
   `sched`（类/队列/公平与 RT 记账）、`pi`（rt_mutex PI 图）、`wait`（等待队列/
   tick 超时）、`timing`（hrtimer 截止与观测时间戳）、`links`（run/sleep/wait/
@@ -1044,7 +1057,7 @@ logs/                    里程碑原始测试日志快照
   `sched_finish_switch()` 签收后才允许该 READY 任务被迁移；RUNNING 任务仍不做
   远程迁移。
 - 任务可在任意两条指令之间被抢占并迁移，所以凡是读取 `this_cpu()`/`cpu->current`
-  并据此选择 `rq_lock`、sleepq、hrtimerq 或 tick 域的路径，都必须先在本地关
+  并据此选择 `rq_lock`、sleepq、时间模块 hrtimer 队列或 tick 域的路径，都必须先在本地关
   中断再取同一份 CPU/current 快照。`sched_current()`、阻塞前的上下文校验、
   `task_exit()`、`task_block()`、tick/hrtimer 睡眠入口及唤醒清理、
   `wait_queue_wait()` 的 timeout 初始基准与重基均遵循此规则；否则可能在两次

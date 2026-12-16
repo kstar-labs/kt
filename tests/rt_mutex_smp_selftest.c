@@ -133,10 +133,10 @@ static bool rtms_task_is_blocked(struct task *task)
 
 static void rtms_wait_pi(struct task *task, uint32_t prio)
 {
-    uint32_t start = atomic_load_acquire_u32(&this_cpu()->timer_ticks);
+    uint32_t start = timer_ticks_current();
 
     while (rtms_get_pi(task) != prio) {
-        if (atomic_load_acquire_u32(&this_cpu()->timer_ticks) - start >
+        if (timer_ticks_current() - start >
             RTMS_TIMEOUT_TICKS)
             panic("rt-mutex-smp: owner never inherited prio %u", prio);
         arch_cpu_relax();
@@ -145,10 +145,10 @@ static void rtms_wait_pi(struct task *task, uint32_t prio)
 
 static void rtms_wait_blocked(struct task *task)
 {
-    uint32_t start = atomic_load_acquire_u32(&this_cpu()->timer_ticks);
+    uint32_t start = timer_ticks_current();
 
     while (!rtms_task_is_blocked(task)) {
-        if (atomic_load_acquire_u32(&this_cpu()->timer_ticks) - start >
+        if (timer_ticks_current() - start >
             RTMS_TIMEOUT_TICKS)
             panic("rt-mutex-smp: task %u never blocked", task->id);
         arch_cpu_relax();
@@ -157,10 +157,10 @@ static void rtms_wait_blocked(struct task *task)
 
 static void rtms_wait_medium_started(void)
 {
-    uint32_t start = atomic_load_acquire_u32(&this_cpu()->timer_ticks);
+    uint32_t start = timer_ticks_current();
 
     while (atomic_load_acquire_u32(&rtms_ctx.medium_started) == 0U) {
-        if (atomic_load_acquire_u32(&this_cpu()->timer_ticks) - start >
+        if (timer_ticks_current() - start >
             RTMS_TIMEOUT_TICKS)
             panic("rt-mutex-smp: medium never started");
         arch_cpu_relax();
@@ -251,10 +251,10 @@ static void rtms_controller_entry(void *arg)
     /* CPU2 上的 H 阻塞在 mutex 上，必须提升已阻塞的 L。 */
     sched_enqueue(ctx->h);
     {
-        uint32_t start = atomic_load_acquire_u32(&this_cpu()->timer_ticks);
+        uint32_t start = timer_ticks_current();
 
         while (atomic_load_acquire_u32(&ctx->h_attempted) == 0U) {
-            if (atomic_load_acquire_u32(&this_cpu()->timer_ticks) - start >
+            if (timer_ticks_current() - start >
                 RTMS_TIMEOUT_TICKS)
                 panic("rt-mutex-smp: H never attempted the mutex");
             arch_cpu_relax();

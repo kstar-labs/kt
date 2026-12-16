@@ -46,7 +46,7 @@ static struct phase6_ctx wait_ctx;
 
 static uint32_t read_ticks(void)
 {
-    return atomic_load_acquire_u32(&this_cpu()->timer_ticks);
+    return timer_ticks_current();
 }
 
 static bool item_ready(void *arg)

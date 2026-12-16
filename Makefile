@@ -74,6 +74,7 @@ C_SRCS   := \
 	lib/panic.c \
 	driver/serial.c \
 	driver/console.c \
+	driver/latency.c \
 	init/main.c \
 	arch/x86_64/cpu.c \
 	arch/x86_64/platform.c \
@@ -83,9 +84,9 @@ C_SRCS   := \
 	arch/x86_64/task_switch.c \
 	arch/x86_64/trap.c \
 	port/x86_64/kernel_port.c \
+	port/x86_64/time_port.c \
 	time/time.c \
 	time/hrtimer.c \
-	time/latency.c \
 	time/timer.c \
 	kernel/task.c \
 	kernel/task_ext.c \

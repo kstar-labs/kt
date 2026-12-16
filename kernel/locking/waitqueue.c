@@ -38,7 +38,7 @@ bool wait_queue_wait(wait_queue_t *wq, wait_condition_fn cond, void *arg, uint32
 
         /* 初始 deadline 使用当前 CPU 的 tick 域；迁移后的重基在 wq 锁内完成。 */
         cpu = port_this_cpu();
-        deadline = atomic_load_acquire_u32(&cpu->timer_ticks) + timeout_ticks;
+        deadline = timer_ticks_current() + timeout_ticks;
         port_irq_restore(irq_flags);
     }
 
@@ -62,13 +62,13 @@ bool wait_queue_wait(wait_queue_t *wq, wait_condition_fn cond, void *arg, uint32
 
             /* 阻塞期间可能已被迁移；在重新入 sleepq 前把剩余时间换算到当前 CPU。 */
             if (now_cpu != cpu) {
-                uint32_t old_now = atomic_load_acquire_u32(&cpu->timer_ticks);
+                uint32_t old_now = timer_ticks_of(cpu->cpu_index);
                 uint32_t remaining = timer_tick_reached(old_now, deadline) ? 0U : deadline - old_now;
 
                 cpu = now_cpu;
-                deadline = atomic_load_acquire_u32(&cpu->timer_ticks) + remaining;
+                deadline = timer_ticks_current() + remaining;
             }
-            if (timer_tick_reached(atomic_load_acquire_u32(&cpu->timer_ticks), deadline)) {
+            if (timer_tick_reached(timer_ticks_current(), deadline)) {
                 spin_unlock_irqrestore(&wq->lock, flags);
                 return false;
             }

@@ -212,7 +212,6 @@ void sched_init(struct task *idle_task)
     for (uint32_t w = 0U; w < ARRAY_SIZE(cpu->rt_bitmap); w++)
         cpu->rt_bitmap[w] = 0U;
     list_init(&cpu->sleepq);
-    list_init(&cpu->hrtimerq);
     cpu->current = idle_task;
     cpu->idle_task = idle_task;
     cpu->finish_task = NULL;
@@ -588,9 +587,6 @@ bool sched_tick(void)
 
 void sched_tick_event(void)
 {
-    struct cpu *cpu = port_this_cpu();
-
-    atomic_fetch_add_u32(&cpu->timer_ticks, 1U);
     task_sleep_tick();
     if (sched_tick())
         sched_request_resched();

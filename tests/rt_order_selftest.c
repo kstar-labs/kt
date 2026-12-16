@@ -121,8 +121,8 @@ static void rt_order_prio_worker(uint32_t id, uint32_t priority)
         panic("rt-order: priority worker class/policy wrong");
 
     before = rt_order_ctx.fair_loops;
-    start = atomic_load_acquire_u32(&cpu->timer_ticks);
-    while (atomic_load_acquire_u32(&cpu->timer_ticks) - start <
+    start = timer_ticks_of(cpu->cpu_index);
+    while (timer_ticks_of(cpu->cpu_index) - start <
            RT_ORDER_WORK_TICKS)
         arch_cpu_relax();
     after = rt_order_ctx.fair_loops;
@@ -173,8 +173,8 @@ static void rt_fifo_a_entry(void *arg)
 
     fair_before = rt_order_ctx.fair_loops;
     trap_before = host_cpu_of(cpu)->trap_sched_count;
-    start = atomic_load_acquire_u32(&cpu->timer_ticks);
-    while (atomic_load_acquire_u32(&cpu->timer_ticks) - start <
+    start = timer_ticks_of(cpu->cpu_index);
+    while (timer_ticks_of(cpu->cpu_index) - start <
            RT_FIFO_WORK_TICKS)
         arch_cpu_relax();
 
@@ -228,15 +228,15 @@ static void rt_rr_a_entry(void *arg)
     rt_order_ctx.rr_order[0] = 1U;
 
     fair_before = rt_order_ctx.fair_loops;
-    start = atomic_load_acquire_u32(&cpu->timer_ticks);
+    start = timer_ticks_of(cpu->cpu_index);
     for (;;) {
-        now = atomic_load_acquire_u32(&cpu->timer_ticks);
+        now = timer_ticks_of(cpu->cpu_index);
         if (atomic_load_acquire_u32(&rt_order_ctx.rr_b_ran) != 0U ||
             now - start >= RT_RR_MAX_TICKS)
             break;
         arch_cpu_relax();
     }
-    rt_order_ctx.rr_elapsed = atomic_load_acquire_u32(&cpu->timer_ticks) -
+    rt_order_ctx.rr_elapsed = timer_ticks_of(cpu->cpu_index) -
                               start;
     rt_order_ctx.rr_seen_b = rt_order_ctx.rr_b_ran;
     rt_order_ctx.rr_fair_delta = rt_order_ctx.fair_loops - fair_before;

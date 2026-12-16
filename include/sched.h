@@ -145,9 +145,9 @@ void sched_finish_switch(void);
 bool sched_tick(void);
 
 /*
- * 一个完整的调度 tick 事件：递增当前 CPU 的 timer_ticks，处理到期的 tick
- * 睡眠任务，再调用 sched_tick()；需要时设置 need_resched。由宿主定时器 ISR
- * 调用，永不调度。
+ * 调度侧的 tick 事件：处理到期的 tick 睡眠任务，再调用 sched_tick()；
+ * 需要时请求重调度。由时间模块在真实 tick 增加时间 tick 计数后调用，
+ * 永不调度。
  */
 void sched_tick_event(void);
 

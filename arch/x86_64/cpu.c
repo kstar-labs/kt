@@ -3,7 +3,6 @@
 #include "ap_boot.h"
 #include "atomic.h"
 #include "console.h"
-#include "hrtimer.h"
 #include "lapic.h"
 #include "panic.h"
 #include "sched.h"
@@ -77,17 +76,10 @@ void cpu_init_bsp(void)
     hme->apic_id = lapic_id();
 
     /*
-     * 在 LAPIC 定时器之前标定 TSC。PIT 是全局资源，因此两次
-     * 标定都在 AP 启动前于 BSP 上各做一次。
+     * 时间模块通过时间端口探测 TSC，并按需标定周期定时器硬件。PIT 是
+     * 全局资源，因此这些初始化都在 AP 启动前于 BSP 上完成。
      */
     time_init_bsp();
-
-    /*
-     * TSC-deadline one-shot 模式使用绝对 TSC，不需要标定 LAPIC
-     * 计数器。周期模式回退路径仍需保持已标定状态。
-     */
-    if (!hrtimer_available())
-        lapic_timer_calibrate(TIMER_TICK_HZ);
 
     console_printf("cpu %u: online apic_id=%u\n", me->cpu_index, hme->apic_id);
 

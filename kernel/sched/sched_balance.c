@@ -358,10 +358,10 @@ bool task_set_affinity(struct task *task, uint32_t cpu)
              * timer_ticks 是每 CPU 的，且各 CPU 的起点并不同步。将绝对
              * deadline 换算到目标 CPU 的 tick 域，以保留剩余的墙钟时间。
              */
-            source_now = atomic_load_acquire_u32(&source->timer_ticks);
+            source_now = timer_ticks_of(source->cpu_index);
             if (!timer_tick_reached(source_now, task->wait.deadline_ticks))
                 remaining = task->wait.deadline_ticks - source_now;
-            target_now = atomic_load_acquire_u32(&target->timer_ticks);
+            target_now = timer_ticks_of(target->cpu_index);
 
             list_delete(&source->sleepq, &task->links.sleep);
             list_insert_last(&target->sleepq, &task->links.sleep);

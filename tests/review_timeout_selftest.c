@@ -63,10 +63,10 @@ static bool rto_blocked_offcpu(struct task *task, uint32_t cpu_index)
 static bool rto_wait_blocked(struct task *task, uint32_t cpu_index,
                              uint32_t timeout_ticks)
 {
-    uint32_t start = atomic_load_acquire_u32(&cpus[0].timer_ticks);
+    uint32_t start = timer_ticks_of(0);
 
     while (!rto_blocked_offcpu(task, cpu_index)) {
-        uint32_t now = atomic_load_acquire_u32(&cpus[0].timer_ticks);
+        uint32_t now = timer_ticks_of(0);
 
         if (timer_tick_reached(now, start + timeout_ticks))
             return false;
@@ -118,7 +118,7 @@ static struct task *rto_spawn_worker(struct rto_ctx *ctx)
 
 static void rto_let_worker_reblock(struct rto_ctx *ctx, struct task *worker)
 {
-    uint32_t start = atomic_load_acquire_u32(&cpus[0].timer_ticks);
+    uint32_t start = timer_ticks_of(0);
     uint32_t now;
 
     for (;;) {
@@ -126,7 +126,7 @@ static void rto_let_worker_reblock(struct rto_ctx *ctx, struct task *worker)
             panic("review-timeout: worker exited early");
         if (rto_blocked_offcpu(worker, 0U) && ctx->condition_calls >= 2U)
             return;
-        now = atomic_load_acquire_u32(&cpus[0].timer_ticks);
+        now = timer_ticks_of(0);
         if (timer_tick_reached(now, start + RTO_STATE_TIMEOUT_TICKS))
             panic("review-timeout: worker did not re-enter wait");
         task_sleep_ticks(1U);
@@ -148,8 +148,8 @@ static void rto_check_deadline(struct task *worker)
     spin_unlock(&cpus[0].rq_lock);
     arch_irq_restore(flags);
 
-    now0 = atomic_load_acquire_u32(&cpus[0].timer_ticks);
-    now1 = atomic_load_acquire_u32(&cpus[1].timer_ticks);
+    now0 = timer_ticks_of(0);
+    now1 = timer_ticks_of(1);
     tick_offset = now1 - now0;
     remaining = deadline - now0;
 
@@ -246,13 +246,13 @@ static void rto_controller_entry(void *arg)
     if (!task_set_affinity(worker, 0U))
         panic("review-timeout: timeout scenario migration failed");
     {
-        uint32_t start = atomic_load_acquire_u32(&cpus[0].timer_ticks);
+        uint32_t start = timer_ticks_of(0);
         uint32_t end;
         int status = -1;
 
         if (!task_join(worker, &status) || status != 0)
             panic("review-timeout: timeout scenario join failed");
-        end = atomic_load_acquire_u32(&cpus[0].timer_ticks);
+        end = timer_ticks_of(0);
         if (ctx->worker_released != 2U || ctx->worker_cpu_after_wake != 0U)
             panic("review-timeout: timeout scenario state wake=%u rel=%u",
                   ctx->worker_cpu_after_wake, ctx->worker_released);

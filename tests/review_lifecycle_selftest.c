@@ -222,14 +222,14 @@ static void rl_join_entry(void *arg)
 static bool rl_wait_u32_at_least(uint32_t *field, uint32_t target,
                                  uint32_t timeout_ticks)
 {
-    uint32_t start = atomic_load_acquire_u32(&cpus[0].timer_ticks);
+    uint32_t start = timer_ticks_of(0);
 
     for (;;) {
         uint32_t now;
 
         if (atomic_load_acquire_u32(field) >= target)
             return true;
-        now = atomic_load_acquire_u32(&cpus[0].timer_ticks);
+        now = timer_ticks_of(0);
         if (timer_tick_reached(now, start + timeout_ticks))
             return false;
         task_sleep_ticks(1U);
@@ -239,7 +239,7 @@ static bool rl_wait_u32_at_least(uint32_t *field, uint32_t target,
 static bool rl_wait_zombie(struct task *task, uint32_t timeout_ticks)
 {
     uint32_t cpu = task->cpu.affinity;
-    uint32_t start = atomic_load_acquire_u32(&cpus[cpu].timer_ticks);
+    uint32_t start = timer_ticks_of(cpu);
 
     for (;;) {
         uint64_t flags = arch_irq_save();
@@ -254,7 +254,7 @@ static bool rl_wait_zombie(struct task *task, uint32_t timeout_ticks)
 
         if (dead)
             return true;
-        now = atomic_load_acquire_u32(&cpus[cpu].timer_ticks);
+        now = timer_ticks_of(cpu);
         if (timer_tick_reached(now, start + timeout_ticks))
             return false;
         task_sleep_ticks(1U);

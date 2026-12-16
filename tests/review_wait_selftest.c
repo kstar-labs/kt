@@ -174,7 +174,7 @@ static struct task *rw_spawn(struct rw_ctx *ctx, uint32_t index,
 static bool rw_wait_all_blocked(struct rw_ctx *ctx, struct task **tasks,
                                 uint32_t count, uint32_t timeout_ticks)
 {
-    uint32_t start = atomic_load_acquire_u32(&cpus[0].timer_ticks);
+    uint32_t start = timer_ticks_of(0);
 
     for (;;) {
         uint64_t flags = arch_irq_save();
@@ -199,7 +199,7 @@ static bool rw_wait_all_blocked(struct rw_ctx *ctx, struct task **tasks,
 
         if (all)
             return true;
-        now = atomic_load_acquire_u32(&cpus[0].timer_ticks);
+        now = timer_ticks_of(0);
         if (timer_tick_reached(now, start + timeout_ticks))
             return false;
         task_sleep_ticks(1U);
@@ -490,10 +490,10 @@ static bool rw_task_is_ready_offcpu(struct task *task)
 
 static void rw_wait_task_ready_busy(struct task *task)
 {
-    uint32_t start = atomic_load_acquire_u32(&cpus[0].timer_ticks);
+    uint32_t start = timer_ticks_of(0);
 
     while (!rw_task_is_ready_offcpu(task)) {
-        if (timer_tick_reached(atomic_load_acquire_u32(&cpus[0].timer_ticks),
+        if (timer_tick_reached(timer_ticks_of(0),
                                start + RW_STALE_BUSY_TICKS))
             panic("review-wait: timed waiter %u never became READY",
                   task->id);

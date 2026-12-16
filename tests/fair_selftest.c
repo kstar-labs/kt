@@ -85,11 +85,11 @@ static void fair_controller_entry(void *arg)
             panic("fair: weight was not stored");
         sched_enqueue(task);
     }
-    start = atomic_load_acquire_u32(&cpu->timer_ticks);
+    start = timer_ticks_of(cpu->cpu_index);
     arch_irq_restore(flags);
 
     task_sleep_ticks(FAIR_WINDOW_TICKS);
-    end = atomic_load_acquire_u32(&cpu->timer_ticks);
+    end = timer_ticks_of(cpu->cpu_index);
     if (end - start < FAIR_WINDOW_TICKS)
         panic("fair: fixed tick window too short: %u", end - start);
 

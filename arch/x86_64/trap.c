@@ -10,7 +10,7 @@
 #include "preempt.h"
 #include "sched.h"
 #include "task.h"
-#include "timer.h"
+#include "time_port.h"
 #include "types.h"
 
 #define KERNEL_CODE_SELECTOR 0x10U
@@ -138,8 +138,7 @@ static void trap_handle(struct trap_frame *frame)
     struct host_cpu *hme;
 
     if (vector == TRAP_VECTOR_TIMER) {
-        timer_interrupt(); /* tick/hrtimer 记账；绝不调度 */
-        lapic_eoi();
+        port_timer_handle_interrupt(); /* tick/hrtimer 记账；绝不调度 */
         return;
     }
 

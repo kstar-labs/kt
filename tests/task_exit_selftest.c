@@ -148,9 +148,9 @@ static void life_controller_entry(void *arg)
     life.delayed_started = 0U;
     life.delayed_finished = 0U;
     task = life_spawn(life_delayed_entry, NULL, "life-delayed");
-    start_tick = atomic_load_acquire_u32(&this_cpu()->timer_ticks);
+    start_tick = timer_ticks_current();
     life_reap(task, 7);
-    end_tick = atomic_load_acquire_u32(&this_cpu()->timer_ticks);
+    end_tick = timer_ticks_current();
     if (life.delayed_started != 1U || life.delayed_finished != 1U)
         panic("task-exit: delayed worker did not finish");
     if (end_tick - start_tick < LIFE_DELAY_TICKS / 2U)

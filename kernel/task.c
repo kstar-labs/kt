@@ -650,7 +650,7 @@ void task_sleep_ticks(uint32_t ticks)
 
     cur->wait.queue = NULL;
     cur->wait.timed = true;
-    cur->wait.deadline_ticks = atomic_load_acquire_u32(&cpu->timer_ticks) + ticks;
+    cur->wait.deadline_ticks = timer_ticks_current() + ticks;
     cur->cpu.wake_pending = false;
     cur->state = TASK_STATE_BLOCKED;
     list_insert_last(&cpu->sleepq, &cur->links.sleep);
@@ -701,14 +701,14 @@ void task_sleep_until_ns(uint64_t deadline_ns)
         return;
     }
 
-    /* hrtimerq 也同样属于当前 CPU；先关中断再取 CPU/current。 */
+    /* hrtimer 队列由时间模块拥有；先关中断再取 CPU/current。 */
     flags = port_irq_save();
     cpu = port_this_cpu();
     cur = cpu->current;
     spin_lock(&cpu->rq_lock);
     if (cur->state != TASK_STATE_RUNNING)
         panic("task_sleep_until_ns: task %u is not RUNNING", cur->id);
-    if (cur->timing.hrtimer_deadline_ns != 0U || list_contains(&cpu->hrtimerq, &cur->links.hrtimer))
+    if (cur->timing.hrtimer_deadline_ns != 0U)
         panic("task_sleep_until_ns: task %u already has a hi-res sleep", cur->id);
     if (list_contains(&cpu->sleepq, &cur->links.sleep))
         panic("task_sleep_until_ns: task %u is already on tick sleepq", cur->id);
@@ -717,10 +717,8 @@ void task_sleep_until_ns(uint64_t deadline_ns)
     cur->wait.timed = false;
     cur->wait.deadline_ticks = 0U;
     cur->cpu.wake_pending = false;
-    cur->timing.hrtimer_deadline_ns = deadline_ns;
-    cur->timing.timer_irq_latency_ns = 0U;
     cur->state = TASK_STATE_BLOCKED;
-    list_insert_last(&cpu->hrtimerq, &cur->links.hrtimer);
+    hrtimer_start_locked(cpu, cur, deadline_ns);
     timer_rearm_locked();
     spin_unlock(&cpu->rq_lock);
     port_irq_restore(flags);
@@ -731,10 +729,7 @@ void task_sleep_until_ns(uint64_t deadline_ns)
     flags = port_irq_save();
     cpu = port_this_cpu();
     spin_lock(&cpu->rq_lock);
-    if (list_contains(&cpu->hrtimerq, &cur->links.hrtimer)) {
-        list_delete(&cpu->hrtimerq, &cur->links.hrtimer);
-        cur->timing.hrtimer_deadline_ns = 0U;
-    }
+    hrtimer_cancel_locked(cpu, cur);
     if (cur->timing.hrtimer_deadline_ns != 0U)
         panic("task_sleep_until_ns: task %u deadline survived", cur->id);
     spin_unlock(&cpu->rq_lock);
@@ -744,7 +739,7 @@ void task_sleep_until_ns(uint64_t deadline_ns)
 void task_sleep_tick(void)
 {
     struct cpu *cpu = port_this_cpu();
-    uint32_t now = atomic_load_acquire_u32(&cpu->timer_ticks);
+    uint32_t now = timer_ticks_current();
     uint64_t flags;
     list_node_t *node;
 

@@ -220,7 +220,7 @@ static void affinity_controller_entry(void *arg)
     spin_lock(&cpus[1].rq_lock);
     {
         uint32_t source_now =
-            atomic_load_acquire_u32(&cpus[1].timer_ticks);
+            timer_ticks_of(1);
         remaining_before =
             timer_tick_reached(source_now, ctx->blocked_worker->wait.deadline_ticks)
                 ? 0U
@@ -238,7 +238,7 @@ static void affinity_controller_entry(void *arg)
     spin_lock(&cpus[0].rq_lock);
     {
         uint32_t target_now =
-            atomic_load_acquire_u32(&cpus[0].timer_ticks);
+            timer_ticks_of(0);
         remaining_after =
             timer_tick_reached(target_now, ctx->blocked_worker->wait.deadline_ticks)
                 ? 0U

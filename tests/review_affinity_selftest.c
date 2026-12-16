@@ -49,14 +49,14 @@ static bool ra_gate_condition(void *arg)
 
 static bool ra_wait_flag(uint32_t *flag, uint32_t timeout_ticks)
 {
-    uint32_t start = atomic_load_acquire_u32(&cpus[RA_WORKER_CPU].timer_ticks);
+    uint32_t start = timer_ticks_of(RA_WORKER_CPU);
 
     for (;;) {
         uint32_t now;
 
         if (atomic_load_acquire_u32(flag) != 0U)
             return true;
-        now = atomic_load_acquire_u32(&cpus[RA_WORKER_CPU].timer_ticks);
+        now = timer_ticks_of(RA_WORKER_CPU);
         if (timer_tick_reached(now, start + timeout_ticks))
             return false;
         task_sleep_ticks(1U);
@@ -66,7 +66,7 @@ static bool ra_wait_flag(uint32_t *flag, uint32_t timeout_ticks)
 static bool ra_wait_off_cpu(struct task *task, enum task_state state,
                             bool wait_for_switch_done)
 {
-    uint32_t start = atomic_load_acquire_u32(&cpus[RA_WORKER_CPU].timer_ticks);
+    uint32_t start = timer_ticks_of(RA_WORKER_CPU);
 
     for (;;) {
         uint64_t flags = arch_irq_save();
@@ -82,7 +82,7 @@ static bool ra_wait_off_cpu(struct task *task, enum task_state state,
 
         if (match)
             return true;
-        now = atomic_load_acquire_u32(&cpus[RA_WORKER_CPU].timer_ticks);
+        now = timer_ticks_of(RA_WORKER_CPU);
         if (timer_tick_reached(now, start + RA_TIMEOUT_TICKS))
             return false;
         task_sleep_ticks(1U);
@@ -91,7 +91,7 @@ static bool ra_wait_off_cpu(struct task *task, enum task_state state,
 
 static bool ra_wait_pi_priority(struct task *task, uint8_t priority)
 {
-    uint32_t start = atomic_load_acquire_u32(&cpus[RA_WORKER_CPU].timer_ticks);
+    uint32_t start = timer_ticks_of(RA_WORKER_CPU);
 
     for (;;) {
         uint64_t flags = arch_irq_save();
@@ -105,7 +105,7 @@ static bool ra_wait_pi_priority(struct task *task, uint8_t priority)
 
         if (match)
             return true;
-        now = atomic_load_acquire_u32(&cpus[RA_WORKER_CPU].timer_ticks);
+        now = timer_ticks_of(RA_WORKER_CPU);
         if (timer_tick_reached(now, start + RA_TIMEOUT_TICKS))
             return false;
         task_sleep_ticks(1U);
@@ -114,7 +114,7 @@ static bool ra_wait_pi_priority(struct task *task, uint8_t priority)
 
 static bool ra_wait_rtmutex_waiter(struct task *task)
 {
-    uint32_t start = atomic_load_acquire_u32(&cpus[RA_WORKER_CPU].timer_ticks);
+    uint32_t start = timer_ticks_of(RA_WORKER_CPU);
 
     for (;;) {
         uint64_t flags = arch_irq_save();
@@ -129,7 +129,7 @@ static bool ra_wait_rtmutex_waiter(struct task *task)
 
         if (match)
             return true;
-        now = atomic_load_acquire_u32(&cpus[RA_WORKER_CPU].timer_ticks);
+        now = timer_ticks_of(RA_WORKER_CPU);
         if (timer_tick_reached(now, start + RA_TIMEOUT_TICKS))
             return false;
         task_sleep_ticks(1U);
@@ -138,7 +138,7 @@ static bool ra_wait_rtmutex_waiter(struct task *task)
 
 static bool ra_wait_hrtimer_sleeper(struct task *task)
 {
-    uint32_t start = atomic_load_acquire_u32(&cpus[RA_WORKER_CPU].timer_ticks);
+    uint32_t start = timer_ticks_of(RA_WORKER_CPU);
 
     for (;;) {
         uint64_t flags = arch_irq_save();
@@ -153,7 +153,7 @@ static bool ra_wait_hrtimer_sleeper(struct task *task)
 
         if (match)
             return true;
-        now = atomic_load_acquire_u32(&cpus[RA_WORKER_CPU].timer_ticks);
+        now = timer_ticks_of(RA_WORKER_CPU);
         if (timer_tick_reached(now, start + RA_TIMEOUT_TICKS))
             return false;
         task_sleep_ticks(1U);

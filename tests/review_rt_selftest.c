@@ -114,14 +114,14 @@ static void rx_gate_init(struct rx_gate *gate)
 
 static bool rx_wait_flag(uint32_t *flag, uint32_t timeout_ticks)
 {
-    uint32_t start = atomic_load_acquire_u32(&cpus[0].timer_ticks);
+    uint32_t start = timer_ticks_of(0);
 
     for (;;) {
         uint32_t now;
 
         if (atomic_load_acquire_u32(flag) != 0U)
             return true;
-        now = atomic_load_acquire_u32(&cpus[0].timer_ticks);
+        now = timer_ticks_of(0);
         if (timer_tick_reached(now, start + timeout_ticks))
             return false;
         task_sleep_ticks(1U);
@@ -130,7 +130,7 @@ static bool rx_wait_flag(uint32_t *flag, uint32_t timeout_ticks)
 
 static bool rx_wait_blocked_on(struct task *task, rt_mutex_t *mutex)
 {
-    uint32_t start = atomic_load_acquire_u32(&cpus[0].timer_ticks);
+    uint32_t start = timer_ticks_of(0);
 
     for (;;) {
         uint64_t flags = arch_irq_save();
@@ -145,7 +145,7 @@ static bool rx_wait_blocked_on(struct task *task, rt_mutex_t *mutex)
 
         if (blocked)
             return true;
-        now = atomic_load_acquire_u32(&cpus[0].timer_ticks);
+        now = timer_ticks_of(0);
         if (timer_tick_reached(now, start + RX_WAIT_TICKS))
             return false;
         task_sleep_ticks(1U);
@@ -154,7 +154,7 @@ static bool rx_wait_blocked_on(struct task *task, rt_mutex_t *mutex)
 
 static bool rx_wait_blocked(struct task *task)
 {
-    uint32_t start = atomic_load_acquire_u32(&cpus[0].timer_ticks);
+    uint32_t start = timer_ticks_of(0);
 
     for (;;) {
         uint64_t flags = arch_irq_save();
@@ -168,7 +168,7 @@ static bool rx_wait_blocked(struct task *task)
 
         if (blocked)
             return true;
-        now = atomic_load_acquire_u32(&cpus[0].timer_ticks);
+        now = timer_ticks_of(0);
         if (timer_tick_reached(now, start + RX_WAIT_TICKS))
             return false;
         task_sleep_ticks(1U);
@@ -248,9 +248,9 @@ static void rx_rr_owner_entry(void *arg)
     ctx->rr_owner_eff_fifo = task_rt_is_rr_effective(cur) ? 0U : 1U;
     ctx->rr_slice_before = cur->sched.rt_slice;
     ctx->rr_medium_before = ctx->rr_medium_loops;
-    start = atomic_load_acquire_u32(&cpus[0].timer_ticks);
+    start = timer_ticks_of(0);
     do {
-        tick = atomic_load_acquire_u32(&cpus[0].timer_ticks);
+        tick = timer_ticks_of(0);
         arch_cpu_relax();
     } while (tick - start < RX_RR_BOOST_TICKS);
     ctx->rr_slice_after = cur->sched.rt_slice;
@@ -286,10 +286,10 @@ static void rx_rr_medium_entry(void *arg)
     if (this_cpu()->cpu_index != 0U)
         panic("review-rt: RR medium ran on cpu %u",
               this_cpu()->cpu_index);
-    start = atomic_load_acquire_u32(&cpus[0].timer_ticks);
+    start = timer_ticks_of(0);
     do {
         ctx->rr_medium_loops++;
-        tick = atomic_load_acquire_u32(&cpus[0].timer_ticks);
+        tick = timer_ticks_of(0);
         arch_cpu_relax();
     } while (tick - start < RX_RR_MEDIUM_TICKS);
     task_exit(0);
@@ -297,7 +297,7 @@ static void rx_rr_medium_entry(void *arg)
 
 static bool rx_wait_ready_boosted(struct task *task)
 {
-    uint32_t start = atomic_load_acquire_u32(&cpus[0].timer_ticks);
+    uint32_t start = timer_ticks_of(0);
 
     for (;;) {
         uint64_t flags = arch_irq_save();
@@ -312,7 +312,7 @@ static bool rx_wait_ready_boosted(struct task *task)
 
         if (ready)
             return true;
-        now = atomic_load_acquire_u32(&cpus[0].timer_ticks);
+        now = timer_ticks_of(0);
         if (timer_tick_reached(now, start + RX_WAIT_TICKS))
             return false;
         task_sleep_ticks(1U);

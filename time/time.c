@@ -1,65 +1,61 @@
 #include "time.h"
 
-#include "arch/x86_64/cpu.h"
 #include "atomic.h"
 #include "console.h"
-#include "cpu.h"
+#include "kernel_port.h"
 #include "panic.h"
+#include "time_internal.h"
+#include "time_port.h"
+#include "timer.h"
 #include "types.h"
 
-/* 在 BSP 上填充一次；此后每个 CPU 都读取它。 */
-static uint64_t time_tsc_hz;
-static const char *time_tsc_source = "none";
+/*
+ * 时间模块的每 CPU 状态。时钟硬件和定时器硬件本身由时间端口实现；这里
+ * 保存 tick、hrtimer 队列和软件定时器的当前状态。
+ */
+struct time_cpu time_cpus[MAX_CPUS];
 
-/* 位于 arch/x86_64/time.c 的架构钩子。 */
-uint64_t arch_time_detect_tsc_hz(const char **source);
-bool arch_time_tsc_deadline_supported(void);
+static bool time_initialized;
 
 void time_init_bsp(void)
 {
-    const char *source = "none";
-    uint64_t hz;
-
-    if (this_cpu() != &cpus[0])
+    if (port_this_cpu()->cpu_index != 0U)
         panic("time_init_bsp: must run on the BSP");
-    if (time_tsc_hz != 0U)
+    if (time_initialized)
         panic("time_init_bsp: already initialized");
 
-    hz = arch_time_detect_tsc_hz(&source);
-    if (hz < TIME_TSC_MIN_HZ || hz > TIME_TSC_MAX_HZ) {
-        hz = 0U;
-        source = "none";
-    }
+    port_time_init_bsp();
 
-    time_tsc_hz = hz;
-    time_tsc_source = source;
-
-    if (hz != 0U) {
+    if (port_time_highres_available()) {
         console_printf("time: tsc=%llu MHz source=%s\n",
-                       (unsigned long long)(hz / 1000000ULL), source);
+                       (unsigned long long)(port_time_tsc_frequency() / 1000000ULL),
+                       port_time_source());
     } else {
         console_write("time: TSC unavailable; using coarse tick clock\n");
     }
+
+    port_timer_init_bsp(TIMER_TICK_HZ);
+    time_initialized = true;
 }
 
 bool time_highres_available(void)
 {
-    return time_tsc_hz != 0U;
+    return port_time_highres_available();
 }
 
 uint64_t time_now_tsc(void)
 {
-    return arch_read_tsc();
+    return port_time_now_tsc();
 }
 
 uint64_t time_tsc_frequency(void)
 {
-    return time_tsc_hz;
+    return port_time_tsc_frequency();
 }
 
 uint64_t time_tsc_to_ns(uint64_t tsc)
 {
-    uint64_t hz = time_tsc_hz;
+    uint64_t hz = port_time_tsc_frequency();
 
     if (hz == 0U)
         return 0U;
@@ -69,7 +65,7 @@ uint64_t time_tsc_to_ns(uint64_t tsc)
 
 uint64_t time_ns_to_tsc(uint64_t ns)
 {
-    uint64_t hz = time_tsc_hz;
+    uint64_t hz = port_time_tsc_frequency();
 
     if (hz == 0U)
         return 0U;
@@ -79,24 +75,26 @@ uint64_t time_ns_to_tsc(uint64_t ns)
 
 uint64_t time_now_ns(void)
 {
-    if (time_tsc_hz != 0U)
-        return time_tsc_to_ns(arch_read_tsc());
+    uint64_t hz = port_time_tsc_frequency();
+
+    if (hz != 0U)
+        return time_tsc_to_ns(port_time_now_tsc());
 
     /*
      * 粗粒度回退：CPU0 的 1 kHz tick 是单一且单调的时钟原点。它仅用于
      * 启动/回退诊断，绝不能作为高精度延迟结论的依据。除此之外，每 CPU 的
      * timer 原点有意保持独立。
      */
-    return (uint64_t)atomic_load_acquire_u32(&cpus[0].timer_ticks) *
+    return (uint64_t)atomic_load_acquire_u32(&time_cpu_of(0U)->timer_ticks) *
            1000000ULL;
 }
 
 const char *time_source(void)
 {
-    return time_tsc_source;
+    return port_time_source();
 }
 
 bool time_tsc_deadline_supported(void)
 {
-    return arch_time_tsc_deadline_supported();
+    return port_time_tsc_deadline_supported();
 }

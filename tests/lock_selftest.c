@@ -55,7 +55,7 @@ static void verify_phase5(struct lock_test_ctx *ctx)
         panic("lock test: interrupts disabled at completion");
     if (lapic_timer_masked())
         panic("lock test: LAPIC timer became masked");
-    if (atomic_load_acquire_u32(&cpu->timer_ticks) <= ctx->b_ticks_after_hold)
+    if (timer_ticks_of(cpu->cpu_index) <= ctx->b_ticks_after_hold)
         panic("lock test: pending irqsave tick was not delivered");
     if (ctx->normal_hold_ticks < LOCK_TEST_HOLD_TICKS)
         panic("lock test: normal spinlock hold saw too few ticks");
@@ -106,9 +106,9 @@ static void lock_worker_a_entry(void *arg)
 
     ctx->b_go = 1U;
     before_b = ctx->b_runs;
-    start = atomic_load_acquire_u32(&cpu->timer_ticks);
+    start = timer_ticks_of(cpu->cpu_index);
     do {
-        elapsed = atomic_load_acquire_u32(&cpu->timer_ticks) - start;
+        elapsed = timer_ticks_of(cpu->cpu_index) - start;
         arch_cpu_relax();
     } while (elapsed < LOCK_TEST_HOLD_TICKS);
     ctx->normal_hold_ticks = elapsed;
@@ -165,9 +165,9 @@ static void lock_worker_b_entry(void *arg)
             if (sched_current()->preempt_count != 1U)
                 panic("lock test: irqsave spinlock preempt_count wrong");
 
-            before = atomic_load_acquire_u32(&this_cpu()->timer_ticks);
+            before = timer_ticks_current();
             arch_delay_ms(LOCK_TEST_IRQSAVE_MS);
-            after = atomic_load_acquire_u32(&this_cpu()->timer_ticks);
+            after = timer_ticks_current();
             ctx->b_hold_delta = after - before;
             ctx->b_ticks_after_hold = after;
             ctx->b_irqsave_done = 1U;

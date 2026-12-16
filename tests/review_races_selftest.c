@@ -56,14 +56,14 @@ static void rz_simple_exit(void *arg)
 
 static bool rz_wait_flag_busy(uint32_t *flag, uint32_t timeout_ticks)
 {
-    uint32_t start = atomic_load_acquire_u32(&cpus[0].timer_ticks);
+    uint32_t start = timer_ticks_of(0);
 
     for (;;) {
         uint32_t now;
 
         if (atomic_load_acquire_u32(flag) != 0U)
             return true;
-        now = atomic_load_acquire_u32(&cpus[0].timer_ticks);
+        now = timer_ticks_of(0);
         if (timer_tick_reached(now, start + timeout_ticks))
             return false;
         arch_cpu_relax();
@@ -72,7 +72,7 @@ static bool rz_wait_flag_busy(uint32_t *flag, uint32_t timeout_ticks)
 
 static bool rz_wait_blocked_on_wq(struct task *task, wait_queue_t *wq)
 {
-    uint32_t start = atomic_load_acquire_u32(&cpus[0].timer_ticks);
+    uint32_t start = timer_ticks_of(0);
 
     for (;;) {
         uint64_t flags = arch_irq_save();
@@ -87,7 +87,7 @@ static bool rz_wait_blocked_on_wq(struct task *task, wait_queue_t *wq)
 
         if (blocked)
             return true;
-        now = atomic_load_acquire_u32(&cpus[0].timer_ticks);
+        now = timer_ticks_of(0);
         if (timer_tick_reached(now, start + RZ_WAIT_TICKS))
             return false;
         task_sleep_ticks(1U);
@@ -96,14 +96,14 @@ static bool rz_wait_blocked_on_wq(struct task *task, wait_queue_t *wq)
 
 static bool rz_wait_done(uint32_t *done)
 {
-    uint32_t start = atomic_load_acquire_u32(&cpus[0].timer_ticks);
+    uint32_t start = timer_ticks_of(0);
 
     for (;;) {
         uint32_t now;
 
         if (atomic_load_acquire_u32(done) != 0U)
             return true;
-        now = atomic_load_acquire_u32(&cpus[0].timer_ticks);
+        now = timer_ticks_of(0);
         if (timer_tick_reached(now, start + RZ_FINISH_TICKS))
             return false;
         task_sleep_ticks(1U);

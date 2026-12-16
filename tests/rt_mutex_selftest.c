@@ -179,10 +179,10 @@ static void rtm_ord_h_entry(void *arg)
 static void rtm_ord_med_entry(void *arg)
 {
     struct cpu *cpu = this_cpu();
-    uint32_t start = atomic_load_acquire_u32(&cpu->timer_ticks);
+    uint32_t start = timer_ticks_of(cpu->cpu_index);
     (void)arg;
 
-    while (atomic_load_acquire_u32(&cpu->timer_ticks) - start <
+    while (timer_ticks_of(cpu->cpu_index) - start <
            RTM_ORD_MED_TICKS)
         rtm_ctx.ord_medium_loops++;
     rtm_ctx.ord_medium_finished = 1U;

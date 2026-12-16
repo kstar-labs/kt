@@ -27,6 +27,7 @@ MODULE_HEADERS = [
     "include/task.h",
     "include/task_ext.h",
     "include/time.h",
+    "include/time_port.h",
     "include/timer.h",
     "include/types.h",
     "include/waitqueue.h",
@@ -48,6 +49,7 @@ ASM_RE = re.compile(r'\b(?:__asm__|asm)\b')
 
 def scan() -> int:
     files = sorted((ROOT / "kernel").rglob("*.[ch]"))
+    files += sorted((ROOT / "time").rglob("*.[ch]"))
     files += [ROOT / path for path in MODULE_HEADERS]
     failures = 0
 

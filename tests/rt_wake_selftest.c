@@ -90,7 +90,7 @@ static void rtw_worker_entry(void *arg)
      * 若退化为 tick 驱动，则记录下一个 tick。
      */
     rtw_ctx.worker_run_tick =
-        atomic_load_acquire_u32(&this_cpu()->timer_ticks);
+        timer_ticks_current();
     rtw_ctx.worker_cpu = this_cpu()->cpu_index;
     rtw_ctx.worker_ran = 1U;
     rtw_park();
@@ -112,19 +112,19 @@ static void rtw_waker_entry(void *arg)
      * 对齐到 tick 边界，使立即唤醒窗口不会包含周期性的 fair 调度点。
      * 非立即唤醒只能发生在下一个 tick，其 worker tick 也会不同。
      */
-    start = atomic_load_acquire_u32(&this_cpu()->timer_ticks);
-    while (atomic_load_acquire_u32(&this_cpu()->timer_ticks) == start)
+    start = timer_ticks_current();
+    while (timer_ticks_current() == start)
         arch_cpu_relax();
 
     flags = arch_irq_save();
-    signal_tick = atomic_load_acquire_u32(&this_cpu()->timer_ticks);
+    signal_tick = timer_ticks_current();
     rtw_ctx.signal_tick = signal_tick;
     wait_queue_signal_one(&rtw_ctx.gate_wq, rtw_set_flag,
                           (void *)&rtw_ctx.gate_open);
     arch_irq_restore(flags);
 
     while (rtw_ctx.worker_ran == 0U &&
-           atomic_load_acquire_u32(&this_cpu()->timer_ticks) - signal_tick <
+           timer_ticks_current() - signal_tick <
                5U)
         arch_cpu_relax();
 
