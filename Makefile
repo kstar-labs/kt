@@ -93,6 +93,7 @@ C_SRCS   := \
 	kernel/sched_fair.c \
 	kernel/sched_idle.c \
 	kernel/preempt.c \
+	kernel/spinlock.c \
 	kernel/waitqueue.c \
 	kernel/mutex.c \
 	kernel/mutex_rt.c \

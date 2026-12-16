@@ -2,6 +2,7 @@
 
 #include "arch/x86_64/cpu.h"
 #include "arch/x86_64/switch.h"
+#include "atomic.h"
 #include "cpu.h"
 #include "panic.h"
 #include "sched.h"
