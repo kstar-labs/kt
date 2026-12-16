@@ -8,6 +8,7 @@
 #include "sched.h"
 #include "sched_class.h"
 #include "spinlock.h"
+#include "task_ext.h"
 #include "waitqueue.h"
 #include "hrtimer.h"
 #include "time.h"
@@ -27,8 +28,16 @@ extern uint8_t boot_stack_top[];
 
 struct task task_boot;
 
+/*
+ * 当前 main 保持静态任务池，因此扩展池与任务槽一一对应，boot/AP idle 也有
+ * 静态扩展对象。以后支持动态任务时，执行域创建路径可以改为分配 ext，并由
+ * ops->release 归还；调度核心只依赖 task->ext 指针。
+ */
+static struct kthread_ext task_boot_ext;
 static struct task task_pool[MAX_TASKS];
+static struct kthread_ext task_ext_pool[MAX_TASKS];
 static struct task ap_idle_tasks[MAX_CPUS];
+static struct kthread_ext ap_idle_exts[MAX_CPUS];
 static uint8_t task_stacks[MAX_TASKS][TASK_STACK_SIZE] ALIGNED(16);
 static uint32_t next_task_id = 1U;
 static spinlock_t task_pool_lock = SPINLOCK_INIT;
@@ -40,9 +49,9 @@ static void task_write_canary(struct task *task)
 }
 
 /*
- * 初始化 boot、AP idle 与池任务共用的可变字段。栈边界/sp、身份信息和
- * 特定于调度类的策略由调用方在调用本函数前后设置；把默认值集中放在这里，
- * 可以避免新增字段只在三种任务类型之一中被初始化。
+ * 初始化 boot、AP idle 与池任务共用的可变字段。栈边界/sp、身份信息、
+ * 执行域扩展和特定于调度类的策略由调用方在调用本函数前后设置；把默认值
+ * 集中放在这里，可以避免新增字段只在三种任务类型之一中被初始化。
  */
 static void task_init_state(struct task *task, const struct sched_class *class, uint32_t cpu, bool pinned, bool on_cpu,
                             enum task_state state)
@@ -89,6 +98,8 @@ static void task_init_state(struct task *task, const struct sched_class *class, 
     task->exit.status = 0;
     task->exit.done = false;
     task->exit.claimed = false;
+
+    task->ext = NULL;
 }
 
 void task_init_boot(void)
@@ -103,18 +114,42 @@ void task_init_boot(void)
     task_boot.id = 0U;
     task_boot.name = "boot";
     task_init_state(&task_boot, &sched_class_idle, 0U, true, true, TASK_STATE_RUNNING);
+    task_ext_init_kthread(&task_boot_ext);
+    task_boot.ext = &task_boot_ext.base;
     task_write_canary(&task_boot);
 }
 
-static struct task *task_create_common(bool pinned, uint32_t cpu, void (*entry)(void *), void *arg, const char *name)
+static void task_attr_validate(const struct task_attr *attr)
+{
+    if (attr == NULL)
+        panic("task_create: null task attribute");
+    if (attr->cpu >= CONFIG_SMP_CPUS || attr->cpu >= MAX_CPUS)
+        panic("task_create: invalid cpu %u", attr->cpu);
+    if (attr->policy != TASK_SCHED_NORMAL &&
+        attr->policy != TASK_SCHED_FIFO &&
+        attr->policy != TASK_SCHED_RR)
+        panic("task_create: invalid policy %u", (uint32_t)attr->policy);
+    if (attr->policy == TASK_SCHED_NORMAL) {
+        if (attr->rt_priority != 0U)
+            panic("task_create: fair task has rt priority %u", attr->rt_priority);
+        return;
+    }
+    if (attr->rt_priority < SCHED_RT_PRIO_MIN || attr->rt_priority > SCHED_RT_PRIO_MAX)
+        panic("task_create: invalid priority %u", attr->rt_priority);
+    if (!attr->pinned)
+        panic("task_create: RT task must be pinned");
+}
+
+static struct task *task_create_common(const struct task_attr *attr, void (*entry)(void *), void *arg,
+                                       const char *name)
 {
     struct task *task = NULL;
+    uint32_t index;
     uint64_t flags;
 
     if (entry == NULL)
         panic("task_create: null entry");
-    if (cpu >= CONFIG_SMP_CPUS || cpu >= MAX_CPUS)
-        panic("task_create: invalid cpu %u", cpu);
+    task_attr_validate(attr);
 
     /*
      * 任务池是所有 CPU 共享的单例状态。在槽位选择和初始化期间一直持有
@@ -132,13 +167,23 @@ static struct task *task_create_common(bool pinned, uint32_t cpu, void (*entry)(
         return NULL;
     }
 
-    task->stack_low = (uintptr_t)&task_stacks[task - task_pool][0];
+    index = (uint32_t)(task - task_pool);
+
+    task->stack_low = (uintptr_t)&task_stacks[index][0];
     task->stack_high = task->stack_low + TASK_STACK_SIZE;
     task->entry = entry;
     task->arg = arg;
     task->id = next_task_id++;
     task->name = name != NULL ? name : "task";
-    task_init_state(task, &sched_class_fair, cpu, pinned, false, TASK_STATE_NEW);
+    task_init_state(task, &sched_class_fair, attr->cpu, attr->pinned, false, TASK_STATE_NEW);
+    if (attr->policy == TASK_SCHED_FIFO || attr->policy == TASK_SCHED_RR) {
+        task->sched.policy = (uint8_t)attr->policy;
+        task->sched.rt_priority = attr->rt_priority;
+        task->sched.rt_slice = 0U;
+        task->sched.class = &sched_class_rt;
+    }
+    task_ext_init_kthread(&task_ext_pool[index]);
+    task->ext = &task_ext_pool[index].base;
 
     task_write_canary(task);
     arch_task_init_context(task);
@@ -147,14 +192,35 @@ static struct task *task_create_common(bool pinned, uint32_t cpu, void (*entry)(
     return task;
 }
 
+struct task *task_create_kthread(void (*entry)(void *), void *arg,
+                                 const struct task_attr *attr,
+                                 const char *name)
+{
+    return task_create_common(attr, entry, arg, name);
+}
+
 struct task *task_create_on(uint32_t cpu, void (*entry)(void *), void *arg, const char *name)
 {
-    return task_create_common(true, cpu, entry, arg, name);
+    struct task_attr attr = {
+        .cpu = cpu,
+        .pinned = true,
+        .policy = TASK_SCHED_NORMAL,
+        .rt_priority = 0U,
+    };
+
+    return task_create_kthread(entry, arg, &attr, name);
 }
 
 struct task *task_create_unpinned(void (*entry)(void *), void *arg, const char *name)
 {
-    return task_create_common(false, this_cpu()->cpu_index, entry, arg, name);
+    struct task_attr attr = {
+        .cpu = this_cpu()->cpu_index,
+        .pinned = false,
+        .policy = TASK_SCHED_NORMAL,
+        .rt_priority = 0U,
+    };
+
+    return task_create_kthread(entry, arg, &attr, name);
 }
 
 struct task *task_create(void (*entry)(void *), void *arg, const char *name)
@@ -165,21 +231,18 @@ struct task *task_create(void (*entry)(void *), void *arg, const char *name)
 struct task *task_create_rt_on(uint32_t cpu, enum task_sched_policy policy, uint8_t priority, void (*entry)(void *),
                                void *arg, const char *name)
 {
-    struct task *task;
+    struct task_attr attr;
 
     if (policy != TASK_SCHED_FIFO && policy != TASK_SCHED_RR)
         panic("task_create_rt_on: invalid policy %u", (uint32_t)policy);
     if (priority < SCHED_RT_PRIO_MIN || priority > SCHED_RT_PRIO_MAX)
         panic("task_create_rt_on: invalid priority %u", priority);
 
-    task = task_create_common(true, cpu, entry, arg, name);
-    if (task == NULL)
-        return NULL;
-    task->sched.policy = (uint8_t)policy;
-    task->sched.rt_priority = priority;
-    task->sched.rt_slice = 0U;
-    task->sched.class = &sched_class_rt;
-    return task;
+    attr.cpu = cpu;
+    attr.pinned = true;
+    attr.policy = policy;
+    attr.rt_priority = priority;
+    return task_create_kthread(entry, arg, &attr, name);
 }
 
 struct task *task_create_rt(enum task_sched_policy policy, uint8_t priority, void (*entry)(void *), void *arg,
@@ -206,6 +269,8 @@ struct task *task_init_ap_idle(uint32_t cpu, uintptr_t stack_low, uintptr_t stac
     task->id = 0x80000000U | cpu;
     task->name = "ap-idle";
     task_init_state(task, &sched_class_idle, cpu, true, true, TASK_STATE_RUNNING);
+    task_ext_init_kthread(&ap_idle_exts[cpu]);
+    task->ext = &ap_idle_exts[cpu].base;
     task_write_canary(task);
     return task;
 }
@@ -359,8 +424,9 @@ void task_exit_ready(struct task *task)
 
 /*
  * 将完全回收的槽位归还任务池。调用方持有 task_pool_lock；目标任务已经
- * DEAD 且离开 CPU，因此不再挂有任何调度器链表节点。身份信息会被有意清除，
- * 栈内容则有意留给下一次 task_create()；canary 已由 task_join() 检查过。
+ * DEAD 且离开 CPU，因此不再挂有任何调度器链表节点。执行域扩展已由
+ * task_join() 在锁外 release，身份信息会被有意清除；栈内容则有意留给
+ * 下一次 task_create()；canary 已由 task_join() 检查过。
  */
 static void task_release_slot_locked(struct task *task)
 {
@@ -378,6 +444,7 @@ NORETURN void task_exit(int status)
 {
     struct cpu *cpu;
     struct task *cur;
+    struct task_ext *ext;
     uint64_t flags;
 
     cur = task_current_running("task_exit");
@@ -385,6 +452,12 @@ NORETURN void task_exit(int status)
         panic("task_exit: task %u still holds rt_mutex", cur->id);
     if (!task_check_canary(cur))
         panic("task_exit: task %u stack canary corrupted", cur->id);
+
+    ext = cur->ext;
+    if (ext == NULL || ext->ops == NULL)
+        panic("task_exit: task %u has no execution extension", cur->id);
+    if (ext->ops->detach != NULL)
+        ext->ops->detach(cur);
 
     /*
      * 在本地 rq_lock 下发布僵尸状态，然后切换出去。下一个任务会调用
@@ -409,6 +482,7 @@ NORETURN void task_exit(int status)
 bool task_join(struct task *target, int *status)
 {
     struct task *cur;
+    struct task_ext *ext;
     uint64_t flags;
     int exit_status;
 
@@ -449,6 +523,24 @@ bool task_join(struct task *target, int *status)
               target->cpu.switching_out ? 1U : 0U);
     }
     exit_status = target->exit.status;
+    ext = target->ext;
+    if (ext == NULL || ext->ops == NULL)
+        panic("task_join: task %u has no execution extension", target->id);
+    target->ext = NULL;
+    spin_unlock_irqrestore(&task_pool_lock, flags);
+
+    /*
+     * 执行域的最终清理可能获取 process/VM 锁或释放内存，因此放在任务池锁
+     * 之外。此时目标的 exit.done 已置位、槽位仍为 DEAD 且已被本次 join
+     * 认领，创建路径无法复用该槽位；清理完成后才归还槽位。
+     */
+    if (ext->ops->release != NULL)
+        ext->ops->release(ext);
+
+    spin_lock_irqsave(&task_pool_lock, &flags);
+    if (target->state != TASK_STATE_DEAD || !target->exit.done || target->cpu.on_cpu ||
+        target->cpu.switching_out)
+        panic("task_join: task %u changed during extension release", target->id);
     task_release_slot_locked(target);
     spin_unlock_irqrestore(&task_pool_lock, flags);
 

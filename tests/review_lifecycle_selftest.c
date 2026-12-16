@@ -7,9 +7,12 @@
 #include "panic.h"
 #include "platform.h"
 #include "sched.h"
+#include "sched_class.h"
 #include "sched_prio.h"
 #include "spinlock.h"
+#include "string.h"
 #include "task.h"
+#include "task_ext.h"
 #include "timer.h"
 #include "types.h"
 #include "waitqueue.h"
@@ -61,6 +64,46 @@ struct rl_ctx {
 };
 
 static struct rl_ctx rl;
+
+struct rl_mock_ext {
+    struct task_ext base;
+    uint32_t detach_count;
+    uint32_t release_count;
+    uint32_t release_irq_enabled;
+};
+
+static struct rl_mock_ext rl_mock_ext;
+
+static void rl_mock_detach(struct task *task)
+{
+    if (task == NULL || task->ext != &rl_mock_ext.base)
+        panic("review-lifecycle: mock ext detach on wrong task");
+    atomic_fetch_add_u32(&rl_mock_ext.detach_count, 1U);
+}
+
+static void rl_mock_release(struct task_ext *ext)
+{
+    if (ext != &rl_mock_ext.base)
+        panic("review-lifecycle: mock ext release on wrong extension");
+    atomic_store_release_u32(&rl_mock_ext.release_irq_enabled,
+                             arch_irq_enabled() ? 1U : 0U);
+    atomic_fetch_add_u32(&rl_mock_ext.release_count, 1U);
+}
+
+static const struct task_ext_ops rl_mock_ext_ops = {
+    .name = "review-mock",
+    .detach = rl_mock_detach,
+    .release = rl_mock_release,
+};
+
+static void rl_check_kthread_ext(const struct task *task, const char *what)
+{
+    if (task == NULL || task->ext == NULL || task->ext->ops == NULL ||
+        task->ext->ops->name == NULL ||
+        task->ext->domain != TASK_DOMAIN_KTHREAD ||
+        strcmp(task->ext->ops->name, "kthread") != 0)
+        panic("review-lifecycle: %s has no kthread extension", what);
+}
 
 static void rl_child_entry(void *arg)
 {
@@ -225,6 +268,77 @@ static void rl_join_ok(struct task *task, int expected, const char *what)
     if (!task_join(task, &status) || status != expected)
         panic("review-lifecycle: %s join failed status=%d expected=%d",
               what, status, expected);
+}
+
+static void rl_task_ext_group(struct rl_ctx *ctx)
+{
+    struct task_attr attr;
+    struct task *task;
+
+    rl_check_kthread_ext(&task_boot, "boot");
+    for (uint32_t i = 1U; i < CONFIG_SMP_CPUS; i++) {
+        if (cpus[i].idle_task == NULL)
+            panic("review-lifecycle: cpu %u has no idle task", i);
+        rl_check_kthread_ext(cpus[i].idle_task, "ap idle");
+    }
+    rl_check_kthread_ext(ctx->controller, "controller");
+
+    attr.cpu = 0U;
+    attr.pinned = false;
+    attr.policy = TASK_SCHED_NORMAL;
+    attr.rt_priority = 0U;
+    task = task_create_kthread(rl_child_entry, NULL, &attr, "rl-ext-fair");
+    if (task == NULL)
+        panic("review-lifecycle: fair attr task allocation failed");
+    if (task->sched.class != &sched_class_fair ||
+        task->sched.policy != TASK_SCHED_NORMAL ||
+        task->sched.rt_priority != 0U ||
+        task->cpu.pinned ||
+        task->cpu.affinity != 0U)
+        panic("review-lifecycle: fair task attributes wrong");
+    rl_check_kthread_ext(task, "fair kthread");
+    sched_enqueue(task);
+    rl_join_ok(task, 0, "fair attr task");
+
+    attr.cpu = 0U;
+    attr.pinned = true;
+    attr.policy = TASK_SCHED_FIFO;
+    attr.rt_priority = RL_PEER_PRIO;
+    task = task_create_kthread(rl_child_entry, NULL, &attr, "rl-ext-rt");
+    if (task == NULL)
+        panic("review-lifecycle: RT attr task allocation failed");
+    if (task->sched.class != &sched_class_rt ||
+        task->sched.policy != TASK_SCHED_FIFO ||
+        task->sched.rt_priority != RL_PEER_PRIO ||
+        !task->cpu.pinned)
+        panic("review-lifecycle: RT task attributes wrong");
+    rl_check_kthread_ext(task, "RT kthread");
+
+    atomic_store_release_u32(&rl_mock_ext.detach_count, 0U);
+    atomic_store_release_u32(&rl_mock_ext.release_count, 0U);
+    atomic_store_release_u32(&rl_mock_ext.release_irq_enabled, 0U);
+    rl_mock_ext.base.domain = TASK_DOMAIN_KTHREAD;
+    rl_mock_ext.base.ops = &rl_mock_ext_ops;
+    rl_mock_ext.base.flags = 0U;
+    task->ext = &rl_mock_ext.base;
+    sched_enqueue(task);
+
+    if (!rl_wait_zombie(task, RL_ZOMBIE_TICKS))
+        panic("review-lifecycle: ext task did not become a zombie");
+    if (atomic_load_acquire_u32(&rl_mock_ext.detach_count) != 1U ||
+        atomic_load_acquire_u32(&rl_mock_ext.release_count) != 0U)
+        panic("review-lifecycle: ext detach/release phase wrong");
+
+    rl_join_ok(task, 0, "ext lifecycle task");
+    if (atomic_load_acquire_u32(&rl_mock_ext.release_count) != 1U ||
+        atomic_load_acquire_u32(&rl_mock_ext.release_irq_enabled) != 1U)
+        panic("review-lifecycle: ext release phase wrong");
+
+    console_printf("review-lifecycle: task_ext detach=%u release=%u irq=%u\n",
+                   atomic_load_acquire_u32(&rl_mock_ext.detach_count),
+                   atomic_load_acquire_u32(&rl_mock_ext.release_count),
+                   atomic_load_acquire_u32(&rl_mock_ext.release_irq_enabled));
+    console_write("TEST PASS: review-lifecycle-task-ext\n");
 }
 
 static void rl_concurrent_pool_group(struct rl_ctx *ctx)
@@ -411,6 +525,7 @@ static void rl_controller_entry(void *arg)
     if (sched_current() != ctx->controller)
         panic("review-lifecycle: controller pointer mismatch");
 
+    rl_task_ext_group(ctx);
     rl_concurrent_pool_group(ctx);
     rl_claim_race_group(ctx);
     rl_negative_status_group(ctx);

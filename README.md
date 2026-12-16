@@ -10,7 +10,9 @@ Avatar OS task 专项学习项目：用 **x86_64 + QEMU/KVM** 做一个 kernel-o
 **阶段 1a–7 已完成；阶段 8a（RT 前置：高精度时间基准、hrtimer 与观测路径）与
 阶段 8（RT 调度类、唤醒抢占与 `rt_mutex` 优先级继承）均已完成。阶段 8 后补充了
 任务生命周期：`TASK_STATE_DEAD`、任务入口返回、`task_exit()`、`task_join()` 与
-静态槽回收（ADR 0015）。**
+静态槽回收（ADR 0015）。任务执行域扩展（task_ext）第一阶段骨架也已加入：
+kernel-thread 任务挂显式执行域扩展，调度属性通过 `task_attr` 与执行域创建
+分离；user thread/vCPU 域仅保留结构占位。**
 里程碑 tag：
 
 - `phase1a-1-boot-serial`：BSP 到 C、串口、测试基线；
@@ -436,6 +438,9 @@ CPU hotplug 和运行中任务迁移等后续内容尚未开始。任务退出/j
   也有自己的 scheduler、静态 idle task 和 timer。阶段 1a selftest 的 idle
   验证仍由 BSP 的一次 `sti; hlt` 唤醒 + AP 的 idle 计数组成。
 - 没有 TSS/IST、用户态、每任务地址空间；除 `#BP` 外的异常都按 fatal 处理。
+  `task_ext` 目前只有 kernel-thread 域有实际创建和生命周期实现；uthread/vcpu
+  扩展只保留类型骨架，trap/VM-exit 钩子、process/VM/vCPU owner 对象及用户态
+  返回路径尚未实现。
 - 低地址 `0x7000..0x7FFF` 被 AP trampoline/mailbox 占用；未来分配器必须避开。
 - GDT/页表/IDT 目前是共享的全局结构；没有每 CPU 的 TSS 或页表。
 - 调度器当前有 RT、fair 与 idle 三个类；fair 是简化的 weight+vruntime，RT
@@ -551,7 +556,7 @@ make test-review-fair      # review: weight/vruntime 边界（SMP=1）
 make test-review-rt        # review: PI/requeue/RR 边界（SMP=1）
 make test-review-affinity  # review: affinity/PI 守卫（SMP=2/4）
 make test-review-timeout   # review: 定时等待迁移（SMP=2/4）
-make test-review-lifecycle # review: 并发池/join（SMP=4/8）
+make test-review-lifecycle # review: 并发池/join/执行域扩展（SMP=4/8）
 make test-review-races     # review: enqueue/wake 与迁移竞争（SMP=4/8）
 make test-matrix           # SMP=1,2,4 依次跑阶段 1a 的 selftest
 make clean
@@ -671,8 +676,9 @@ normal 模式下每个 AP 也会初始化 scheduler/idle/timer，随后所有核
 - 动态行 `fair: window=N a=... b=... c=...`；QEMU 退出码 1；无 `PANIC:`。
 
 `make test-class-coexist` 通过 `selftest=class-coexist` 验证调度类创建与共存，
-支持 `SMP=1/2/4/8`。当前 API 的创建能力是：`task_create*()` 创建 fair 任务，
-`task_create_rt*()` 创建 RT FIFO/RR 任务；idle 类是每 CPU 的 boot/AP idle
+支持 `SMP=1/2/4/8`。当前 API 的创建能力是：`task_create*()`/`task_create_rt*()` 保留原有
+便捷入口，`task_create_kthread()` 通过显式 `task_attr` 创建 fair/RT
+kernel-thread 任务；idle 类是每 CPU 的 boot/AP idle
 任务，不是通用创建 API 可以动态创建的任务。测试先在 CPU0 上完成一轮本地测试，
 再依次为每个 AP 创建一个 RT99 控制任务；每个 AP 在自己的 CPU 上完成同样的
 本地测试后退出并被 CPU0 join。AP 测试串行执行，避免同时创建所有 CPU 的任务
@@ -869,17 +875,44 @@ main 上带回归验证）：
 - **生命周期/时间契约**：`task_join()` 文档明确槽位复用后的指针 ABA 风险；
   `task_sleep_ticks()`/`wait_queue_wait()` 明确 tick 超时必须小于 2^31。
 
+## 任务执行域扩展（task_ext）
+
+任务执行域与调度策略独立：`task.sched` 继续描述 fair/RT/idle 调度信息，
+`task->ext` 指向执行域扩展（见 [include/task_ext.h](include/task_ext.h)，
+默认 kernel-thread ops 与初始化位于 [kernel/task_ext.c](kernel/task_ext.c)）。
+
+- 当前实际创建的域只有 `TASK_DOMAIN_KTHREAD`：boot、AP idle 和所有普通任务
+  在初始化时挂显式 `kthread_ext`。`TASK_DOMAIN_UTHREAD`/`TASK_DOMAIN_VCPU`
+  的 `uthread_ext`/`vcpu_ext` 结构已预留，但没有创建入口。
+- [include/task.h](include/task.h) 新增 `struct task_attr` 与
+  `task_create_kthread(entry, arg, attr, name)`，把 CPU/绑定、fair/RT 策略和
+  RT 优先级从执行域创建中拆出。RT 任务当前要求 pinned 且优先级为 1..99，
+  fair 任务优先级必须为 0；`task_create()`/`task_create_on()`/
+  `task_create_unpinned()`/`task_create_rt*()` 仍作为便捷入口保留。
+- 生命周期扩展：`task_exit()` 在发布 DEAD 之前调用 `ops->detach(task)`，用于
+  从 owner 列表摘除；`task_join()` 在 `exit.done` 已发布、槽位尚未复用前，
+  在不持有 `task_pool_lock` 的回收者上下文调用 `ops->release(ext)`。两个回调
+  都可为 NULL；普通 kthread 没有额外清理，因此没有为每个普通任务增加动态
+  分配。
+- 扩展只保存执行域标识、ops 和少量域状态指针；地址空间/FPU/用户上下文、VM
+  和 guest 状态、process/vcpu 引用计数等放在各自 owner 对象中。trap/VM-exit
+  分派钩子留待 user thread/vCPU 真正接入时再定义。
+- 回归：`test-review-lifecycle` 的 `review-lifecycle-task-ext` 用 mock extension
+  验证 detach 在退出时调用、release 只在 join 时调用、release 回调执行时
+  `task_pool_lock` 已释放（IF 已恢复），并覆盖 `task_attr` 的 fair unpinned 与
+  RT pinned 创建路径。
+
 ## 目录
 
 `docs/stage-logs/` 与 `docs/adr/` 是历史记录，保留当时的文件路径；当前源码布局：
 
 ```text
 TASK_LEARNING_PLAN.md    学习计划
-include/                 公共契约头（cpu/sched/sched_class/sched_prio/rt_mutex/task/time/latency/list/trap/lapic/timer/preempt/spinlock/...）与 arch/x86_64/ 架构原语
+include/                 公共契约头（cpu/sched/sched_class/sched_prio/rt_mutex/task/task_ext/time/latency/list/trap/lapic/timer/preempt/spinlock/...）与 arch/x86_64/ 架构原语
 arch/x86_64/             启动、异常入口、AP trampoline、LAPIC、TSC/PIT 与忙等延迟、task switch、链接脚本、CPU bring-up
 driver/                  串口与 console 驱动
 init/                    内核入口与 cmdline/selftest 分派
-kernel/                  task.c
+kernel/                  task.c、task_ext.c
 kernel/sched/            调度状态机、调度类、抢占控制与内部接口
 kernel/locking/          spinlock、waitqueue、mutex、mutex_rt
 lib/                     string/mem 与 panic
@@ -893,7 +926,8 @@ logs/                    里程碑原始测试日志快照
 
 ## 当前约定
 
-- 源码布局：`kernel/task.c` 保留任务生命周期与阻塞/睡眠基础；`kernel/sched/`
+- 源码布局：`kernel/task.c` 保留任务生命周期与阻塞/睡眠基础，`kernel/task_ext.c`
+  提供执行域扩展的初始化和 kernel-thread 默认 ops；`kernel/sched/`
   放调度状态机、调度类与抢占控制（`sched.c` 是状态机核心，`sched_balance.c`
   负责 CPU 放置、亲和性迁移与 idle pull，`sched_rt/fair/idle.c` 是调度类，
   `preempt.c` 是抢占控制）；`kernel/locking/` 放 `spinlock`、`waitqueue`、
@@ -924,15 +958,20 @@ logs/                    里程碑原始测试日志快照
   `sched`（类/队列/公平与 RT 记账）、`pi`（rt_mutex PI 图）、`wait`（等待队列/
   tick 超时）、`timing`（hrtimer 截止与观测时间戳）、`links`（run/sleep/wait/
   hrtimer 节点）、`exit`（退出 status、switch-out done、joiner claim）。
-  `sp`/栈界、`state`/`preempt_count` 和 identity（entry/arg/id/name）仍在
-  `struct task` 顶层；`task_init_state()` 集中初始化 boot、AP idle 和任务池
-  三种来源的公共字段。较早的阶段小节和阶段日志里若有旧的扁平字段名，是当时
-  实现快照。
-- 任务生命周期：`task_exit()` 在 `rq_lock` 下写 `exit.status`/DEAD 后直接调度；
-  下一任务在 `sched_finish_switch()` 签收后调用 `task_exit_ready()` 设
-  `exit.done` 并唤醒 joiner。`task_join()` 在 `task_pool_lock` 下 claim 目标，
-  等待 `exit.done` 后把槽位复位为 NEW；`task_pool_lock` 串行化槽位分配、claim
-  和回收。entry 返回等价于 `task_exit(0)`；未 join 的 DEAD 任务不回收。
+  `sp`/栈界、`state`/`preempt_count`、identity（entry/arg/id/name）和执行域
+  扩展指针（`ext`）仍在 `struct task` 顶层；`task_init_state()` 集中初始化
+  boot、AP idle 和任务池三种来源的公共字段。较早的阶段小节和阶段日志里若有
+  旧的扁平字段名，是当时实现快照。
+- 执行域通过 `task->ext` 描述：当前普通任务、boot 和 AP idle 都挂显式
+  `kthread_ext`；user thread/vCPU 只保留骨架。执行域与 `sched` 的 fair/RT/idle
+  策略独立，不能用一个混合的 task type 枚举表达。共享资源 owner（process/VM）
+  和 trap/VM-exit 分派将在各自子系统实现。
+- 任务生命周期：`task_exit()` 在变为 DEAD 前调用 ext 的 detach，在 `rq_lock`
+  下写 `exit.status`/DEAD 后直接调度；下一任务在 `sched_finish_switch()` 签收后
+  调用 `task_exit_ready()` 设 `exit.done` 并唤醒 joiner。`task_join()` 在
+  `task_pool_lock` 下 claim 目标；等待 `exit.done` 后先在锁外 release ext，
+  再重新持锁把槽位复位为 NEW。`task_pool_lock` 串行化槽位分配、claim 和回收。
+  entry 返回等价于 `task_exit(0)`；未 join 的 DEAD 任务不回收。
 - 调度器用静态优先级表选择类（当前 `RT > fair > idle`），`sched_schedule()` 不写死
   fair 策略。RT 类按优先级 1..99 的 per-CPU FIFO 队列 + bitmap 选择；fair 类按
   vruntime 最小选择；权重默认 1024（范围 1..1048576），

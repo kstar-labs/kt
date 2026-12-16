@@ -27,10 +27,15 @@
  * （rbx、rbp、r12-r15）和 RSP；切换过程中 IF=0，因此调用者必须在其 API
  * 边界保存/恢复中断标志。新任务以 IF 使能状态启动。RFLAGS、FPU/SIMD 和
  * FS/GS 不参与切换。
+ *
+ * 任务的执行域由 task->ext 描述（见 task_ext.h）：调度类和策略与执行域
+ * 相互独立。当前所有普通 kernel thread、boot 和 AP idle 任务都带显式的
+ * kernel-thread 扩展；user thread/vCPU 的执行域结构已预留，尚未创建。
  */
 struct wait_queue;
 struct sched_class;
 struct rt_mutex;
+struct task_ext;
 
 /*
  * task_set_affinity() 接受的“任意 CPU”/未绑定哨兵值。任务的 cpu.affinity
@@ -134,6 +139,7 @@ struct task {
     void *arg;
     uint32_t id;
     const char *name;
+    struct task_ext *ext;    /* 执行域扩展；必须在入队前完成初始化 */
 };
 
 /* 调度器和 rt_mutex 使用的有效 RT 判定。 */
@@ -194,6 +200,31 @@ extern struct task task_boot;
 void task_init_boot(void);
 
 /*
+ * 创建 kernel-thread 域任务时的调度属性。调度策略与执行域分离：调用者通过
+ * task_attr 选择 fair（TASK_SCHED_NORMAL，rt_priority 必须为 0）或 RT FIFO/RR
+ * （rt_priority 为 1..99，且当前内核要求 pinned=true）。
+ *
+ * cpu 是初始亲和 CPU；pinned=false 只允许用于 fair 任务，调度器可以在入队/
+ * 唤醒放置时迁移它。cpu 的具体放置与 task_create_on()/task_create_unpinned()
+ * 的既有语义相同。
+ */
+struct task_attr {
+    uint32_t cpu;
+    bool pinned;
+    enum task_sched_policy policy;
+    uint8_t rt_priority;
+};
+
+/*
+ * 使用显式调度属性创建一个 kernel-thread 域任务。扩展初始化在任务入队前
+ * 完成；当前只实现 KTHREAD 域，uthread/vCPU 的创建入口在各自子系统接入时
+ * 提供。返回值与失败语义同 task_create_on()。
+ */
+struct task *task_create_kthread(void (*entry)(void *), void *arg,
+                                 const struct task_attr *attr,
+                                 const char *name);
+
+/*
  * 从静态任务池创建任务并准备其初始栈帧。池耗尽时返回 NULL；entry 为 NULL
  * 属于编程错误，会触发 panic。新任务以 TASK_STATE_READY 启动，links.run
  * 未链接；调度器必须先将其入队，它才能运行。池的分配/回收由全局锁串行化；
@@ -240,6 +271,9 @@ struct task *task_init_ap_idle(uint32_t cpu, uintptr_t stack_low,
  * 调用者必须是普通、非 idle 的 RUNNING 任务，且 IF 已使能、preempt_count == 0。
  * 它必须已经释放普通 mutex 和等待对象；上下文检查会识别自旋锁/irqsave 区段，
  * 仍持有的 rt_mutex 会被拒绝。不会自动释放任何仍持有的锁。
+ *
+ * 在发布 DEAD 状态之前，会调用 task->ext->ops->detach()（若存在），用于从
+ * owner 列表摘除任务；该回调不能阻塞，也不能释放 ext。
  */
 NORETURN void task_exit(int status);
 
@@ -252,6 +286,9 @@ NORETURN void task_exit(int status);
  * 并将槽位恢复为 TASK_STATE_NEW；本次调用之后该指针失效，直到后续
  * task_create() 返回同一槽位。目标无效、空闲或已被认领时返回 false。任务
  * 退出时若没有回收者，会保持 DEAD 僵尸状态，其槽位不会被复用。
+ *
+ * 在归还槽位之前，回收者会在不持有 task_pool_lock 的上下文中调用
+ * task->ext->ops->release()（若存在）。release 完成后槽位才会被复用。
  *
  * 重要限制：任务池按槽位地址识别任务，没有 generation/token。join 成功并回收
  * 槽位后，后续 task_create() 可能返回同一槽位；此时再把这个旧指针传给

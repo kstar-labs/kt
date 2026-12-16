@@ -26,7 +26,7 @@
 #   make test-review-affinity 运行审查：亲和性/PI 守卫约定（SMP>=2）
 #   make test-review-wait 运行审查：等待队列/互斥锁边界语义（SMP=1）
 #   make test-review-timebase 运行审查：TSC/hrtimer 边界语义（SMP=1）
-#   make test-review-lifecycle 运行审查：并发池/join 生命周期（SMP>=4）
+#   make test-review-lifecycle 运行审查：并发池/join/执行域扩展生命周期（SMP>=4）
 #   make test-review-fair 运行审查：动态权重与 vruntime 下限（SMP=1）
 #   make test-review-rt 运行审查：rt_mutex 交接与 RR+PI 行为（SMP=1）
 #   make test-review-races 运行审查：入队/唤醒与并发迁移的竞争（SMP>=4）
@@ -87,6 +87,7 @@ C_SRCS   := \
 	time/latency.c \
 	time/timer.c \
 	kernel/task.c \
+	kernel/task_ext.c \
 	kernel/sched/sched.c \
 	kernel/sched/sched_balance.c \
 	kernel/sched/sched_rt.c \
@@ -537,6 +538,7 @@ test-review-lifecycle: $(KERNEL_BIN)
 		--append "selftest=review-lifecycle" \
 		--log "$(BUILD_DIR)/test-review-lifecycle.log" \
 		--expect "boot: BSP reached C" \
+		--expect "TEST PASS: review-lifecycle-task-ext" \
 		--expect "TEST PASS: review-lifecycle-concurrent-pool" \
 		--expect "TEST PASS: review-lifecycle-join-claim" \
 		--expect "TEST PASS: review-lifecycle-negative-status" \
