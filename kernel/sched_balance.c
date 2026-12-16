@@ -37,30 +37,41 @@ static bool sched_affinity_guard_blocked_locked(const struct task *task)
 }
 
 /*
- * 用于未 pinned 的 fair 任务放置的负载指标。正在运行的 fair 任务和队列
- * 中的 fair 任务都计入；即使 fair 队列为空，运行 fair 任务的 CPU 也不算
- * idle。较小的静态任务上限使扫描成本对本阶段而言足够低。
+ * 用于未 pinned 的 fair 任务放置的负载指标。正在运行/已重新入队的 fair
+ * current、调度器已选出但尚未发布为 current 的 next_task，以及 fair runq
+ * 中的任务都计入；即使 fair 队列为空，运行 fair 任务的 CPU 也不算 idle。
+ *
+ * current 在切换窗口中可能已重新进入 runq，next_task 则已从 runq 取出；
+ * 按指针去重后统计，避免整颗 CPU 在切换窗口短暂显示为空载或重复计数。
+ * 较小的静态任务上限使扫描成本对本阶段而言足够低。
  */
 static void sched_fair_load_locked(struct cpu *cpu, uint32_t *nr, uint64_t *weight_sum)
 {
     list_node_t *node;
     uint32_t count = 0U;
     uint64_t sum = 0U;
-    struct task *current;
+    struct task *current = cpu->current;
+    struct task *next = cpu->next_task;
+
+    if (current != NULL && current->sched.class == &sched_class_fair &&
+        (current->state == TASK_STATE_RUNNING || current->sched.on_rq)) {
+        count++;
+        sum += current->sched.weight;
+    }
+    if (next != NULL && next != current && next->sched.class == &sched_class_fair) {
+        count++;
+        sum += next->sched.weight;
+    }
 
     for (node = list_first(&cpu->runq); node != NULL; node = list_node_next(node)) {
         struct task *task = list_node_parent(node, struct task, links.run);
 
+        if (task == current || task == next)
+            continue;
         if (task->sched.class == &sched_class_fair) {
             count++;
             sum += task->sched.weight;
         }
-    }
-
-    current = cpu->current;
-    if (current != NULL && current->sched.class == &sched_class_fair) {
-        count++;
-        sum += current->sched.weight;
     }
 
     *nr = count;

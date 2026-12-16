@@ -96,16 +96,19 @@ void wait_queue_update(wait_queue_t *wq, wait_update_fn update, void *arg)
 
 static void wait_queue_wake_one_locked(wait_queue_t *wq)
 {
-    list_node_t *node;
-    struct task *waiter;
+    /*
+     * 超时唤醒不获取 wait 队列锁，所以已超时、已经 READY 的等待者会暂时
+     * 残留节点。signal_one 不能把它的移除误算成一次有效唤醒，否则后面的
+     * 真实等待者会丢失这次 signal；跳过 stale 节点直到真正唤醒一个任务。
+     */
+    while (!list_is_empty(&wq->waiters)) {
+        list_node_t *node = list_delete_first(&wq->waiters);
+        struct task *waiter = list_node_parent(node, struct task, links.wait);
 
-    node = list_delete_first(&wq->waiters);
-    if (node == NULL)
-        return;
-
-    waiter = list_node_parent(node, struct task, links.wait);
-    waiter->wait.queue = NULL;
-    task_unblock(waiter);
+        waiter->wait.queue = NULL;
+        if (task_unblock(waiter))
+            return;
+    }
 }
 
 void wait_queue_wake_one(wait_queue_t *wq)

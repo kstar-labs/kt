@@ -203,8 +203,8 @@ void sched_init(struct task *idle_task)
     if (idle_task->sched.class != &sched_class_idle)
         panic("sched_init: idle task %u is not in the idle class", idle_task->id);
 
-    if (cpu->finish_task != NULL)
-        panic("sched_init: stale switch finish task on cpu %u", cpu->cpu_index);
+    if (cpu->finish_task != NULL || cpu->next_task != NULL)
+        panic("sched_init: stale switch state on cpu %u", cpu->cpu_index);
 
     spinlock_init(&cpu->rq_lock);
     list_init(&cpu->runq);
@@ -217,6 +217,7 @@ void sched_init(struct task *idle_task)
     cpu->current = idle_task;
     cpu->idle_task = idle_task;
     cpu->finish_task = NULL;
+    cpu->next_task = NULL;
     idle_task->cpu.on_cpu = true;
     idle_task->sched.on_rq = false;
     idle_task->cpu.wake_pending = false;
@@ -249,6 +250,7 @@ void sched_finish_switch(void)
     dead = prev->state == TASK_STATE_DEAD;
     prev->cpu.switching_out = false;
     cpu->finish_task = NULL;
+    cpu->next_task = NULL;
     spin_unlock(&cpu->rq_lock);
 
     /*
@@ -346,6 +348,8 @@ void sched_enqueue(struct task *task)
 
 bool sched_wake_locked(struct cpu *cpu, struct task *task)
 {
+    bool newly_woken = true;
+
     if (cpu == NULL || task == NULL)
         panic("sched_wake_locked: null cpu/task");
     if (task->cpu.affinity != cpu->cpu_index)
@@ -359,6 +363,8 @@ bool sched_wake_locked(struct cpu *cpu, struct task *task)
     if (task->cpu.on_cpu) {
         if (task != cpu->current)
             panic("sched_wake_locked: on_cpu task %u is not current", task->id);
+        if (task->cpu.wake_pending)
+            newly_woken = false;
         task->cpu.wake_pending = true;
     } else {
         task->cpu.wake_pending = false;
@@ -367,10 +373,10 @@ bool sched_wake_locked(struct cpu *cpu, struct task *task)
         sched_class_enqueue_locked(cpu, task);
     }
     atomic_store_release_u32(&cpu->need_resched, 1U);
-    return true;
+    return newly_woken;
 }
 
-void sched_unblock(struct task *task)
+bool sched_unblock(struct task *task)
 {
     struct cpu *source;
     struct cpu *target;
@@ -420,11 +426,11 @@ void sched_unblock(struct task *task)
             sched_unlock_cpu_pair(&pair);
             if (still_blocked)
                 continue;
-            return;
+            return false;
         }
         if (task->state != TASK_STATE_BLOCKED) {
             sched_unlock_cpu_pair(&pair);
-            return;
+            return false;
         }
         break;
     }
@@ -459,6 +465,7 @@ void sched_unblock(struct task *task)
         sched_kick_cpu(&cpus[target_cpu]);
     else if (local_preempt)
         sched_kick_self();
+    return woke;
 }
 
 void sched_set_pi_boost(struct task *task, uint8_t priority)
@@ -651,6 +658,13 @@ void sched_schedule(void)
                 if (task_rt_is_rr_effective(prev) && prev->sched.rt_slice == 0U)
                     tail = true;
                 prev->sched.rt_requeue_head = !tail;
+            } else if (yield && prev->sched.class == &sched_class_fair) {
+                /*
+                 * fair_enqueue 需要区分普通重新入队和显式 yield：后者必须
+                 * 排到当前其他可运行 fair 任务之后，否则低 vruntime 会让
+                 * sched_yield() 立即重新选中自己。
+                 */
+                prev->sched.yield_requested = true;
             }
             prev->state = TASK_STATE_READY;
             sched_class_enqueue_locked(cpu, prev);
@@ -706,6 +720,12 @@ void sched_schedule(void)
     next->state = TASK_STATE_RUNNING;
     next->cpu.on_cpu = true;
     next->cpu.wake_pending = false;
+    /*
+     * 在释放 rq_lock 之前登记 next。current 仍必须是 prev（spin_unlock 的
+     * preempt_enable 要递减 prev 的计数），但负载扫描需要看到这个已经出队、
+     * 即将运行的 fair 任务；否则切换窗口里整颗 CPU 会短暂显示为空载。
+     */
+    cpu->next_task = next;
     spin_unlock(&cpu->rq_lock);
     /*
      * spin_unlock() 会为旧的 current 任务调用 preempt_enable()，因此释放锁

@@ -104,6 +104,7 @@ static void console_vprintf_raw(const char *fmt, va_list ap)
         if (*p == '\0')
             break;
 
+        const char *modifier = p;
         if (*p == 'l') {
             p++;
             length = LEN_LONG;
@@ -114,6 +115,14 @@ static void console_vprintf_raw(const char *fmt, va_list ap)
         } else if (*p == 'z') {
             p++;
             length = LEN_SIZE;
+        }
+
+        if (*p == '\0') {
+            /* 格式串在长度修饰符处结束；按字面打印，不能越过终止符继续扫描。 */
+            console_putc_raw('%');
+            for (const char *q = modifier; q < p; q++)
+                console_putc_raw(*q);
+            break;
         }
 
         switch (*p) {

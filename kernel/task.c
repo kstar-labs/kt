@@ -422,7 +422,9 @@ bool task_join(struct task *target, int *status)
 
     /*
      * 在阻塞之前先认领目标，避免第二个 join 等待者与回收操作竞争。空闲
-     * 槽位无效；仍存活的任务可以在退出前被 join。在 exit.done 发布之前，
+     * 槽位无效；仍存活的任务可以在退出前被 join。任务池按槽位地址识别任务
+     * 且没有 generation：如果旧指针的槽位已被新任务复用，调用者无法与合法
+     * 指针区分，因此 join 成功后必须丢弃旧指针。在 exit.done 发布之前，
      * 目标不会被回收。
      */
     spin_lock_irqsave(&task_pool_lock, &flags);
@@ -526,11 +528,11 @@ void task_block(void)
     arch_irq_restore(flags);
 }
 
-void task_unblock(struct task *task)
+bool task_unblock(struct task *task)
 {
     if (task == NULL)
         panic("task_unblock: null task");
-    sched_unblock(task);
+    return sched_unblock(task);
 }
 
 void task_sleep_ticks(uint32_t ticks)

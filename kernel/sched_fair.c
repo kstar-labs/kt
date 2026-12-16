@@ -70,6 +70,23 @@ static void fair_enqueue(struct cpu *cpu, struct task *task)
     if (task->sched.vruntime < floor)
         task->sched.vruntime = floor;
 
+    /*
+     * 显式 yield：把 vruntime 抬到当前 runq 末尾，再按稳定顺序插入，使任务
+     * 排到同 CPU 上所有现有 fair 可运行任务之后。抬升而不是直接插到队尾，
+     * 是为了保持 runq 的 vruntime 升序不变量；只有一个可运行任务时 runq
+     * 为空，仍会立即选回自己。
+     */
+    if (task->sched.yield_requested) {
+        if (!list_is_empty(&cpu->runq)) {
+            node = list_last(&cpu->runq);
+            struct task *last = list_node_parent(node, struct task, links.run);
+
+            if (task->sched.vruntime < last->sched.vruntime)
+                task->sched.vruntime = last->sched.vruntime;
+        }
+        task->sched.yield_requested = false;
+    }
+
     /* 稳定顺序：vruntime 相同的任务排在更早到达者之后。 */
     for (node = list_first(&cpu->runq); node != NULL; node = list_node_next(node)) {
         struct task *other = list_node_parent(node, struct task, links.run);

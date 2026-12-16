@@ -16,6 +16,9 @@
 /*
  * 针对绝对 timer_ticks 截止时间的回绕安全比较。
  * 一旦 now 到达或超过 deadline 就返回 true。
+ *
+ * 只对 now 与 deadline 的距离小于半个 uint32_t 域（约 2^31-1 tick）的情况
+ * 有效；相对 timeout 大于该范围时，调用方必须拆分或使用绝对时间 API。
  */
 static inline bool timer_tick_reached(uint32_t now, uint32_t deadline)
 {

@@ -76,10 +76,17 @@ void sched_enqueue(struct task *task);
  * cpu.affinity 后在该 CPU 入队。目标 rq_lock 保护睡眠队列移除、READY 状态、
  * 调度类入队和 need_resched；远端目标会收到 reschedule IPI。调用者必须已经移除
  * links.wait 并更新等待条件。永不调度。
+ *
+ * 返回 true 表示本次调用让一个尚未被唤醒的 BLOCKED 任务变为可运行；如果任务
+ * 已经是 READY/RUNNING，或 on-CPU 任务已经带有 wake_pending，则返回 false。
+ * 等待队列的 signal_one 用这个返回值跳过已超时但残留队列节点的等待者。
  */
-void sched_unblock(struct task *task);
+bool sched_unblock(struct task *task);
 
-/* 同上，但调用者已经持有目标 CPU 的 rq_lock。 */
+/*
+ * 同上，但调用者已经持有目标 CPU 的 rq_lock。返回 true 仅表示本次调用新增了
+ * 一次唤醒；对已经 READY/RUNNING 或已设置 wake_pending 的任务返回 false。
+ */
 bool sched_wake_locked(struct cpu *cpu, struct task *task);
 
 /*

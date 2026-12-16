@@ -252,6 +252,11 @@ NORETURN void task_exit(int status);
  * 并将槽位恢复为 TASK_STATE_NEW；本次调用之后该指针失效，直到后续
  * task_create() 返回同一槽位。目标无效、空闲或已被认领时返回 false。任务
  * 退出时若没有回收者，会保持 DEAD 僵尸状态，其槽位不会被复用。
+ *
+ * 重要限制：任务池按槽位地址识别任务，没有 generation/token。join 成功并回收
+ * 槽位后，后续 task_create() 可能返回同一槽位；此时再把这个旧指针传给
+ * task_join() 会与复用它的新任务无法区分，可能误认领甚至提前回收新任务。因此
+ * 调用者必须在 join 成功后彻底丢弃该指针，不能依赖“旧指针返回 false”的保证。
  */
 bool task_join(struct task *task, int *status);
 
@@ -350,12 +355,17 @@ void task_block(void);
  * 并更新受保护的等待条件。可在任务上下文和 IRQ 上下文中安全调用；永不调度。
  * 若任务的 cpu.on_cpu 仍置位，则记录 cpu.wake_pending，由该任务自身的
  * task_block/调度器路径处理，避免重复加入运行队列。
+ *
+ * 返回 true 表示目标在本调用中从尚未唤醒变为可运行；目标已经 READY/RUNNING，
+ * 或 on-CPU 目标已经带有 wake_pending 时返回 false。等待队列的 signal_one
+ * 用它跳过已经超时但节点尚未清理的等待者。
  */
-void task_unblock(struct task *task);
+bool task_unblock(struct task *task);
 
 /*
  * 让当前任务至少睡眠 ticks 个定时器 tick。ticks == 0 时立即返回。被唤醒的任务
  * 会正常返回；需要知道唤醒原因时，调用者应使用等待队列并重新检查条件。
+ * ticks 必须小于 2^31（timer_tick_reached() 的半区间限制）；更大值不在契约内。
  */
 void task_sleep_ticks(uint32_t ticks);
 

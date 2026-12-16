@@ -47,13 +47,15 @@ struct cpu {
      * 各调度类队列、current/idle、由本 CPU 负责的任务状态转换以及每 CPU 睡眠
      * 队列；sleepq 存放带有活动 tick 超时的 BLOCKED 任务（task.links.sleep）。
      * finish_task 是前一个尚未被下一个任务签收上下文切换的任务；这也是 READY
-     * 迁移必须检查 task.cpu.switching_out 的原因。上述内容全部由 sched_init()
-     * 初始化。
+     * 迁移必须检查 task.cpu.switching_out 的原因。next_task 是已经选出、
+     * 即将发布为 current 的任务，供切换窗口的负载扫描使用，并在
+     * sched_finish_switch() 签收时清除。上述内容全部由 sched_init() 初始化。
      */
     spinlock_t rq_lock;
     struct task *current;
     struct task *idle_task;
     struct task *finish_task; /* 尚未签收的前一个任务 */
+    struct task *next_task;   /* 已选出、即将发布为 current 的任务 */
     list_t runq;             /* fair 运行队列（按 vruntime 排序） */
     list_t rt_queue[SCHED_RT_PRIO_LEVELS]; /* 阶段 8：RT FIFO/RR 队列 */
     uint64_t rt_bitmap[(SCHED_RT_PRIO_LEVELS + 63U) / 64U];

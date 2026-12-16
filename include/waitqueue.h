@@ -30,7 +30,8 @@ void wait_queue_init(wait_queue_t *wq);
 
 /*
  * 等待 cond(arg) 为真；当 timeout_ticks != 0 时，也等待绝对截止时间到期。
- * timeout_ticks == 0 表示无超时等待。条件为真时返回 true，超时时返回 false。
+ * timeout_ticks == 0 表示无超时等待；非 0 值必须小于 2^31 tick（timer_tick_reached()
+ * 的半区间限制），更大值不在契约内。条件为真时返回 true，超时时返回 false。
  * 回调在 wq->lock 下调用。必须从普通的 RUNNING 任务上下文调用，且抢占和本地
  * 中断均已开启。
  */
