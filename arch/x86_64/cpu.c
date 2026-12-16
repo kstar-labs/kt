@@ -13,7 +13,7 @@
 #include "trap.h"
 #include "wait.h"
 
-_Static_assert(offsetof(struct cpu, self) == 0,
+STATIC_ASSERT(offsetof(struct cpu, self) == 0,
                "this_cpu() expects self at GS:0");
 
 #define AP_STACK_SIZE 16384U

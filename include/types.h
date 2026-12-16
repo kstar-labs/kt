@@ -34,7 +34,7 @@ typedef _Bool bool;
 #define USED __attribute__((used))
 #define PACKED __attribute__((packed))
 #define ALIGNED(n) __attribute__((aligned(n)))
-
+#define STATIC_ASSERT(cond, msg) _Static_assert(cond, msg)
 #define offsetof(type, member) __builtin_offsetof(type, member)
 
 #endif /* TASK_LAB_TYPES_H */

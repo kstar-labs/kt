@@ -24,10 +24,10 @@ struct ap_boot_mailbox {
     uint32_t cpu_index;
 } PACKED;
 
-_Static_assert(offsetof(struct ap_boot_mailbox, stack_top) ==
+STATIC_ASSERT(offsetof(struct ap_boot_mailbox, stack_top) ==
                    AP_BOOT_MAILBOX_STACK_TOP_OFF,
                "mailbox stack_top offset");
-_Static_assert(offsetof(struct ap_boot_mailbox, cpu_index) ==
+STATIC_ASSERT(offsetof(struct ap_boot_mailbox, cpu_index) ==
                    AP_BOOT_MAILBOX_CPU_INDEX_OFF,
                "mailbox cpu_index offset");
 

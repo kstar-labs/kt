@@ -31,15 +31,15 @@ struct idtr {
     uint64_t base;
 } PACKED;
 
-_Static_assert(sizeof(struct idt_gate) == 16, "IDT gate must be 16 bytes");
-_Static_assert(sizeof(struct idtr) == 10, "IDTR descriptor must be 10 bytes");
-_Static_assert(offsetof(struct trap_frame, vector) == 120,
+STATIC_ASSERT(sizeof(struct idt_gate) == 16, "IDT gate must be 16 bytes");
+STATIC_ASSERT(sizeof(struct idtr) == 10, "IDTR descriptor must be 10 bytes");
+STATIC_ASSERT(offsetof(struct trap_frame, vector) == 120,
                "trap_frame layout must match exception.S");
-_Static_assert(offsetof(struct trap_frame, error_code) == 128,
+STATIC_ASSERT(offsetof(struct trap_frame, error_code) == 128,
                "trap_frame layout must match exception.S");
-_Static_assert(offsetof(struct trap_frame, rip) == 136,
+STATIC_ASSERT(offsetof(struct trap_frame, rip) == 136,
                "trap_frame layout must match exception.S");
-_Static_assert(sizeof(struct trap_frame) == 176,
+STATIC_ASSERT(sizeof(struct trap_frame) == 176,
                "trap_frame layout must match exception.S");
 
 static struct idt_gate idt[256] ALIGNED(16);

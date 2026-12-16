@@ -15,12 +15,12 @@
 #include "types.h"
 
 #define TASK_STACK_SIZE 16384U
-#define MAX_TASKS       16U
+#define MAX_TASKS       64U
 #define TASK_STACK_CANARY 0x5A5A5A5A5A5A5A5AULL
 
-_Static_assert(offsetof(struct task, sp) == 0,
+STATIC_ASSERT(offsetof(struct task, sp) == 0,
                "arch_context_switch stores prev->sp at offset 0");
-_Static_assert((TASK_STACK_SIZE % 16U) == 0,
+STATIC_ASSERT((TASK_STACK_SIZE % 16U) == 0,
                "task stacks must be 16-byte aligned at the top");
 
 extern uint8_t boot_stack_bottom[];

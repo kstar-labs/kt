@@ -18,7 +18,7 @@
   - `#BP`（INT3）打印现场并返回，用于验证 trap frame 保存/恢复；
   - 其它 CPU 异常打印现场后 panic；未知外部向量 panic（当前没有启用任何 IRQ）。
 - `include/trap.h`
-  - trap frame 结构与向量号；用 `_Static_assert` 固定 C 布局与汇编一致。
+  - trap frame 结构与向量号；用 `STATIC_ASSERT` 固定 C 布局与汇编一致。
 - `kernel/main.c`
   - 启动早期执行 `idt_init()`；selftest 路径执行 `trap_breakpoint_test()` 并检查
     INT3 能返回。

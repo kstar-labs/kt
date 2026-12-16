@@ -21,9 +21,9 @@
 #define LOCK_TEST_IRQSAVE_MS  10U
 
 /* IRQ flags 必须保存在调用点，而不是锁对象中。 */
-_Static_assert(sizeof(spinlock_t) == sizeof(uint32_t),
+STATIC_ASSERT(sizeof(spinlock_t) == sizeof(uint32_t),
                "spinlock_t must contain only the lock word");
-_Static_assert(offsetof(spinlock_t, lock) == 0,
+STATIC_ASSERT(offsetof(spinlock_t, lock) == 0,
                "spinlock_t lock word must be the only member");
 
 struct lock_test_ctx {

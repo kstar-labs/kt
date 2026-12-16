@@ -32,7 +32,7 @@
 ## 不变量 / 契约
 
 - `GS_BASE` 指向 `struct cpu`，且 `self` 必须在偏移 0；
-  `_Static_assert(offsetof(struct cpu, self) == 0)` 保护该契约。
+  `STATIC_ASSERT(offsetof(struct cpu, self) == 0)` 保护该契约。
 - 进入 IDT handler 时 IF=0；handler 只更新本核计数或 panic，不调度、不睡眠。
 - fixed IPI 处理完必须 EOI；spurious 中断不能 EOI。
 - 目前只有 BSP 有 per-CPU 初始化；AP 仍由后续切片拉起。

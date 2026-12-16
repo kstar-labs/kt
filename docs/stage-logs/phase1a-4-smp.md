@@ -56,7 +56,7 @@
   这是 QEMU 默认拓扑的假设，不是通用硬件实现。
 - AP 在设置好 GS、IDT、LAPIC 后才打印并发布 `online`；BSP 用 acquire load
   等待，因此看到 online 后读取本核发布的字段是合法的。
-- `this_cpu()` 依赖 `struct cpu.self` 在偏移 0，已有 `_Static_assert`。
+- `this_cpu()` 依赖 `struct cpu.self` 在偏移 0，已有 `STATIC_ASSERT`。
 - AP 的 `cpu_index`、栈顶来自 mailbox；BSP 在 AP online 前不覆盖 mailbox。
 - 启动期间 BSP 使能中断前完成 IDT/LAPIC/GS；AP 在进入 idle 前才
   `sti; hlt`。所有 handler 都不调度、不睡眠。
