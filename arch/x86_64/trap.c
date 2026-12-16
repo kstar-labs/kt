@@ -152,9 +152,8 @@ static void trap_handle(struct trap_frame *frame)
 
     if (vector == TRAP_VECTOR_RESCHED) {
         hme = host_this_cpu();
-        me = this_cpu();
         atomic_fetch_add_u32(&hme->resched_ipi_count, 1U);
-        atomic_store_release_u32(&me->need_resched, 1U);
+        sched_request_resched();
         lapic_eoi();
         return;
     }
@@ -196,12 +195,11 @@ bool in_irq_context(void)
 
 void trap_return_check(void)
 {
-    struct cpu *me = this_cpu();
     struct host_cpu *hme = host_this_cpu();
 
     if (!preemptible())
         return;
-    if (atomic_load_acquire_u32(&me->need_resched) == 0U)
+    if (!sched_need_resched())
         return;
 
     hme->trap_sched_count++;

@@ -445,10 +445,12 @@ CPU hotplug 和运行中任务迁移等后续内容尚未开始。任务退出/j
   扩展只保留类型骨架，trap/VM-exit 钩子、process/VM/vCPU owner 对象及用户态
   返回路径尚未实现。
 - 调度器核心已经通过 `port_*` 与架构解耦；宿主硬件、异常、timer、诊断和
-  latency 状态在 task-lab 的 `struct host_cpu` 中，运行时 `struct cpu` 只保留
-  调度状态与少量身份/集成字段（`self`/`cpu_index`/`online`/`need_resched`/
-  `timer_ticks`）。time/hrtimer 仍是独立配套层，任务/栈/ext 仍是静态池，公共
-  符号命名空间也尚未整理。porting contract 见 [docs/porting.md](docs/porting.md)。
+  latency 状态在 task-lab 的 `struct host_cpu` 中。运行时 `struct cpu` 保留的
+  `self`/`cpu_index`/`online`/`need_resched`/`timer_ticks` 也已通过
+  `sched_cpu_bind()`/`sched_cpu_set_online()`/`sched_request_resched()`/
+  `sched_tick_event()` 事件接口更新，宿主不再直接写这些字段。time/hrtimer
+  后续会整理成独立时间配套模块，任务/栈/ext 暂保留静态池，公共符号命名空间
+  也待统一。porting contract 见 [docs/porting.md](docs/porting.md)。
 - 低地址 `0x7000..0x7FFF` 被 AP trampoline/mailbox 占用；未来分配器必须避开。
 - GDT/页表/IDT 目前是共享的全局结构；没有每 CPU 的 TSS 或页表。
 - 调度器当前有 RT、fair 与 idle 三个类；fair 是简化的 weight+vruntime，RT
@@ -904,8 +906,11 @@ main 上带回归验证）：
   `kernel/locking/*.c` 已不再直接包含 x86/trap/lapic 头或调用架构入口，需要的
   操作统一走 port 接口；`sp` 偏移 0 等 x86_64 约束已移入 x86_64 port/上下文
   切换实现。
-- 新增 `kernel/kernel_cpu.c`，由运行时持有 `cpus[MAX_CPUS]` 数组；宿主在 CPU
-  bring-up 时初始化所有 CPU 对象，并通过 `port_this_cpu()` 返回当前实例。
+- 新增 `kernel/kernel_cpu.c`，由运行时持有 `cpus[MAX_CPUS]` 数组；宿主通过
+  `sched_cpu_bind()` 绑定运行时 CPU，再配置 `port_this_cpu()` 基址。
+- 宿主对运行时每 CPU 状态的写入统一走事件 API：`sched_cpu_bind()`、
+  `sched_cpu_set_online()`、`sched_request_resched()`、`sched_tick_event()`；
+  trap 返回路径通过 `sched_need_resched()` 查询待处理的重调度请求。
 
 完整的 port API、宿主必须交付的 tick/trap/IPI/idle 事件、当前时间/内存依赖和
 后续拆分计划见 [docs/porting.md](docs/porting.md)。

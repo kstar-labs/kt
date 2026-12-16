@@ -117,11 +117,8 @@ void timer_interrupt(void)
                 hcpu->timer_next_tick_ns = isr_now_ns + TIMER_TICK_PERIOD_NS;
         }
 
-        atomic_fetch_add_u32(&cpu->timer_ticks, 1U);
         latency_tick(isr_now_ns);
-        task_sleep_tick(); /* 让 tick 超时的睡眠任务到期；不调度 */
-        if (sched_tick())  /* 调度类记账；不调度 */
-            atomic_store_release_u32(&cpu->need_resched, 1U);
+        sched_tick_event(); /* tick/timeout/调度类记账；不调度 */
     }
 
     if (hcpu->timer_oneshot != 0U) {

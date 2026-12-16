@@ -547,11 +547,24 @@ void sched_set_pi_boost(struct task *task, uint8_t priority)
     }
 }
 
+void sched_request_resched(void)
+{
+    struct cpu *cpu = port_this_cpu();
+
+    atomic_store_release_u32(&cpu->need_resched, 1U);
+}
+
+bool sched_need_resched(void)
+{
+    struct cpu *cpu = port_this_cpu();
+
+    return atomic_load_acquire_u32(&cpu->need_resched) != 0U;
+}
+
 /*
  * timer tick 记账。运行于 timer IRQ 上下文，且从不调度；当当前调度类
  * 需要进行重调度判断时返回 true（fair 记账、RR 时间片耗尽或 idle）。
- * 调用方只有在它返回 true 或其他事件已设置 need_resched 时，才会置位
- * need_resched。
+ * sched_tick_event() 会根据返回值请求重调度。
  */
 bool sched_tick(void)
 {
@@ -571,6 +584,16 @@ bool sched_tick(void)
     spin_unlock(&cpu->rq_lock);
     port_irq_restore(flags);
     return need;
+}
+
+void sched_tick_event(void)
+{
+    struct cpu *cpu = port_this_cpu();
+
+    atomic_fetch_add_u32(&cpu->timer_ticks, 1U);
+    task_sleep_tick();
+    if (sched_tick())
+        sched_request_resched();
 }
 
 bool task_set_weight(struct task *task, uint32_t weight)

@@ -55,13 +55,8 @@ void cpu_init_local(uint32_t cpu_index)
     struct cpu *me;
     struct host_cpu *hme;
 
-    if (cpu_index >= MAX_CPUS)
-        panic("cpu index %u out of range", cpu_index);
-
-    me = &cpus[cpu_index];
+    me = sched_cpu_bind(cpu_index);
     hme = &host_cpus[cpu_index];
-    me->self = me;
-    me->cpu_index = cpu_index;
     arch_set_gs_base((uintptr_t)me);
 
     if (this_cpu() != me)
@@ -96,7 +91,7 @@ void cpu_init_bsp(void)
 
     console_printf("cpu %u: online apic_id=%u\n", me->cpu_index, hme->apic_id);
 
-    atomic_store_release_u32(&me->online, 1U);
+    sched_cpu_set_online(me->cpu_index, true);
 }
 
 NORETURN void cpu_idle_loop(void)
@@ -113,7 +108,6 @@ NORETURN void cpu_idle_loop(void)
 
 NORETURN void cpu_ap_entry(uint32_t cpu_index)
 {
-    struct cpu *me;
     struct host_cpu *hme;
 
     if (cpu_index == 0U || cpu_index >= CONFIG_SMP_CPUS)
@@ -124,10 +118,9 @@ NORETURN void cpu_ap_entry(uint32_t cpu_index)
     idt_load();
     lapic_init();
 
-    me = this_cpu();
     hme = host_this_cpu();
     hme->apic_id = lapic_id();
-    console_printf("cpu %u: online apic_id=%u\n", me->cpu_index, hme->apic_id);
+    console_printf("cpu %u: online apic_id=%u\n", cpu_index, hme->apic_id);
 
     if (ap_scheduler_should_start()) {
         struct task *idle = task_init_ap_idle(cpu_index,
@@ -137,7 +130,7 @@ NORETURN void cpu_ap_entry(uint32_t cpu_index)
         timer_start();
     }
 
-    atomic_store_release_u32(&me->online, 1U);
+    sched_cpu_set_online(cpu_index, true);
     cpu_idle_loop();
 }
 

@@ -53,6 +53,17 @@ struct cpu;
  */
 
 /*
+ * 运行时每 CPU 身份绑定。宿主在 CPU bring-up 设置自己的每 CPU 寻址之前调用，
+ * 并用返回值作为该 CPU 的运行时对象。模块负责维护 self/cpu_index，宿主不再
+ * 直接写这两个字段。
+ */
+struct cpu *sched_cpu_bind(uint32_t cpu_index);
+
+/* 宿主在 CPU 可参与调度时标记 online 状态；运行时不再由宿主直接写字段。 */
+void sched_cpu_set_online(uint32_t cpu_index, bool online);
+bool sched_cpu_is_online(uint32_t cpu_index);
+
+/*
  * 初始化本 CPU 的调度器。idle_task 必须是当前正在运行的任务，必须处于
  * TASK_STATE_RUNNING，且不在运行队列中。它同时成为 current 和 idle_task。
  * 运行队列与睡眠队列初始为空，CPU 的 rq_lock 也在这里初始化。
@@ -129,10 +140,25 @@ void sched_finish_switch(void);
  * 当前 CPU 的定时器 tick 记账入口。在定时器 IRQ 上下文中运行，在本 CPU 的
  * rq_lock 下调用当前任务的 sched.class->tick 钩子（fair 推进
  * sched.vruntime/sched.runtime_ticks；RR 消耗 sched.rt_slice），且永不调度。
- * 当调度类希望定时器 ISR 置位 need_resched 时返回 true；FIFO RT 的 tick 返回
- * false。need_resched/调度仍由定时器 ISR 和 trap 返回路径负责。
+ * 返回 true 表示本次 tick 应请求重调度；FIFO RT 的 tick 返回 false。
  */
 bool sched_tick(void);
+
+/*
+ * 一个完整的调度 tick 事件：递增当前 CPU 的 timer_ticks，处理到期的 tick
+ * 睡眠任务，再调用 sched_tick()；需要时设置 need_resched。由宿主定时器 ISR
+ * 调用，永不调度。
+ */
+void sched_tick_event(void);
+
+/*
+ * 宿主事件：为当前 CPU 请求一次重调度。可在 IRQ 上下文调用；只做事件记账，
+ * 不调度。
+ */
+void sched_request_resched(void);
+
+/* 查询当前 CPU 是否有待处理的重调度请求；供宿主 trap 返回等路径使用。 */
+bool sched_need_resched(void);
 
 /*
  * 当前 CPU 的核心调度入口。可以在本地中断关闭或开启时调用；它保存标志，获取本 CPU

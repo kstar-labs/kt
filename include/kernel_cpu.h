@@ -27,8 +27,9 @@
  *     以及每 CPU 睡眠队列；
  *   - finish_task 是前一个尚未被签收切换的任务；next_task 是已选出、尚未
  *     成为 current 的任务，用于切换窗口的负载扫描；
- *   - online/need_resched/timer_ticks 是宿主集成字段：宿主在 CPU 上线、发送
- *     reschedule 事件和 tick 时更新它们，运行时负责消费/使用。
+ *   - online/need_resched/timer_ticks 是集成状态：宿主分别通过
+ *     sched_cpu_set_online()/sched_request_resched()/sched_tick_event() 事件更新，
+ *     不再直接写字段。
  * 这些字段由 sched_init() 初始化，并由 port_this_cpu() 绑定的 CPU 对象持有。
  */
 #define MAX_CPUS 8U
