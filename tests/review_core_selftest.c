@@ -121,6 +121,16 @@ static void rc_check_console(void)
     console_printf("rvfmt: d=%d u=%u x=%x ll=%lld ld=%ld zu=%zu s=%s c=%c pct=%%\n",
                    -123, 4000000000U, 0xCAFEU, -9000000000LL,
                    -123456789L, (size_t)42U, "hello", 'Z');
+    {
+        /* 通过变量传递，避免编译器对故意构造的错误格式串做编译期检查。 */
+        char tail_l[] = "rvfmt-tail-l: %l";
+        char tail_z[] = "rvfmt-tail-z: %z";
+
+        console_printf(tail_l, 0);
+        console_write("\n");
+        console_printf(tail_z, 0);
+        console_write("\n");
+    }
     console_write("TEST PASS: review-console-format\n");
 }
 

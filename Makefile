@@ -351,6 +351,7 @@ test-balance: $(KERNEL_BIN)
 		--log "$(BUILD_DIR)/test-balance.log" \
 		--expect "boot: BSP reached C" \
 		--expect "smp: online=4/4" \
+		--expect "TEST PASS: balance-weight-placement" \
 		--expect "TEST PASS: balance-spread" \
 		--expect "TEST PASS: balance-pinned" \
 		--expect "TEST PASS: balance-wake-placement" \
@@ -495,6 +496,7 @@ test-review-wait: $(KERNEL_BIN)
 		--expect "TEST PASS: review-wait-wake-all" \
 		--expect "TEST PASS: review-wait-empty-signal" \
 		--expect "TEST PASS: review-wait-timeout-order" \
+		--expect "TEST PASS: review-wait-stale-timeout" \
 		--expect "TEST PASS: review-mutex-three-waiters" \
 		--expect "TEST PASS: review-wait" \
 		--expect "TEST PASS: review-wait-one-signal-one" \
@@ -554,6 +556,7 @@ test-review-fair: $(KERNEL_BIN)
 		--append "selftest=review-fair" \
 		--log "$(BUILD_DIR)/test-review-fair.log" \
 		--expect "boot: BSP reached C" \
+		--expect "TEST PASS: review-fair-yield" \
 		--expect "TEST PASS: review-weight-dynamic" \
 		--expect "TEST PASS: review-vruntime-floor" \
 		--expect "TEST PASS: review-fair" \
@@ -615,6 +618,8 @@ test-review-core: $(KERNEL_BIN)
 		--expect "TEST PASS: review-trap-breakpoint" \
 		--expect "TEST PASS: review-console-format" \
 		--expect "rvfmt: d=-123 u=4000000000 x=cafe ll=-9000000000 ld=-123456789 zu=42 s=hello c=Z pct=%" \
+		--expect "rvfmt-tail-l: %l" \
+		--expect "rvfmt-tail-z: %z" \
 		--expect "TEST PASS: review-core" \
 		--expect-cpu-lines
 

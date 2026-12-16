@@ -24,6 +24,7 @@
 #define RF_WARMUP_TICKS 20U
 #define RF_WEIGHT_DEFAULT 1024U
 #define RF_WEIGHT_HEAVY 2048U
+#define RF_YIELD_B_VRUNTIME 10000U
 
 struct rf_ctx;
 
@@ -39,6 +40,42 @@ struct rf_ctx {
 };
 
 static struct rf_ctx rf;
+
+struct rf_yield_ctx {
+    uint32_t a_first;
+    uint32_t a_after_yield;
+    uint32_t b_before_a_resume;
+    struct task *a;
+    struct task *b;
+};
+
+static struct rf_yield_ctx rf_yield;
+
+static void rf_yield_a_entry(void *arg)
+{
+    struct rf_yield_ctx *ctx = arg;
+    uint64_t flags = arch_irq_save();
+    struct task *cur = sched_current();
+
+    atomic_store_release_u32(&ctx->a_first, 1U);
+    cur->preempt_count = 0U;
+    sched_yield();
+    atomic_store_release_u32(&ctx->a_after_yield, 1U);
+    arch_irq_restore(flags);
+    task_exit(0);
+}
+
+static void rf_yield_b_entry(void *arg)
+{
+    struct rf_yield_ctx *ctx = arg;
+    struct task *cur = sched_current();
+
+    if (atomic_load_acquire_u32(&ctx->a_first) != 0U &&
+        atomic_load_acquire_u32(&ctx->a_after_yield) == 0U)
+        atomic_store_release_u32(&ctx->b_before_a_resume, 1U);
+    cur->preempt_count = 0U;
+    task_exit(0);
+}
 
 static void rf_hog_entry(void *arg)
 {
@@ -103,6 +140,50 @@ static void rf_stop_hogs(struct rf_ctx *ctx, struct task *a, struct task *b)
     atomic_store_release_u32(&ctx->stop[1], 1U);
     rf_join_ok(a, "hog0");
     rf_join_ok(b, "hog1");
+}
+
+static void rf_check_yield_tail(void)
+{
+    struct rf_yield_ctx *ctx = &rf_yield;
+    uint64_t flags;
+    int status = -1;
+
+    ctx->a_first = 0U;
+    ctx->a_after_yield = 0U;
+    ctx->b_before_a_resume = 0U;
+    ctx->a = task_create_on(0U, rf_yield_a_entry, ctx, "rf-yield-a");
+    if (ctx->a == NULL)
+        panic("review-fair: yield A allocation failed");
+    ctx->b = task_create_on(0U, rf_yield_b_entry, ctx, "rf-yield-b");
+    if (ctx->b == NULL)
+        panic("review-fair: yield B allocation failed");
+
+    /*
+     * 让 A 先运行，并给 A/B 预置 preempt_count 防止 timer 在入口标志
+     * 建立前穿插。A 以关中断的 sched_yield() 让出：修复后应把 A 排到
+     * runq 尾部，B 先运行；旧实现会因 A 的 vruntime 更低而立刻选回 A。
+     */
+    flags = arch_irq_save();
+    ctx->a->sched.vruntime = 1U;
+    ctx->b->sched.vruntime = RF_YIELD_B_VRUNTIME;
+    ctx->a->preempt_count = 1U;
+    ctx->b->preempt_count = 1U;
+    sched_enqueue(ctx->a);
+    sched_enqueue(ctx->b);
+    arch_irq_restore(flags);
+
+    if (!task_join(ctx->a, &status) || status != 0)
+        panic("review-fair: yield A join failed status=%d", status);
+    status = -1;
+    if (!task_join(ctx->b, &status) || status != 0)
+        panic("review-fair: yield B join failed status=%d", status);
+    ctx->a = NULL;
+    ctx->b = NULL;
+    if (ctx->a_first != 1U || ctx->a_after_yield != 1U ||
+        ctx->b_before_a_resume != 1U)
+        panic("review-fair: yield order first=%u after=%u b_before=%u",
+              ctx->a_first, ctx->a_after_yield, ctx->b_before_a_resume);
+    console_write("TEST PASS: review-fair-yield\n");
 }
 
 static void rf_check_dynamic_weight(struct rf_ctx *ctx)
@@ -224,6 +305,7 @@ static void rf_controller_entry(void *arg)
     if (sched_current() != ctx->controller)
         panic("review-fair: controller pointer mismatch");
 
+    rf_check_yield_tail();
     rf_check_dynamic_weight(ctx);
     rf_check_weight_bounds();
     rf_check_vruntime_floor(ctx);

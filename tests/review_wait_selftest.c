@@ -31,6 +31,8 @@
 #define RW_TIMEOUT_BASE 20U
 #define RW_TIMEOUT_STEP 10U
 #define RW_TIMEOUT_SLEEP 60U
+#define RW_STALE_TIMEOUT_TICKS 100U
+#define RW_STALE_BUSY_TICKS 300U
 
 struct rw_ctx;
 
@@ -49,6 +51,8 @@ struct rw_ctx {
     uint32_t order_seq;
     uint32_t order[RW_GROUP];
     uint32_t mutex_counter;
+    uint32_t stale_first_timed_out;
+    uint32_t stale_second_woke;
 };
 
 struct rw_counts {
@@ -438,6 +442,137 @@ static void rw_mutex_group(struct rw_ctx *ctx)
     console_write("TEST PASS: review-mutex-three-waiters\n");
 }
 
+static bool rw_never_ready(void *arg)
+{
+    (void)arg;
+    return false;
+}
+
+static void rw_stale_first_entry(void *arg)
+{
+    struct rw_ctx *ctx = arg;
+
+    if (this_cpu()->cpu_index != 0U)
+        panic("review-wait: stale first waiter ran on cpu %u",
+              this_cpu()->cpu_index);
+    if (wait_queue_wait(&ctx->target_wq, rw_never_ready, ctx,
+                        RW_STALE_TIMEOUT_TICKS))
+        panic("review-wait: always-false waiter saw true condition");
+    ctx->stale_first_timed_out = 1U;
+    task_exit(0);
+}
+
+static void rw_stale_second_entry(void *arg)
+{
+    struct rw_ctx *ctx = arg;
+
+    if (this_cpu()->cpu_index != 0U)
+        panic("review-wait: stale second waiter ran on cpu %u",
+              this_cpu()->cpu_index);
+    if (!wait_queue_wait(&ctx->target_wq, rw_token_ready, ctx, 0U))
+        panic("review-wait: untimed stale waiter returned false");
+    ctx->stale_second_woke = 1U;
+    task_exit(0);
+}
+
+static bool rw_task_is_ready_offcpu(struct task *task)
+{
+    uint64_t flags = arch_irq_save();
+    bool ready;
+
+    spin_lock(&cpus[0].rq_lock);
+    ready = task->state == TASK_STATE_READY && !task->cpu.on_cpu &&
+            !task->cpu.switching_out;
+    spin_unlock(&cpus[0].rq_lock);
+    arch_irq_restore(flags);
+    return ready;
+}
+
+static void rw_wait_task_ready_busy(struct task *task)
+{
+    uint32_t start = atomic_load_acquire_u32(&cpus[0].timer_ticks);
+
+    while (!rw_task_is_ready_offcpu(task)) {
+        if (timer_tick_reached(atomic_load_acquire_u32(&cpus[0].timer_ticks),
+                               start + RW_STALE_BUSY_TICKS))
+            panic("review-wait: timed waiter %u never became READY",
+                  task->id);
+        arch_cpu_relax();
+    }
+}
+
+static void rw_stale_timeout_group(struct rw_ctx *ctx)
+{
+    struct task *tasks[2] = { NULL, NULL };
+    struct rw_counts counts;
+    uint64_t flags;
+    list_node_t *first;
+    list_node_t *second;
+
+    rw_assert_empty(ctx, "stale-timeout start");
+    ctx->tokens = 0U;
+    ctx->stale_first_timed_out = 0U;
+    ctx->stale_second_woke = 0U;
+
+    tasks[0] = task_create_on(0U, rw_stale_first_entry, ctx,
+                              "rw-stale-first");
+    if (tasks[0] == NULL)
+        panic("review-wait: stale first task allocation failed");
+    sched_enqueue(tasks[0]);
+    if (!rw_wait_all_blocked(ctx, tasks, 1U, RW_WAIT_TICKS))
+        panic("review-wait: stale first waiter never blocked");
+
+    tasks[1] = task_create_on(0U, rw_stale_second_entry, ctx,
+                              "rw-stale-second");
+    if (tasks[1] == NULL)
+        panic("review-wait: stale second task allocation failed");
+    sched_enqueue(tasks[1]);
+    if (!rw_wait_all_blocked(ctx, tasks, 2U, RW_WAIT_TICKS))
+        panic("review-wait: stale second waiter never blocked");
+
+    /*
+     * 让第一个等待者的 timeout 到期，同时保持 RT 控制器运行，使它只变为
+     * READY、来不及清理自己的 wait 节点。
+     */
+    rw_wait_task_ready_busy(tasks[0]);
+
+    flags = arch_irq_save();
+    spin_lock(&ctx->target_wq.lock);
+    first = list_first(&ctx->target_wq.waiters);
+    second = first != NULL ? list_node_next(first) : NULL;
+    if (list_count(&ctx->target_wq.waiters) != 2 ||
+        list_node_parent(first, struct task, links.wait) != tasks[0] ||
+        list_node_parent(second, struct task, links.wait) != tasks[1])
+        panic("review-wait: stale waitqueue order wrong count=%d",
+              list_count(&ctx->target_wq.waiters));
+    spin_unlock(&ctx->target_wq.lock);
+    arch_irq_restore(flags);
+
+    rw_state_counts(tasks, 2U, &counts);
+    if (counts.ready != 1U || counts.blocked != 1U ||
+        counts.other != 0U)
+        panic("review-wait: stale timeout state ready=%u blocked=%u other=%u",
+              counts.ready, counts.blocked, counts.other);
+
+    wait_queue_signal_one(&ctx->target_wq, rw_add_token, ctx);
+    rw_state_counts(tasks, 2U, &counts);
+    if (counts.ready != 2U || counts.blocked != 0U ||
+        counts.other != 0U)
+        panic("review-wait: signal_one consumed by stale waiter "
+              "ready=%u blocked=%u other=%u", counts.ready, counts.blocked,
+              counts.other);
+
+    rw_reap(tasks, 2U, tasks[1], "stale second");
+    rw_reap(tasks, 2U, tasks[0], "stale first");
+    if (ctx->stale_first_timed_out != 1U ||
+        ctx->stale_second_woke != 1U)
+        panic("review-wait: stale outcomes timeout=%u woke=%u",
+              ctx->stale_first_timed_out, ctx->stale_second_woke);
+    ctx->tokens = 0U;
+    rw_assert_empty(ctx, "stale-timeout end");
+    console_write("TEST PASS: review-wait-stale-timeout\n");
+}
+
 static void rw_controller_entry(void *arg)
 {
     struct rw_ctx *ctx = arg;
@@ -472,6 +607,7 @@ static void rw_controller_entry(void *arg)
                         "one-signal-all");
     rw_empty_signal_group(ctx);
     rw_timeout_group(ctx);
+    rw_stale_timeout_group(ctx);
     rw_mutex_group(ctx);
     console_write("TEST PASS: review-wait\n");
 

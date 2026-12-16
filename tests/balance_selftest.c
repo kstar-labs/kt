@@ -1,5 +1,6 @@
 #include "selftest.h"
 
+#include "atomic.h"
 #include "console.h"
 #include "cpu.h"
 #include "lapic.h"
@@ -21,6 +22,10 @@
 #define BALANCE_BLOCKER_CPU        1U
 #define BALANCE_PULL_WORKERS       2U
 #define BALANCE_WAKE_CPU           1U
+#define BALANCE_WEIGHT_TARGET_CPU  2U
+#define BALANCE_WEIGHT_PROBES      32U
+#define BALANCE_WEIGHT_LIGHT       1024U
+#define BALANCE_WEIGHT_HEAVY       4096U
 
 struct balance_ctx;
 
@@ -69,6 +74,13 @@ struct balance_ctx {
 };
 
 static struct balance_ctx balance_ctx;
+
+struct balance_weight_ctx {
+    struct task *hogs[BALANCE_CPUS];
+    uint32_t stop;
+};
+
+static struct balance_weight_ctx balance_weight;
 
 static bool spread_done_ready(void *arg)
 {
@@ -343,6 +355,77 @@ static void pull_worker_entry(void *arg)
     }
 }
 
+static void balance_weight_hog_entry(void *arg)
+{
+    struct balance_weight_ctx *ctx = arg;
+
+    while (atomic_load_acquire_u32(&ctx->stop) == 0U)
+        arch_cpu_relax();
+    task_exit(0);
+}
+
+static void balance_weight_probe_entry(void *arg)
+{
+    (void)arg;
+    task_exit(0);
+}
+
+static void balance_weight_join_ok(struct task *task, const char *what)
+{
+    int status = -1;
+
+    if (!task_join(task, &status) || status != 0)
+        panic("balance: %s join failed status=%d", what, status);
+}
+
+static void balance_check_weight_placement(void)
+{
+    struct balance_weight_ctx *w = &balance_weight;
+    uint32_t target;
+    uint64_t flags;
+
+    w->stop = 0U;
+    for (uint32_t i = 0U; i < BALANCE_CPUS; i++) {
+        uint32_t weight = i == BALANCE_WEIGHT_TARGET_CPU ?
+                          BALANCE_WEIGHT_LIGHT : BALANCE_WEIGHT_HEAVY;
+
+        w->hogs[i] = task_create_on(i, balance_weight_hog_entry, w,
+                                    "bal-weight-hog");
+        if (w->hogs[i] == NULL)
+            panic("balance: weight hog %u allocation failed", i);
+        if (!task_set_weight(w->hogs[i], weight))
+            panic("balance: could not set hog %u weight", i);
+    }
+    for (uint32_t i = 0U; i < BALANCE_CPUS; i++)
+        sched_enqueue(w->hogs[i]);
+
+    for (uint32_t probe_index = 0U;
+         probe_index < BALANCE_WEIGHT_PROBES; probe_index++) {
+        struct task *probe;
+
+        probe = task_create_unpinned(balance_weight_probe_entry, NULL,
+                                     "bal-weight-probe");
+        if (probe == NULL)
+            panic("balance: weight probe %u allocation failed", probe_index);
+        sched_enqueue(probe);
+
+        flags = arch_irq_save();
+        target = probe->cpu.affinity;
+        arch_irq_restore(flags);
+        if (target != BALANCE_WEIGHT_TARGET_CPU)
+            panic("balance: weight probe %u placed on cpu %u expected %u",
+                  probe_index, target, BALANCE_WEIGHT_TARGET_CPU);
+        balance_weight_join_ok(probe, "weight probe");
+    }
+
+    atomic_store_release_u32(&w->stop, 1U);
+    for (uint32_t i = 0U; i < BALANCE_CPUS; i++) {
+        balance_weight_join_ok(w->hogs[i], "weight hog");
+        w->hogs[i] = NULL;
+    }
+    console_write("TEST PASS: balance-weight-placement\n");
+}
+
 static void balance_controller_entry(void *arg)
 {
     struct balance_ctx *ctx = arg;
@@ -362,6 +445,12 @@ static void balance_controller_entry(void *arg)
     if (!task_set_affinity(cur, 0U) || !cur->cpu.pinned ||
         cur->cpu.affinity != 0U)
         panic("balance: running re-pin policy change failed");
+
+    /*
+     * 所有 CPU 都有 pinned fair hog 时，unpinned probe 必须按 weight_sum
+     * 落到权重更低的 CPU2；重复放置也覆盖切换窗口的负载扫描。
+     */
+    balance_check_weight_placement();
 
     /* 阶段 1：unpinned 任务的创建放置，四颗 CPU 均被使用。 */
     flags = arch_irq_save();
