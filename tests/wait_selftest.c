@@ -302,7 +302,7 @@ static void wait_main_entry(void *arg)
     console_printf("block: waits=%u consumed=%u mutex=%u mutex_done=%u "
                    "ticks=%u trap_sched=%u\n",
                    ctx->produced, ctx->consumed, ctx->mutex_counter,
-                   ctx->mutex_done, read_ticks(), cpu->trap_sched_count);
+                   ctx->mutex_done, read_ticks(), host_cpu_of(cpu)->trap_sched_count);
     console_write("TEST PASS: wait-queue\n");
     console_write("TEST PASS: wait-timeout\n");
     console_write("TEST PASS: sleep-tick\n");

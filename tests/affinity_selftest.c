@@ -180,7 +180,7 @@ static void affinity_controller_entry(void *arg)
         !list_contains(&cpus[0].runq, &ctx->ready_worker->links.run))
         panic("affinity: ready worker was not queued on cpu0");
 
-    ipi_before = atomic_load_acquire_u32(&cpus[1].resched_ipi_count);
+    ipi_before = atomic_load_acquire_u32(&host_cpus[1].resched_ipi_count);
     if (!task_set_affinity(ctx->ready_worker, 1U))
         panic("affinity: READY migration failed");
     if (ctx->ready_worker->cpu.affinity != 1U)
@@ -192,7 +192,7 @@ static void affinity_controller_entry(void *arg)
     if (!wait_queue_wait(&ctx->ready_done_wq, ready_done_ready, ctx, 0U))
         panic("affinity: ready-done wait failed");
     if (ctx->ready_done != 1U ||
-        atomic_load_acquire_u32(&cpus[1].resched_ipi_count) <= ipi_before)
+        atomic_load_acquire_u32(&host_cpus[1].resched_ipi_count) <= ipi_before)
         panic("affinity: no reschedule IPI for READY migration");
     if (!task_check_canary(ctx->ready_worker))
         panic("affinity: READY worker canary corrupted");
@@ -266,7 +266,7 @@ static void affinity_controller_entry(void *arg)
 
     console_printf("affinity: cpus=%u timeout_ticks=%u resched1=%u\n",
                    CONFIG_SMP_CPUS, AFFINITY_BLOCKED_TIMEOUT_TICKS,
-                   atomic_load_acquire_u32(&cpus[1].resched_ipi_count) -
+                   atomic_load_acquire_u32(&host_cpus[1].resched_ipi_count) -
                        ipi_before);
     console_write("TEST PASS: affinity-blocked\n");
     console_write("TEST PASS: affinity\n");

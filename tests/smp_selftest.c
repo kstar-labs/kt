@@ -251,11 +251,11 @@ static void smp_controller_entry(void *arg)
 
     /* 跨 CPU wait/wake：向真正阻塞的 CPU1 任务发送 IPI。 */
     wait_for_wake_worker_blocked(ctx);
-    ipi_before = atomic_load_acquire_u32(&cpus[1].resched_ipi_count);
+    ipi_before = atomic_load_acquire_u32(&host_cpus[1].resched_ipi_count);
     wait_queue_signal_all(&ctx->wake_wq, set_wake_flag, ctx);
     if (!wait_queue_wait(&ctx->wake_done_wq, wake_done_ready, ctx, 0U))
         panic("smp: wake-done wait timed out");
-    ipi_after = atomic_load_acquire_u32(&cpus[1].resched_ipi_count);
+    ipi_after = atomic_load_acquire_u32(&host_cpus[1].resched_ipi_count);
     if (ipi_after <= ipi_before)
         panic("smp: no reschedule IPI was sent to cpu 1");
     if (ctx->wake_done != 1U)

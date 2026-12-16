@@ -16,6 +16,8 @@
 STATIC_ASSERT(offsetof(struct cpu, self) == 0,
                "this_cpu() expects self at GS:0");
 
+struct host_cpu host_cpus[MAX_CPUS];
+
 #define AP_STACK_SIZE 16384U
 #define AP_ONLINE_TIMEOUT_MS 1000U
 
@@ -51,11 +53,13 @@ static bool ap_scheduler_should_start(void)
 void cpu_init_local(uint32_t cpu_index)
 {
     struct cpu *me;
+    struct host_cpu *hme;
 
     if (cpu_index >= MAX_CPUS)
         panic("cpu index %u out of range", cpu_index);
 
     me = &cpus[cpu_index];
+    hme = &host_cpus[cpu_index];
     me->self = me;
     me->cpu_index = cpu_index;
     arch_set_gs_base((uintptr_t)me);
@@ -63,18 +67,19 @@ void cpu_init_local(uint32_t cpu_index)
     if (this_cpu() != me)
         panic("cpu %u: GS base self-check failed", cpu_index);
 
-    atomic_store_release_u32(&me->self_ok, 1U);
+    atomic_store_release_u32(&hme->self_ok, 1U);
 }
 
 void cpu_init_bsp(void)
 {
     struct cpu *me = this_cpu();
+    struct host_cpu *hme = host_this_cpu();
 
     if (me != &cpus[0])
         panic("cpu_init_bsp called on a non-BSP GS");
 
     lapic_init();
-    me->apic_id = lapic_id();
+    hme->apic_id = lapic_id();
 
     /*
      * 在 LAPIC 定时器之前标定 TSC。PIT 是全局资源，因此两次
@@ -89,7 +94,7 @@ void cpu_init_bsp(void)
     if (!hrtimer_available())
         lapic_timer_calibrate(TIMER_TICK_HZ);
 
-    console_printf("cpu %u: online apic_id=%u\n", me->cpu_index, me->apic_id);
+    console_printf("cpu %u: online apic_id=%u\n", me->cpu_index, hme->apic_id);
 
     atomic_store_release_u32(&me->online, 1U);
 }
@@ -97,7 +102,7 @@ void cpu_init_bsp(void)
 NORETURN void cpu_idle_loop(void)
 {
     for (;;) {
-        atomic_fetch_add_u32(&this_cpu()->idle_count, 1U);
+        atomic_fetch_add_u32(&host_this_cpu()->idle_count, 1U);
         if (sched_balance_idle()) {
             sched_schedule();
             continue;
@@ -109,6 +114,7 @@ NORETURN void cpu_idle_loop(void)
 NORETURN void cpu_ap_entry(uint32_t cpu_index)
 {
     struct cpu *me;
+    struct host_cpu *hme;
 
     if (cpu_index == 0U || cpu_index >= CONFIG_SMP_CPUS)
         panic("invalid AP cpu index %u", cpu_index);
@@ -119,8 +125,9 @@ NORETURN void cpu_ap_entry(uint32_t cpu_index)
     lapic_init();
 
     me = this_cpu();
-    me->apic_id = lapic_id();
-    console_printf("cpu %u: online apic_id=%u\n", me->cpu_index, me->apic_id);
+    hme = host_this_cpu();
+    hme->apic_id = lapic_id();
+    console_printf("cpu %u: online apic_id=%u\n", me->cpu_index, hme->apic_id);
 
     if (ap_scheduler_should_start()) {
         struct task *idle = task_init_ap_idle(cpu_index,

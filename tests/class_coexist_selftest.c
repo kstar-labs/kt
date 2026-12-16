@@ -195,9 +195,9 @@ static void sc_run_local(struct sc_ctx *ctx)
     arch_irq_restore(flags);
     console_write("TEST PASS: class-coexist\n");
 
-    idle_before = atomic_load_acquire_u32(&cpu->idle_count);
+    idle_before = atomic_load_acquire_u32(&host_cpu_of(cpu)->idle_count);
     task_sleep_ticks(SC_SLEEP_TICKS);
-    idle_after = atomic_load_acquire_u32(&cpu->idle_count);
+    idle_after = atomic_load_acquire_u32(&host_cpu_of(cpu)->idle_count);
 
     order_seq = atomic_load_acquire_u32(&ctx->order_seq);
     order0 = atomic_load_acquire_u32(&ctx->order[0]);

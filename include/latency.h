@@ -14,8 +14,8 @@ struct task;
  * - timer_irq：到期的高精度睡眠任务从截止时间到定时器 ISR 入口的延迟。
  * - switches：sched_schedule() 执行的上下文切换次数。
  *
- * 计数器位于 struct cpu 中，且仅由本地 CPU 更新。它们只是诊断数据，不构成硬
- * 实时保证。
+ * 计数器位于宿主每 CPU 状态中（task-lab 参考宿主为 struct host_cpu），且仅由
+ * 本地 CPU 更新。它们只是诊断数据，不构成硬实时保证。
  */
 struct latency_stats {
     uint64_t wake_count;

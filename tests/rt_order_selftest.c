@@ -172,14 +172,14 @@ static void rt_fifo_a_entry(void *arg)
     rt_order_ctx.fifo_order[pos] = 1U;
 
     fair_before = rt_order_ctx.fair_loops;
-    trap_before = cpu->trap_sched_count;
+    trap_before = host_cpu_of(cpu)->trap_sched_count;
     start = atomic_load_acquire_u32(&cpu->timer_ticks);
     while (atomic_load_acquire_u32(&cpu->timer_ticks) - start <
            RT_FIFO_WORK_TICKS)
         arch_cpu_relax();
 
     rt_order_ctx.fifo_a_b_ran = rt_order_ctx.fifo_b_ran;
-    rt_order_ctx.fifo_a_trap_delta = cpu->trap_sched_count - trap_before;
+    rt_order_ctx.fifo_a_trap_delta = host_cpu_of(cpu)->trap_sched_count - trap_before;
     rt_order_ctx.fifo_a_fair_delta = rt_order_ctx.fair_loops - fair_before;
     rt_park();
 }

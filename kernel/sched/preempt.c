@@ -52,7 +52,8 @@ bool preemptible(void)
 {
     uint64_t flags = port_irq_save();
     struct cpu *cpu = port_this_cpu();
-    bool result = cpu->irq_depth == 0U && (cpu->current == NULL || cpu->current->preempt_count == 0U);
+    bool result = !port_in_irq_context() &&
+                  (cpu->current == NULL || cpu->current->preempt_count == 0U);
 
     port_irq_restore(flags);
     return result;

@@ -43,10 +43,11 @@ static struct lock_test_ctx lock_ctx;
 static void verify_phase5(struct lock_test_ctx *ctx)
 {
     struct cpu *cpu = this_cpu();
+    struct host_cpu *hcpu = host_cpu_of(cpu);
     struct task *a = ctx->a;
     struct task *b = ctx->b;
 
-    if (in_irq_context() || cpu->irq_depth != 0U)
+    if (in_irq_context() || hcpu->irq_depth != 0U)
         panic("lock test: completion is in IRQ context");
     if (!preemptible())
         panic("lock test: current task is still non-preemptible");
@@ -131,7 +132,7 @@ static void lock_worker_a_entry(void *arg)
 
     console_printf("lock: hold_ticks=%u b_runs=%u irqsave_delta=%u trap_sched=%u\n",
                    ctx->normal_hold_ticks, ctx->b_runs, ctx->b_hold_delta,
-                   cpu->trap_sched_count);
+                   host_cpu_of(cpu)->trap_sched_count);
     console_write("TEST PASS: spinlock-normal\n");
     console_write("TEST PASS: spinlock-irqsave\n");
     console_write("TEST PASS: preempt-count\n");

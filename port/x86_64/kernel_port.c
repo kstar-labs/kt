@@ -65,7 +65,7 @@ void port_send_resched_ipi(uint32_t cpu_index)
     if (cpu_index >= CONFIG_SMP_CPUS || cpu_index >= MAX_CPUS)
         panic("port_send_resched_ipi: invalid cpu %u", cpu_index);
 
-    lapic_send_ipi(cpus[cpu_index].apic_id, (uint8_t)TRAP_VECTOR_RESCHED);
+    lapic_send_ipi(host_cpus[cpu_index].apic_id, (uint8_t)TRAP_VECTOR_RESCHED);
 }
 
 void port_boot_stack_bounds(uintptr_t *stack_low, uintptr_t *stack_high)

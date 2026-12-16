@@ -1,8 +1,9 @@
-# 架构无关运行时：第一阶段 porting contract
+# 架构无关运行时：porting contract
 
 本文件记录把 `kernel/` 中的任务、调度和锁核心做成架构无关运行时后的边界。
-这一阶段的目标是**移除核心源码对 x86_64 的直接依赖**；完整的模块抽取（宿主
-per-CPU 字段剥离、时间配套模块、动态任务内存、公共命名空间）仍在后续阶段。
+核心已经移除对 x86_64 的直接依赖；运行时每 CPU 状态与宿主硬件、异常、timer、
+诊断和 latency 状态也已拆开。时间配套模块、动态任务内存和公共命名空间仍在
+后续阶段。
 
 ## 目录边界
 
@@ -19,7 +20,7 @@ kernel/locking/*.c
 核心依赖的通用头：
 
 ```text
-include/kernel_cpu.h      每 CPU 运行时控制块（模块持有实例，宿主绑定/初始化）
+include/kernel_cpu.h      调度器每 CPU 状态（模块持有 cpus[]，宿主绑定/初始化）
 include/kernel_port.h     架构 port 接口
 include/task.h, sched.h, task_ext.h, preempt.h,
 include/spinlock.h, waitqueue.h, mutex.h, rt_mutex.h
@@ -32,8 +33,10 @@ include/list.h, types.h, atomic.h
 
 x86_64 参考 port 在 [port/x86_64/kernel_port.c](../port/x86_64/kernel_port.c)。
 [include/cpu.h](../include/cpu.h) 是宿主侧兼容头，负责把 x86_64 每 CPU 寻址、
-`this_cpu()` 和启动接口留给当前 task-lab 宿主代码与测试使用；它不是调度器核心
-需要包含的头文件。
+`this_cpu()`、启动接口以及 task-lab 的 `struct host_cpu` 留给当前宿主代码与
+测试使用；它不是调度器核心需要包含的头文件。`host_cpu` 保存 APIC ID、IRQ
+嵌套深度、trap/IPI/诊断计数、timer 硬件状态和 latency 统计，由
+`host_this_cpu()`/`host_cpu_of()` 访问。
 
 核心边界的静态检查：
 
@@ -92,9 +95,10 @@ port 在切换边界上的原子性和状态约束，不包含上下文切换汇
 
 ## 已知边界与后续工作
 
-- `kernel_cpu.h` 里的每 CPU 状态仍混合了调度器字段与宿主字段：
-  `apic_id`、LAPIC/trap/hardware timer 统计、latency 等。调度器核心已经不再
-  直接使用其中的 x86 操作，但接口上仍需把宿主字段剥离到 port CPU 对象。
+- 运行时 `struct cpu` 现在只保留调度器状态和少量身份/集成字段：
+  `self`/`cpu_index` 用于每 CPU 绑定，`online`/`need_resched`/`timer_ticks`
+  仍由宿主在启动、IPI/trap 和 tick 路径直接更新。后续应把这些写入改为正式的
+  模块事件 API，避免宿主直接触碰运行时字段。
 - 任务/栈/扩展仍使用 `task.c` 内的静态池；要做成通用模块，需要可插拔的
   任务/栈/ext 内存后端。
 - 模块公共符号仍是 `task_*`/`sched_*` 等历史命名；正式打包时应决定统一前缀

@@ -14,7 +14,8 @@ Avatar OS task 专项学习项目：用 **x86_64 + QEMU/KVM** 做一个 kernel-o
 kernel-thread 任务挂显式执行域扩展，调度属性通过 `task_attr` 与执行域创建
 分离；user thread/vCPU 域仅保留结构占位。架构无关运行时第一阶段也已落地：
 任务/调度/锁核心通过 kernel_cpu.h 和 kernel_port.h 访问宿主，不再包含 x86_64、
-trap 或 LAPIC 头；参考 port 位于 port/x86_64/。**
+trap 或 LAPIC 头；参考 port 位于 port/x86_64/。宿主硬件、异常、timer 硬件、
+诊断和 latency 状态也已从运行时 struct cpu 拆到 task-lab 的 struct host_cpu。**
 里程碑 tag：
 
 - `phase1a-1-boot-serial`：BSP 到 C、串口、测试基线；
@@ -329,7 +330,7 @@ trap 或 LAPIC 头；参考 port 位于 port/x86_64/。**
   deadline→timer ISR 的 `timing.timer_irq_latency_ns`。活跃 hrtimer 任务在 BLOCKED
   期间不迁移；wait queue/mutex 的 timeout 仍按 tick。没有 one-shot 时
   `task_sleep_until_ns()` 向上取整退回 `task_sleep_ticks()`。
-- **常开观测路径**：`struct cpu.latency` 记录 wake→run、tick_gap、timer IRQ
+- **常开观测路径**：`struct host_cpu.latency` 记录 wake→run、tick_gap、timer IRQ
   延迟和 context switch 次数；`latency_reset_current()` 用于重置测量窗口。
   当前没有 `/proc`/tracefs 入口，通过 `test-perf` 读取打印。
 - **性能基线**：`tests/perf_selftest.c`（fair main + fair hog 钉 CPU0，1 ms 绝对
@@ -443,10 +444,11 @@ CPU hotplug 和运行中任务迁移等后续内容尚未开始。任务退出/j
   `task_ext` 目前只有 kernel-thread 域有实际创建和生命周期实现；uthread/vcpu
   扩展只保留类型骨架，trap/VM-exit 钩子、process/VM/vCPU owner 对象及用户态
   返回路径尚未实现。
-- 调度器核心已经通过 `port_*` 与架构解耦，但每 CPU 的 `struct cpu` 仍把调度器
-  字段和宿主字段（`apic_id`、硬件 timer、latency、trap 统计等）放在一起；
-  time/hrtimer 仍是独立配套层，任务/栈/ext 仍是静态池，公共符号命名空间也尚未
-  整理。porting contract 见 [docs/porting.md](docs/porting.md)。
+- 调度器核心已经通过 `port_*` 与架构解耦；宿主硬件、异常、timer、诊断和
+  latency 状态在 task-lab 的 `struct host_cpu` 中，运行时 `struct cpu` 只保留
+  调度状态与少量身份/集成字段（`self`/`cpu_index`/`online`/`need_resched`/
+  `timer_ticks`）。time/hrtimer 仍是独立配套层，任务/栈/ext 仍是静态池，公共
+  符号命名空间也尚未整理。porting contract 见 [docs/porting.md](docs/porting.md)。
 - 低地址 `0x7000..0x7FFF` 被 AP trampoline/mailbox 占用；未来分配器必须避开。
 - GDT/页表/IDT 目前是共享的全局结构；没有每 CPU 的 TSS 或页表。
 - 调度器当前有 RT、fair 与 idle 三个类；fair 是简化的 weight+vruntime，RT
@@ -890,9 +892,12 @@ main 上带回归验证）：
 
 - 新增 `include/kernel_port.h`：核心需要的架构端口（IRQ 保存/恢复、当前 CPU、
   IRQ 上下文查询、上下文切换/首次运行上下文、reschedule IPI、启动栈）。
-- 新增 `include/kernel_cpu.h`：核心使用的每 CPU 状态；`include/cpu.h` 变成
-  x86_64 宿主兼容头，负责把 `this_cpu()`、启动接口和宿主 CPU bring-up 暴露给
-  当前集成代码与测试。
+- 新增 `include/kernel_cpu.h`：核心使用的每 CPU 调度状态；`include/cpu.h` 变成
+  x86_64 宿主兼容头，负责把 `this_cpu()`、启动接口、`struct host_cpu` 和宿主
+  CPU bring-up 暴露给当前集成代码与测试。
+- 宿主硬件、异常、timer 硬件、诊断和 latency 状态已从运行时 `struct cpu` 移到
+  `struct host_cpu`；宿主通过 `host_this_cpu()`/`host_cpu_of()` 访问，运行时
+  每 CPU 结构只保留调度器需要的数据。
 - 新增 `port/x86_64/kernel_port.c`：x86_64 参考 port。上下文切换、IRQ、IPI、
   boot/idle 栈等接口都在这一个文件中适配到现有 x86_64 实现。
 - `kernel/task.c`、`kernel/task_ext.c`、`kernel/sched/*.c`、
@@ -972,12 +977,13 @@ logs/                    里程碑原始测试日志快照
   核心源码不得直接包含 arch/trap/lapic 头或直接调用架构入口。
 - 编译关闭 red zone、SSE/MMX/x87，避免内核隐式依赖 FPU/SIMD 上下文。
 - 手写汇编只在 `arch/x86_64/`；通用 C 代码不写 inline asm。
-- 所有 per-CPU 状态都在 `struct cpu`，通过 `this_cpu()`（GS 基址）访问；
-  不允许为了方便改成全局变量。current/idle/各调度类队列（fair `runq` +
-  RT per-priority 队列）、
-  `rq_lock`/sleepq、阶段 4 的 irq_depth/need_resched/timer_ticks/
-  trap_sched_count/resched_ipi_count 都在其中；preempt_count 则相反，必须放在
-  `struct task`，任务切换后跟随任务。
+- 每 CPU 状态分成两层：可移植运行时状态在 `struct cpu`，通过 `port_this_cpu()`
+  （参考宿主使用 GS 基址）访问；task-lab 宿主的硬件、异常、timer 硬件、诊断
+  和 latency 状态在 `struct host_cpu`，通过 `host_this_cpu()`/`host_cpu_of()`
+  访问。current/idle/各调度类队列（fair `runq` + RT per-priority 队列）、
+  `rq_lock`/sleepq、`need_resched`/`timer_ticks`/`online` 在 `struct cpu`；
+  `irq_depth`/trap/IPI 计数、timer 硬件状态和 latency 在 `struct host_cpu`；
+  `preempt_count` 必须放在 `struct task`，任务切换后跟随任务。
 - 每个任务属于一个 `sched.class`（当前 RT、fair 或 idle；NORMAL 被 PI 提升时
   临时进入 RT），并有 `cpu.affinity` 与 `cpu.pinned`。`task_create()`/
   `task_create_on()` 默认 pinned；
@@ -1020,7 +1026,7 @@ logs/                    里程碑原始测试日志快照
   `cpu.switching_out` 任务不作为迁移对象；timer 超时唤醒保留在本地 CPU。
 - TSC 频率在 BSP 启动时标定一次；TSC-deadline 可用时 LAPIC timer 运行在
   one-shot 模式，按 min(下一个 1 kHz tick, 最早 hrtimer) 编程。tick 仍是
-  1 kHz；hrtimer-only 中断不进 tick 记账。观测统计在 `struct cpu.latency`
+  1 kHz；hrtimer-only 中断不进 tick 记账。观测统计在 `struct host_cpu.latency`
   中常开，wake 时间戳在 task 上、在调度器选中时结算。
 - `sched_schedule()` 只持有本 CPU 的 `rq_lock` 做决定，释放后才切换；`spin_unlock`
   对旧 current 的 preempt_count 生效，因此必须先释放 `rq_lock`，再发布新的

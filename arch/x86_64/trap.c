@@ -135,6 +135,7 @@ static void trap_handle(struct trap_frame *frame)
 {
     uint32_t vector = (uint32_t)frame->vector;
     struct cpu *me;
+    struct host_cpu *hme;
 
     if (vector == TRAP_VECTOR_TIMER) {
         timer_interrupt(); /* tick/hrtimer 记账；绝不调度 */
@@ -143,30 +144,32 @@ static void trap_handle(struct trap_frame *frame)
     }
 
     if (vector == TRAP_VECTOR_IPI) {
-        me = this_cpu();
-        atomic_fetch_add_u32(&me->ipi_count, 1U);
+        hme = host_this_cpu();
+        atomic_fetch_add_u32(&hme->ipi_count, 1U);
         lapic_eoi();
         return;
     }
 
     if (vector == TRAP_VECTOR_RESCHED) {
+        hme = host_this_cpu();
         me = this_cpu();
-        atomic_fetch_add_u32(&me->resched_ipi_count, 1U);
+        atomic_fetch_add_u32(&hme->resched_ipi_count, 1U);
         atomic_store_release_u32(&me->need_resched, 1U);
         lapic_eoi();
         return;
     }
 
     if (vector == TRAP_VECTOR_SPURIOUS) {
-        me = this_cpu();
-        atomic_fetch_add_u32(&me->spurious_count, 1U);
+        hme = host_this_cpu();
+        atomic_fetch_add_u32(&hme->spurious_count, 1U);
         return; /* 伪中断不得应答 */
     }
 
     if (vector < 32U) {
         if (vector == TRAP_VECTOR_BREAKPOINT) {
+            hme = host_this_cpu();
             me = this_cpu();
-            atomic_fetch_add_u32(&me->breakpoint_count, 1U);
+            atomic_fetch_add_u32(&hme->breakpoint_count, 1U);
             console_printf("trap: breakpoint cpu=%u vector=%u rip=0x%lx\n",
                            me->cpu_index, vector, frame->rip);
             return;
@@ -179,28 +182,29 @@ static void trap_handle(struct trap_frame *frame)
 
 void trap_dispatch(struct trap_frame *frame)
 {
-    struct cpu *me = this_cpu();
+    struct host_cpu *hme = host_this_cpu();
 
-    me->irq_depth++;
+    hme->irq_depth++;
     trap_handle(frame);
-    me->irq_depth--;
+    hme->irq_depth--;
 }
 
 bool in_irq_context(void)
 {
-    return this_cpu()->irq_depth != 0U;
+    return host_this_cpu()->irq_depth != 0U;
 }
 
 void trap_return_check(void)
 {
     struct cpu *me = this_cpu();
+    struct host_cpu *hme = host_this_cpu();
 
     if (!preemptible())
         return;
     if (atomic_load_acquire_u32(&me->need_resched) == 0U)
         return;
 
-    me->trap_sched_count++;
+    hme->trap_sched_count++;
     sched_schedule();
 }
 

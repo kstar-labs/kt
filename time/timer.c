@@ -24,6 +24,7 @@
 void timer_start(void)
 {
     struct cpu *cpu = this_cpu();
+    struct host_cpu *hcpu = host_this_cpu();
     bool oneshot;
 
     if (cpu->current == NULL || cpu->idle_task == NULL)
@@ -32,16 +33,16 @@ void timer_start(void)
         panic("timer_start: interrupts must be disabled");
 
     oneshot = hrtimer_available();
-    cpu->timer_oneshot = oneshot ? 1U : 0U;
+    hcpu->timer_oneshot = oneshot ? 1U : 0U;
 
     if (oneshot) {
-        cpu->timer_next_tick_ns = time_now_ns() + TIMER_TICK_PERIOD_NS;
-        cpu->timer_armed_deadline_ns = cpu->timer_next_tick_ns;
+        hcpu->timer_next_tick_ns = time_now_ns() + TIMER_TICK_PERIOD_NS;
+        hcpu->timer_armed_deadline_ns = hcpu->timer_next_tick_ns;
         lapic_timer_start_oneshot((uint8_t)TRAP_VECTOR_TIMER);
-        lapic_timer_arm_tsc(time_ns_to_tsc(cpu->timer_next_tick_ns));
+        lapic_timer_arm_tsc(time_ns_to_tsc(hcpu->timer_next_tick_ns));
     } else {
-        cpu->timer_next_tick_ns = 0U;
-        cpu->timer_armed_deadline_ns = 0U;
+        hcpu->timer_next_tick_ns = 0U;
+        hcpu->timer_armed_deadline_ns = 0U;
         lapic_timer_start((uint8_t)TRAP_VECTOR_TIMER, TIMER_TICK_HZ);
     }
 
@@ -53,7 +54,7 @@ void timer_start(void)
 
 bool timer_oneshot_enabled(void)
 {
-    return this_cpu()->timer_oneshot != 0U;
+    return host_this_cpu()->timer_oneshot != 0U;
 }
 
 /*
@@ -63,15 +64,16 @@ bool timer_oneshot_enabled(void)
 void timer_rearm_locked(void)
 {
     struct cpu *cpu = this_cpu();
+    struct host_cpu *hcpu = host_this_cpu();
     uint64_t now;
     uint64_t next;
     uint64_t hi;
 
-    if (cpu->timer_oneshot == 0U)
+    if (hcpu->timer_oneshot == 0U)
         return;
 
     now = time_now_ns();
-    next = cpu->timer_next_tick_ns;
+    next = hcpu->timer_next_tick_ns;
     if (next == 0U)
         next = now + TIMER_TICK_PERIOD_NS;
 
@@ -83,7 +85,7 @@ void timer_rearm_locked(void)
     if (next <= now)
         next = now + 1000ULL;
 
-    cpu->timer_armed_deadline_ns = next;
+    hcpu->timer_armed_deadline_ns = next;
     lapic_timer_arm_tsc(time_ns_to_tsc(next));
 }
 
@@ -95,23 +97,24 @@ void timer_rearm_locked(void)
 void timer_interrupt(void)
 {
     struct cpu *cpu = this_cpu();
+    struct host_cpu *hcpu = host_this_cpu();
     uint64_t isr_now_ns = time_now_ns();
     bool tick_due = false;
 
-    if (cpu->timer_oneshot == 0U) {
+    if (hcpu->timer_oneshot == 0U) {
         tick_due = true;
     } else {
-        if (cpu->timer_next_tick_ns == 0U)
-            cpu->timer_next_tick_ns = isr_now_ns + TIMER_TICK_PERIOD_NS;
-        tick_due = isr_now_ns >= cpu->timer_next_tick_ns;
+        if (hcpu->timer_next_tick_ns == 0U)
+            hcpu->timer_next_tick_ns = isr_now_ns + TIMER_TICK_PERIOD_NS;
+        tick_due = isr_now_ns >= hcpu->timer_next_tick_ns;
     }
 
     if (tick_due) {
-        if (cpu->timer_oneshot != 0U) {
-            cpu->timer_next_tick_ns += TIMER_TICK_PERIOD_NS;
+        if (hcpu->timer_oneshot != 0U) {
+            hcpu->timer_next_tick_ns += TIMER_TICK_PERIOD_NS;
             /* 长时间关中断后：不要补跑一串错过的 tick。 */
-            if (isr_now_ns >= cpu->timer_next_tick_ns)
-                cpu->timer_next_tick_ns = isr_now_ns + TIMER_TICK_PERIOD_NS;
+            if (isr_now_ns >= hcpu->timer_next_tick_ns)
+                hcpu->timer_next_tick_ns = isr_now_ns + TIMER_TICK_PERIOD_NS;
         }
 
         atomic_fetch_add_u32(&cpu->timer_ticks, 1U);
@@ -121,7 +124,7 @@ void timer_interrupt(void)
             atomic_store_release_u32(&cpu->need_resched, 1U);
     }
 
-    if (cpu->timer_oneshot != 0U) {
+    if (hcpu->timer_oneshot != 0U) {
         uint64_t flags = arch_irq_save();
 
         /*

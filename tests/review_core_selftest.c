@@ -107,11 +107,11 @@ static void rc_check_preempt(void)
 
 static void rc_check_trap(void)
 {
-    uint32_t before = atomic_load_acquire_u32(&this_cpu()->breakpoint_count);
+    uint32_t before = atomic_load_acquire_u32(&host_this_cpu()->breakpoint_count);
 
     trap_breakpoint_test();
     trap_breakpoint_test();
-    if (atomic_load_acquire_u32(&this_cpu()->breakpoint_count) != before + 2U)
+    if (atomic_load_acquire_u32(&host_this_cpu()->breakpoint_count) != before + 2U)
         panic("review-core: breakpoint count did not advance by 2");
     console_write("TEST PASS: review-trap-breakpoint\n");
 }

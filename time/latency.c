@@ -7,7 +7,7 @@
 
 static inline struct latency_stats *latency_stats_current(void)
 {
-    return &this_cpu()->latency;
+    return &host_this_cpu()->latency;
 }
 
 void latency_reset_current(void)

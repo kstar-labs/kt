@@ -69,16 +69,17 @@ static void verify_preemption(struct preempt_worker_arg *worker)
 {
     struct preempt_test_ctx *ctx = worker->ctx;
     struct cpu *cpu = this_cpu();
+    struct host_cpu *hcpu = host_cpu_of(cpu);
     struct task *other = ctx->tasks[1U - worker->index];
     struct task *current = worker->task;
 
-    if (in_irq_context() || cpu->irq_depth != 0U)
+    if (in_irq_context() || hcpu->irq_depth != 0U)
         panic("preempt test: completion is in IRQ context");
     if (lapic_timer_masked())
         panic("preempt test: LAPIC timer became masked");
     if (atomic_load_acquire_u32(&cpu->timer_ticks) < PREEMPT_LINE_TICKS)
         panic("preempt test: timer did not tick enough");
-    if (cpu->trap_sched_count == 0U)
+    if (hcpu->trap_sched_count == 0U)
         panic("preempt test: no schedule from trap return");
     if (ctx->loops[0] == 0U || ctx->loops[1] == 0U)
         panic("preempt test: a worker never ran");
@@ -132,7 +133,7 @@ static void preempt_worker_entry(void *arg)
                 verify_preemption(worker);
                 console_printf("preempt: ticks=%u loops=%u/%u trap_sched=%u\n",
                                this_cpu()->timer_ticks, ctx->loops[0],
-                               ctx->loops[1], this_cpu()->trap_sched_count);
+                               ctx->loops[1], host_this_cpu()->trap_sched_count);
                 console_write("TEST PASS: timer-irq\n");
                 console_write("TEST PASS: preempt-no-yield\n");
                 console_write("TEST PASS: trap-return-sched\n");
