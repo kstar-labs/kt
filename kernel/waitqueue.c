@@ -20,7 +20,7 @@ void wait_queue_init(wait_queue_t *wq)
 
 bool wait_queue_wait(wait_queue_t *wq, wait_condition_fn cond, void *arg, uint32_t timeout_ticks)
 {
-    struct cpu *cpu;
+    struct cpu *cpu = NULL;
     struct task *cur;
     uint32_t deadline = 0U;
     bool timed;
@@ -30,11 +30,16 @@ bool wait_queue_wait(wait_queue_t *wq, wait_condition_fn cond, void *arg, uint32
         panic("wait_queue_wait: null queue/condition");
     task_assert_can_block("wait_queue_wait");
 
-    cpu = this_cpu();
     cur = sched_current();
     timed = timeout_ticks != 0U;
-    if (timed)
+    if (timed) {
+        uint64_t irq_flags = arch_irq_save();
+
+        /* 初始 deadline 使用当前 CPU 的 tick 域；迁移后的重基在 wq 锁内完成。 */
+        cpu = this_cpu();
         deadline = atomic_load_acquire_u32(&cpu->timer_ticks) + timeout_ticks;
+        arch_irq_restore(irq_flags);
+    }
 
     for (;;) {
         spin_lock_irqsave(&wq->lock, &flags);
@@ -51,9 +56,21 @@ bool wait_queue_wait(wait_queue_t *wq, wait_condition_fn cond, void *arg, uint32
             spin_unlock_irqrestore(&wq->lock, flags);
             return true;
         }
-        if (timed && timer_tick_reached(atomic_load_acquire_u32(&cpu->timer_ticks), deadline)) {
-            spin_unlock_irqrestore(&wq->lock, flags);
-            return false;
+        if (timed) {
+            struct cpu *now_cpu = this_cpu();
+
+            /* 阻塞期间可能已被迁移；在重新入 sleepq 前把剩余时间换算到当前 CPU。 */
+            if (now_cpu != cpu) {
+                uint32_t old_now = atomic_load_acquire_u32(&cpu->timer_ticks);
+                uint32_t remaining = timer_tick_reached(old_now, deadline) ? 0U : deadline - old_now;
+
+                cpu = now_cpu;
+                deadline = atomic_load_acquire_u32(&cpu->timer_ticks) + remaining;
+            }
+            if (timer_tick_reached(atomic_load_acquire_u32(&cpu->timer_ticks), deadline)) {
+                spin_unlock_irqrestore(&wq->lock, flags);
+                return false;
+            }
         }
         if (cur->state != TASK_STATE_RUNNING)
             panic("wait_queue_wait: task %u is not RUNNING", cur->id);
@@ -62,28 +79,6 @@ bool wait_queue_wait(wait_queue_t *wq, wait_condition_fn cond, void *arg, uint32
         spin_unlock_irqrestore(&wq->lock, flags);
 
         task_block();
-
-        /*
-         * 被阻塞的定时等待者可能被迁移到另一个 CPU（显式调用
-         * task_set_affinity() 或唤醒时的放置选择）。task_set_affinity() 会
-         * 把 sleepq 的 deadline 换算到目标 CPU 的 tick 域，但本循环也持有
-         * 一个局部绝对 deadline。在重新检查条件或再次睡眠之前，必须先换算
-         * 这个局部值；否则一次虚假唤醒会让新 CPU 的 sleepq 继续持有一个
-         * 来自旧 CPU tick 域的绝对 deadline。
-         */
-        if (timed) {
-            struct cpu *new_cpu = this_cpu();
-
-            if (new_cpu != cpu) {
-                uint32_t old_now = atomic_load_acquire_u32(&cpu->timer_ticks);
-                uint32_t remaining = timer_tick_reached(old_now, deadline) ? 0U : deadline - old_now;
-
-                cpu = new_cpu;
-                deadline = atomic_load_acquire_u32(&cpu->timer_ticks) + remaining;
-            }
-        } else {
-            cpu = this_cpu();
-        }
     }
 }
 

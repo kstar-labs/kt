@@ -34,12 +34,17 @@ static inline void arch_irq_enable(void)
     __asm__ volatile("sti" ::: "memory");
 }
 
+static inline bool arch_irq_flags_enabled(uint64_t flags)
+{
+    return (flags & (1ULL << 9)) != 0;
+}
+
 static inline bool arch_irq_enabled(void)
 {
     uint64_t flags;
 
     __asm__ volatile("pushfq; popq %0" : "=r"(flags)::"memory");
-    return (flags & (1ULL << 9)) != 0;
+    return arch_irq_flags_enabled(flags);
 }
 
 /* 为调度器/console 临界区原子地保存 RFLAGS 并关闭 IF。 */

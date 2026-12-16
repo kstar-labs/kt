@@ -224,7 +224,12 @@ void sched_init(struct task *idle_task)
 
 struct task *sched_current(void)
 {
-    return this_cpu()->current;
+    /* 读取 this_cpu() 与 current 之间不能留下被抢占并迁移的窗口。 */
+    uint64_t flags = arch_irq_save();
+    struct task *cur = this_cpu()->current;
+
+    arch_irq_restore(flags);
+    return cur;
 }
 
 void sched_finish_switch(void)

@@ -276,11 +276,21 @@ bool task_check_canary(const struct task *task)
 /* 供可能从普通任务中阻塞或退出的 API 共用的上下文检查。 */
 static struct task *task_current_running(const char *who)
 {
-    struct cpu *cpu = this_cpu();
-    struct task *cur = cpu->current;
+    struct cpu *cpu;
+    struct task *cur;
+    uint64_t flags;
 
     if (who == NULL)
         who = "task operation";
+
+    /*
+     * 读取 this_cpu() 与 current 必须原子于抢占。否则任务可能在两条加载
+     * 指令之间被切走并在另一个 CPU 上恢复，随后读到旧 CPU 的 current，
+     * 把校验和后续阻塞操作建立在一个错误的任务上。
+     */
+    flags = arch_irq_save();
+    cpu = this_cpu();
+    cur = cpu->current;
     if (cur == NULL)
         panic("%s: no current task", who);
     if (in_irq_context())
@@ -291,8 +301,9 @@ static struct task *task_current_running(const char *who)
         panic("%s: task %u has preempt_count=%u", who, cur->id, cur->preempt_count);
     if (cur->state != TASK_STATE_RUNNING)
         panic("%s: task %u is not RUNNING", who, cur->id);
-    if (!arch_irq_enabled())
+    if (!arch_irq_flags_enabled(flags))
         panic("%s: interrupts disabled", who);
+    arch_irq_restore(flags);
     return cur;
 }
 
@@ -364,7 +375,7 @@ static void task_release_slot_locked(struct task *task)
 
 NORETURN void task_exit(int status)
 {
-    struct cpu *cpu = this_cpu();
+    struct cpu *cpu;
     struct task *cur;
     uint64_t flags;
 
@@ -380,7 +391,9 @@ NORETURN void task_exit(int status)
      * join 等待者都无法在该任务最后一次从栈上恢复寄存器之前回收其栈。
      * task_exit() 永不返回。
      */
+    /* 校验期间任务可能已被抢占并迁移，关中断后再取当前 CPU。 */
     flags = arch_irq_save();
+    cpu = this_cpu();
     spin_lock(&cpu->rq_lock);
     if (cur->state != TASK_STATE_RUNNING)
         panic("task_exit: task %u is not RUNNING", cur->id);
@@ -474,9 +487,14 @@ void task_prepare_block(list_t *wait_list, struct wait_queue *wq, bool timed, ui
 
 void task_block(void)
 {
-    struct cpu *cpu = this_cpu();
-    struct task *cur = cpu->current;
+    struct cpu *cpu;
+    struct task *cur;
     uint64_t flags;
+
+    /* 与 task_exit() 相同：先关中断，保证 CPU/current 快照不会跨迁移。 */
+    flags = arch_irq_save();
+    cpu = this_cpu();
+    cur = cpu->current;
 
     if (cur == NULL)
         panic("task_block: no current task");
@@ -486,7 +504,7 @@ void task_block(void)
         panic("task_block: called from IRQ context");
     if (cur->preempt_count != 0U)
         panic("task_block: task %u has preempt_count=%u", cur->id, cur->preempt_count);
-    if (!arch_irq_enabled())
+    if (!arch_irq_flags_enabled(flags))
         panic("task_block: blocking with interrupts disabled");
 
     /*
@@ -494,12 +512,13 @@ void task_block(void)
      * 回来；此时它是 RUNNING，已经不必再睡眠。在仍处于 on_cpu 时记录的
      * wake_pending 会由 sched_schedule() 在本地 rq_lock 下处理。
      */
-    if (cur->state == TASK_STATE_RUNNING)
+    if (cur->state == TASK_STATE_RUNNING) {
+        arch_irq_restore(flags);
         return;
+    }
     if (cur->state != TASK_STATE_BLOCKED)
         panic("task_block: task %u is in state %u", cur->id, (uint32_t)cur->state);
 
-    flags = arch_irq_save();
     if (cur->state == TASK_STATE_BLOCKED)
         sched_schedule();
     else if (cur->state != TASK_STATE_RUNNING)
@@ -524,9 +543,10 @@ void task_sleep_ticks(uint32_t ticks)
     if (ticks == 0U)
         return;
 
+    /* 进入阻塞前必须用当前 CPU 的 sleepq；关中断后再取 CPU/current。 */
+    flags = arch_irq_save();
     cpu = this_cpu();
     cur = cpu->current;
-    flags = arch_irq_save();
     spin_lock(&cpu->rq_lock);
     if (cur->state != TASK_STATE_RUNNING)
         panic("task_sleep_ticks: task %u is not RUNNING", cur->id);
@@ -548,8 +568,8 @@ void task_sleep_ticks(uint32_t ticks)
      * 阻塞任务可能被 task_set_affinity() 迁移，或者在唤醒时被放置到另一个
      * CPU。清理工作要在实际唤醒该任务的 CPU 上进行。
      */
-    cpu = this_cpu();
     flags = arch_irq_save();
+    cpu = this_cpu();
     spin_lock(&cpu->rq_lock);
     if (list_contains(&cpu->sleepq, &cur->links.sleep))
         panic("task_sleep_ticks: task %u left on sleep queue", cur->id);
@@ -586,9 +606,10 @@ void task_sleep_until_ns(uint64_t deadline_ns)
         return;
     }
 
+    /* hrtimerq 也同样属于当前 CPU；先关中断再取 CPU/current。 */
+    flags = arch_irq_save();
     cpu = this_cpu();
     cur = cpu->current;
-    flags = arch_irq_save();
     spin_lock(&cpu->rq_lock);
     if (cur->state != TASK_STATE_RUNNING)
         panic("task_sleep_until_ns: task %u is not RUNNING", cur->id);
@@ -612,8 +633,8 @@ void task_sleep_until_ns(uint64_t deadline_ns)
     task_block();
 
     /* 与 task_sleep_ticks() 一样，在唤醒我们的 CPU 上执行清理。 */
-    cpu = this_cpu();
     flags = arch_irq_save();
+    cpu = this_cpu();
     spin_lock(&cpu->rq_lock);
     if (list_contains(&cpu->hrtimerq, &cur->links.hrtimer)) {
         list_delete(&cpu->hrtimerq, &cur->links.hrtimer);
