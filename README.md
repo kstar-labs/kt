@@ -841,7 +841,9 @@ logs/                    里程碑原始测试日志快照
 
 ## 当前约定
 
-- 源码布局：`kernel/` 只保留 task、sched（含 preempt）和锁/等待队列；console 在
+- 源码布局：`kernel/` 只保留 task、sched（含 preempt）和锁/等待队列；sched 中
+  `sched.c` 是调度状态机核心，`sched_balance.c` 负责 CPU 放置、亲和性迁移与
+  idle pull，`sched_rt/fair/idle.c` 是调度类；console 在
   `driver/`，时间子系统在 `time/`，入口在 `init/`，panic 在 `lib/`，CPU bring-up
   在 `arch/x86_64/`。`docs/` 中的历史记录保留当时的旧路径。
 - 只支持 x86_64，Ring 0，无用户态；所有内存都是静态的，暂不引入分配器。

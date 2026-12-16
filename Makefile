@@ -88,6 +88,7 @@ C_SRCS   := \
 	time/timer.c \
 	kernel/task.c \
 	kernel/sched.c \
+	kernel/sched_balance.c \
 	kernel/sched_rt.c \
 	kernel/sched_fair.c \
 	kernel/sched_idle.c \
