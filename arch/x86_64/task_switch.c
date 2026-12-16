@@ -4,6 +4,9 @@
 #include "task.h"
 #include "types.h"
 
+STATIC_ASSERT(offsetof(struct task, sp) == 0,
+              "arch_context_switch stores prev->sp at offset 0");
+
 extern void task_entry_trampoline(void);
 
 void arch_task_init_context(struct task *task)

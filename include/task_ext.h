@@ -23,7 +23,7 @@ struct vcpu;
  *   - detach：task_exit() 在任务变为 DEAD 之前调用一次，用于从 process/VM 的
  *     任务列表摘除；不能睡眠，也不能释放扩展本身。
  *   - release：task_join() 在任务换出签收后、槽位归还前调用一次，调用时
- *     不持有 task_pool_lock 且 IF 已恢复；用于最终释放 owner 引用和扩展存储。
+ *     不持有 task_pool_lock 且本地中断已恢复；用于最终释放 owner 引用和扩展存储。
  *   - 两个回调都可以为 NULL；普通 kernel thread 没有额外清理。
  *   - 用户态 trap/syscall 与 vCPU VM-exit 的分派钩子不在本阶段 ops 中；真正
  *     接入对应域时再扩展接口，不要把用户/guest 状态塞进 task_ext。

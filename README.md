@@ -12,7 +12,9 @@ Avatar OS task 专项学习项目：用 **x86_64 + QEMU/KVM** 做一个 kernel-o
 任务生命周期：`TASK_STATE_DEAD`、任务入口返回、`task_exit()`、`task_join()` 与
 静态槽回收（ADR 0015）。任务执行域扩展（task_ext）第一阶段骨架也已加入：
 kernel-thread 任务挂显式执行域扩展，调度属性通过 `task_attr` 与执行域创建
-分离；user thread/vCPU 域仅保留结构占位。**
+分离；user thread/vCPU 域仅保留结构占位。架构无关运行时第一阶段也已落地：
+任务/调度/锁核心通过 kernel_cpu.h 和 kernel_port.h 访问宿主，不再包含 x86_64、
+trap 或 LAPIC 头；参考 port 位于 port/x86_64/。**
 里程碑 tag：
 
 - `phase1a-1-boot-serial`：BSP 到 C、串口、测试基线；
@@ -441,6 +443,10 @@ CPU hotplug 和运行中任务迁移等后续内容尚未开始。任务退出/j
   `task_ext` 目前只有 kernel-thread 域有实际创建和生命周期实现；uthread/vcpu
   扩展只保留类型骨架，trap/VM-exit 钩子、process/VM/vCPU owner 对象及用户态
   返回路径尚未实现。
+- 调度器核心已经通过 `port_*` 与架构解耦，但每 CPU 的 `struct cpu` 仍把调度器
+  字段和宿主字段（`apic_id`、硬件 timer、latency、trap 统计等）放在一起；
+  time/hrtimer 仍是独立配套层，任务/栈/ext 仍是静态池，公共符号命名空间也尚未
+  整理。porting contract 见 [docs/porting.md](docs/porting.md)。
 - 低地址 `0x7000..0x7FFF` 被 AP trampoline/mailbox 占用；未来分配器必须避开。
 - GDT/页表/IDT 目前是共享的全局结构；没有每 CPU 的 TSS 或页表。
 - 调度器当前有 RT、fair 与 idle 三个类；fair 是简化的 weight+vruntime，RT
@@ -548,6 +554,7 @@ make test-rt-perf          # RT FIFO 1 ms deadline 性能（SMP=1/4，CPU0）
 make test-task-exit        # 任务 DEAD/exit/join/槽回收（任意 SMP；建议 1/4）
 make test-task-exit-matrix # SMP=1 和 SMP=4 各跑一次生命周期测试
 make test-review           # 全部 review 套件（SMP=1/2/4/8，14 次 QEMU 启动）
+make check-core-portability # 静态检查：任务/调度/锁核心不得直接引用宿主架构接口
 make test-review-units     # review: 纯 helper 单元检查（SMP=1）
 make test-review-core      # review: string/atomic/preempt/trap/printf（SMP=1）
 make test-review-timebase  # review: TSC/hrtimer 边界（SMP=1）
@@ -875,6 +882,29 @@ main 上带回归验证）：
 - **生命周期/时间契约**：`task_join()` 文档明确槽位复用后的指针 ABA 风险；
   `task_sleep_ticks()`/`wait_queue_wait()` 明确 tick 超时必须小于 2^31。
 
+## 架构无关运行时与 port 层
+
+任务、调度和锁核心现在只依赖通用头文件，不直接包含
+`arch/x86_64/`、`include/trap.h` 或 `include/lapic.h`，也不再直接调用
+`arch_irq_*`、`this_cpu()`、`lapic_send_ipi()` 或上下文切换汇编。
+
+- 新增 `include/kernel_port.h`：核心需要的架构端口（IRQ 保存/恢复、当前 CPU、
+  IRQ 上下文查询、上下文切换/首次运行上下文、reschedule IPI、启动栈）。
+- 新增 `include/kernel_cpu.h`：核心使用的每 CPU 状态；`include/cpu.h` 变成
+  x86_64 宿主兼容头，负责把 `this_cpu()`、启动接口和宿主 CPU bring-up 暴露给
+  当前集成代码与测试。
+- 新增 `port/x86_64/kernel_port.c`：x86_64 参考 port。上下文切换、IRQ、IPI、
+  boot/idle 栈等接口都在这一个文件中适配到现有 x86_64 实现。
+- `kernel/task.c`、`kernel/task_ext.c`、`kernel/sched/*.c`、
+  `kernel/locking/*.c` 已不再直接包含 x86/trap/lapic 头或调用架构入口，需要的
+  操作统一走 port 接口；`sp` 偏移 0 等 x86_64 约束已移入 x86_64 port/上下文
+  切换实现。
+- 新增 `kernel/kernel_cpu.c`，由运行时持有 `cpus[MAX_CPUS]` 数组；宿主在 CPU
+  bring-up 时初始化所有 CPU 对象，并通过 `port_this_cpu()` 返回当前实例。
+
+完整的 port API、宿主必须交付的 tick/trap/IPI/idle 事件、当前时间/内存依赖和
+后续拆分计划见 [docs/porting.md](docs/porting.md)。
+
 ## 任务执行域扩展（task_ext）
 
 任务执行域与调度策略独立：`task.sched` 继续描述 fair/RT/idle 调度信息，
@@ -908,33 +938,38 @@ main 上带回归验证）：
 
 ```text
 TASK_LEARNING_PLAN.md    学习计划
-include/                 公共契约头（cpu/sched/sched_class/sched_prio/rt_mutex/task/task_ext/time/latency/list/trap/lapic/timer/preempt/spinlock/...）与 arch/x86_64/ 架构原语
+include/                 公共契约头（cpu/kernel_cpu/kernel_port/sched/sched_class/sched_prio/rt_mutex/task/task_ext/time/latency/list/trap/lapic/timer/preempt/spinlock/...）与 arch/x86_64/ 架构原语
 arch/x86_64/             启动、异常入口、AP trampoline、LAPIC、TSC/PIT 与忙等延迟、task switch、链接脚本、CPU bring-up
+port/x86_64/             参考架构端口：IRQ flags、当前 CPU、上下文切换、reschedule IPI、启动栈
 driver/                  串口与 console 驱动
 init/                    内核入口与 cmdline/selftest 分派
-kernel/                  task.c、task_ext.c
+kernel/                  task.c、task_ext.c、kernel_cpu.c
 kernel/sched/            调度状态机、调度类、抢占控制与内部接口
 kernel/locking/          spinlock、waitqueue、mutex、mutex_rt
 lib/                     string/mem 与 panic
 time/                    时间基准、tick timer、hrtimer、延迟观测
-tests/                   selftest 任务（task/sched/preempt/lock/wait/smp/class_coexist/fair/affinity/balance/stress/perf/rt_order/rt_wake/rt_mutex/rt_mutex_smp/task_exit/review_*）与 QEMU harness
+tests/                   selftest 任务（task/sched/preempt/lock/wait/smp/class_coexist/fair/affinity/balance/stress/perf/rt_order/rt_wake/rt_mutex/rt_mutex_smp/task_exit/review_*）、portability 检查脚本与 QEMU harness
 docs/adr/                设计决策（0001 启动；0002 SMP；0003 console 锁时机；0004 task switch；0005 协作调度；0006 timer/抢占；0007 抢占控制/spinlock；0008 睡眠/等待队列/mutex；0009 SMP 调度基础；0010 fair 调度与 affinity；0011 迁移/负载均衡；0012 时间基准/hrtimer/观测；0013 RT 类/rt_mutex PI；0014 task 状态分组；0015 任务退出/join/槽回收）
 docs/review/             commit 审查账本（commit-audit.md）
 docs/stage-logs/         阶段日志（实现、失败、修复、观察）
+docs/porting.md          架构 port API、宿主事件和当前模块化边界
 logs/                    里程碑原始测试日志快照
 ```
 
 ## 当前约定
 
 - 源码布局：`kernel/task.c` 保留任务生命周期与阻塞/睡眠基础，`kernel/task_ext.c`
-  提供执行域扩展的初始化和 kernel-thread 默认 ops；`kernel/sched/`
+  提供执行域扩展的初始化和 kernel-thread 默认 ops，`kernel/kernel_cpu.c` 持有
+  运行时每 CPU 数组；`kernel/sched/`
   放调度状态机、调度类与抢占控制（`sched.c` 是状态机核心，`sched_balance.c`
   负责 CPU 放置、亲和性迁移与 idle pull，`sched_rt/fair/idle.c` 是调度类，
   `preempt.c` 是抢占控制）；`kernel/locking/` 放 `spinlock`、`waitqueue`、
   `mutex`、`mutex_rt`。console 在 `driver/`，时间子系统在 `time/`，入口在
-  `init/`，panic 在 `lib/`，CPU bring-up 在 `arch/x86_64/`。`docs/` 中的
-  历史记录保留当时的旧路径。
+  `init/`，panic 在 `lib/`，CPU bring-up 在 `arch/x86_64/`，x86_64 参考架构
+  port 在 `port/x86_64/`。`docs/` 中的历史记录保留当时的旧路径。
 - 只支持 x86_64，Ring 0，无用户态；所有内存都是静态的，暂不引入分配器。
+  调度器核心已通过 `kernel_port.h` 与 x86_64 解耦，当前参考 port 是 x86_64；
+  核心源码不得直接包含 arch/trap/lapic 头或直接调用架构入口。
 - 编译关闭 red zone、SSE/MMX/x87，避免内核隐式依赖 FPU/SIMD 上下文。
 - 手写汇编只在 `arch/x86_64/`；通用 C 代码不写 inline asm。
 - 所有 per-CPU 状态都在 `struct cpu`，通过 `this_cpu()`（GS 基址）访问；

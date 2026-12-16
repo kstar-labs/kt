@@ -1,7 +1,8 @@
 #include "sched.h"
 
 #include "atomic.h"
-#include "cpu.h"
+#include "kernel_cpu.h"
+#include "kernel_port.h"
 #include "list.h"
 #include "panic.h"
 #include "rt_mutex.h"
@@ -100,7 +101,7 @@ static struct task *sched_find_unpinned_victim_locked(struct cpu *cpu)
  */
 uint32_t sched_choose_cpu_unpinned(void)
 {
-    struct cpu *self = this_cpu();
+    struct cpu *self = port_this_cpu();
     uint32_t best = self->cpu_index;
     uint64_t best_weight = 0U;
     uint32_t best_nr = 0U;
@@ -114,11 +115,11 @@ uint32_t sched_choose_cpu_unpinned(void)
 
         if (!cpu->online || cpu->idle_task == NULL)
             continue;
-        flags = arch_irq_save();
+        flags = port_irq_save();
         spin_lock(&cpu->rq_lock);
         sched_fair_load_locked(cpu, &nr, &weight_sum);
         spin_unlock(&cpu->rq_lock);
-        arch_irq_restore(flags);
+        port_irq_restore(flags);
 
         if (!found || weight_sum < best_weight || (weight_sum == best_weight && nr < best_nr)) {
             best = i;
@@ -153,14 +154,14 @@ static void sched_kick_idle_cpus(void)
         bool idle;
         uint64_t flags;
 
-        if (cpu == this_cpu() || !cpu->online || cpu->idle_task == NULL)
+        if (cpu == port_this_cpu() || !cpu->online || cpu->idle_task == NULL)
             continue;
 
-        flags = arch_irq_save();
+        flags = port_irq_save();
         spin_lock(&cpu->rq_lock);
         idle = cpu->current == cpu->idle_task;
         spin_unlock(&cpu->rq_lock);
-        arch_irq_restore(flags);
+        port_irq_restore(flags);
 
         if (idle)
             sched_kick_cpu(cpu);
@@ -169,7 +170,7 @@ static void sched_kick_idle_cpus(void)
 
 bool sched_balance_idle(void)
 {
-    struct cpu *local = this_cpu();
+    struct cpu *local = port_this_cpu();
     struct cpu *source;
     struct sched_cpu_pair_lock pair;
     uint32_t source_cpu = 0U;
@@ -185,11 +186,11 @@ bool sched_balance_idle(void)
     if (local->idle_task == NULL || local->current != local->idle_task)
         return false;
 
-    flags = arch_irq_save();
+    flags = port_irq_save();
     spin_lock(&local->rq_lock);
     has_work = sched_local_has_work_locked(local);
     spin_unlock(&local->rq_lock);
-    arch_irq_restore(flags);
+    port_irq_restore(flags);
     if (has_work)
         return true;
 
@@ -199,12 +200,12 @@ bool sched_balance_idle(void)
         if (candidate == local || !candidate->online || candidate->idle_task == NULL)
             continue;
 
-        flags = arch_irq_save();
+        flags = port_irq_save();
         spin_lock(&candidate->rq_lock);
         sched_fair_load_locked(candidate, &nr, &weight_sum);
         victim = sched_find_unpinned_victim_locked(candidate);
         spin_unlock(&candidate->rq_lock);
-        arch_irq_restore(flags);
+        port_irq_restore(flags);
 
         if (victim == NULL || nr < 2U)
             continue;
@@ -217,11 +218,11 @@ bool sched_balance_idle(void)
     }
 
     if (!found) {
-        flags = arch_irq_save();
+        flags = port_irq_save();
         spin_lock(&local->rq_lock);
         has_work = sched_local_has_work_locked(local);
         spin_unlock(&local->rq_lock);
-        arch_irq_restore(flags);
+        port_irq_restore(flags);
         return has_work;
     }
 
@@ -287,17 +288,17 @@ bool task_set_affinity(struct task *task, uint32_t cpu)
         return false; /* 不做 RT 迁移，也不迁移 rt_mutex 等待者 */
 
     if (unpin) {
-        flags = arch_irq_save();
+        flags = port_irq_save();
         spin_lock(&source->rq_lock);
         if (task->cpu.affinity != old_cpu || sched_affinity_guard_blocked_locked(task)) {
             spin_unlock(&source->rq_lock);
-            arch_irq_restore(flags);
+            port_irq_restore(flags);
             return false;
         }
         task->cpu.pinned = false;
         kick_idle = task->state == TASK_STATE_READY && task->sched.on_rq;
         spin_unlock(&source->rq_lock);
-        arch_irq_restore(flags);
+        port_irq_restore(flags);
         if (kick_idle)
             sched_kick_idle_cpus();
         return true;
@@ -308,16 +309,16 @@ bool task_set_affinity(struct task *task, uint32_t cpu)
         return false;
 
     if (old_cpu == cpu) {
-        flags = arch_irq_save();
+        flags = port_irq_save();
         spin_lock(&source->rq_lock);
         if (task->cpu.affinity != old_cpu || sched_affinity_guard_blocked_locked(task)) {
             spin_unlock(&source->rq_lock);
-            arch_irq_restore(flags);
+            port_irq_restore(flags);
             return false;
         }
         task->cpu.pinned = true;
         spin_unlock(&source->rq_lock);
-        arch_irq_restore(flags);
+        port_irq_restore(flags);
         return true;
     }
 

@@ -1,7 +1,8 @@
 #include "waitqueue.h"
 
 #include "atomic.h"
-#include "cpu.h"
+#include "kernel_cpu.h"
+#include "kernel_port.h"
 #include "list.h"
 #include "panic.h"
 #include "sched.h"
@@ -33,12 +34,12 @@ bool wait_queue_wait(wait_queue_t *wq, wait_condition_fn cond, void *arg, uint32
     cur = sched_current();
     timed = timeout_ticks != 0U;
     if (timed) {
-        uint64_t irq_flags = arch_irq_save();
+        uint64_t irq_flags = port_irq_save();
 
         /* 初始 deadline 使用当前 CPU 的 tick 域；迁移后的重基在 wq 锁内完成。 */
-        cpu = this_cpu();
+        cpu = port_this_cpu();
         deadline = atomic_load_acquire_u32(&cpu->timer_ticks) + timeout_ticks;
-        arch_irq_restore(irq_flags);
+        port_irq_restore(irq_flags);
     }
 
     for (;;) {
@@ -57,7 +58,7 @@ bool wait_queue_wait(wait_queue_t *wq, wait_condition_fn cond, void *arg, uint32
             return true;
         }
         if (timed) {
-            struct cpu *now_cpu = this_cpu();
+            struct cpu *now_cpu = port_this_cpu();
 
             /* 阻塞期间可能已被迁移；在重新入 sleepq 前把剩余时间换算到当前 CPU。 */
             if (now_cpu != cpu) {

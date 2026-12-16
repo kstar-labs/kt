@@ -22,11 +22,11 @@
  * TASK_STATE_DEAD：task_exit() 切换离开，task_join() 则等待换出签收后
  * 再复用固定的栈/槽位。任务入口可以返回；此时 task_bootstrap() 会以状态 0
  * 退出。
- * `sp` 必须是第一个字段：arch/x86_64/switch.S 将换出任务的上下文保存
- * 在偏移 0 处。切换本身会保存/恢复 x86_64 的 callee-saved GPR
- * （rbx、rbp、r12-r15）和 RSP；切换过程中 IF=0，因此调用者必须在其 API
- * 边界保存/恢复中断标志。新任务以 IF 使能状态启动。RFLAGS、FPU/SIMD 和
- * FS/GS 不参与切换。
+ * 机器上下文的保存/恢复由架构端口完成：切换时必须关闭本地中断，端口负责
+ * 保存/恢复其架构需要的寄存器（参考 x86_64 port 使用 task.sp 保存 RSP）。
+ * 新任务的初始上下文由 port_task_init_context() 准备，首次运行进入
+ * task_bootstrap()。中断使能、FPU/SIMD、FS/GS 和其他架构状态由端口/宿主
+ * 管理；共享调度器不假定它们的布局。
  *
  * 任务的执行域由 task->ext 描述（见 task_ext.h）：调度类和策略与执行域
  * 相互独立。当前所有普通 kernel thread、boot 和 AP idle 任务都带显式的
@@ -120,7 +120,7 @@ struct task_exit_state {
 };
 
 struct task {
-    uint64_t sp;             /* 保存的 RSP；必须保持在偏移 0 */
+    uint64_t sp;             /* 端口保存的任务上下文/栈指针 */
     uintptr_t stack_low;     /* 最低地址，存放栈 canary */
     uintptr_t stack_high;    /* 栈最高字节的下一地址 */
     enum task_state state;
@@ -268,7 +268,7 @@ struct task *task_init_ap_idle(uint32_t cpu, uintptr_t stack_low,
  * 并保持僵尸状态，直到 task_join() 回收其槽位。从任务入口返回等价于
  * task_exit(0)。
  *
- * 调用者必须是普通、非 idle 的 RUNNING 任务，且 IF 已使能、preempt_count == 0。
+ * 调用者必须是普通、非 idle 的 RUNNING 任务，且本地中断已使能、preempt_count == 0。
  * 它必须已经释放普通 mutex 和等待对象；上下文检查会识别自旋锁/irqsave 区段，
  * 仍持有的 rt_mutex 会被拒绝。不会自动释放任何仍持有的锁。
  *
@@ -339,8 +339,9 @@ bool task_set_weight(struct task *task, uint32_t weight);
 /*
  * 调度器使用的底层上下文切换。
  *
- * 调用者负责维护任务状态和运行队列成员关系；此函数只检查指针/IF 前置条件，
- * 并切换保存的 RSP/寄存器。当另一个任务切换回 prev 时，该函数才会返回。
+ * 调用者负责维护任务状态和运行队列成员关系；此函数只检查指针/中断前置条件，
+ * 并通过 port_context_switch() 切换机器上下文。当另一个任务切换回 prev 时，
+ * 该函数才会返回。
  */
 void task_switch_raw(struct task *prev, struct task *next);
 
@@ -348,7 +349,7 @@ void task_switch_raw(struct task *prev, struct task *next);
  * 从 prev 切换到 next 的手工、带状态检查的上下文切换。
  *
  * 约定：
- *   - 必须关闭中断（IF=0）；
+ *   - 必须关闭本地中断；
  *   - prev 必须是 TASK_STATE_RUNNING，next 必须是 TASK_STATE_READY；
  *   - 只有另一个任务切换回 prev 后，此调用才返回。
  *
@@ -363,7 +364,7 @@ bool task_check_canary(const struct task *task);
  * 阶段 6 的阻塞与睡眠约定。
  *
  * 除非当前上下文是普通的 RUNNING 任务、不在 IRQ 上下文、preempt_count == 0
- * 且 IF 已使能，否则 task_assert_can_block() 会触发 panic。阻塞原语必须在入口
+ * 且本地中断已使能，否则 task_assert_can_block() 会触发 panic。阻塞原语必须在入口
  * 调用它。
  */
 void task_assert_can_block(const char *who);

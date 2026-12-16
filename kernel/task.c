@@ -1,30 +1,24 @@
 #include "task.h"
 
-#include "arch/x86_64/cpu.h"
-#include "arch/x86_64/switch.h"
 #include "atomic.h"
-#include "cpu.h"
+#include "hrtimer.h"
+#include "kernel_cpu.h"
+#include "kernel_port.h"
 #include "panic.h"
 #include "sched.h"
 #include "sched_class.h"
 #include "spinlock.h"
 #include "task_ext.h"
-#include "waitqueue.h"
-#include "hrtimer.h"
 #include "time.h"
 #include "timer.h"
-#include "trap.h"
 #include "types.h"
+#include "waitqueue.h"
 
 #define TASK_STACK_SIZE   16384U
 #define MAX_TASKS         16U
 #define TASK_STACK_CANARY 0x5A5A5A5A5A5A5A5AULL
 
-STATIC_ASSERT(offsetof(struct task, sp) == 0, "arch_context_switch stores prev->sp at offset 0");
 STATIC_ASSERT((TASK_STACK_SIZE % 16U) == 0, "task stacks must be 16-byte aligned at the top");
-
-extern uint8_t boot_stack_bottom[];
-extern uint8_t boot_stack_top[];
 
 struct task task_boot;
 
@@ -104,11 +98,17 @@ static void task_init_state(struct task *task, const struct sched_class *class, 
 
 void task_init_boot(void)
 {
+    uintptr_t stack_low;
+    uintptr_t stack_high;
+
     /* 在 BSP 启动初始化执行之前，不会有任务退出或被 join。 */
     wait_queue_init(&task_join_wq);
+    port_boot_stack_bounds(&stack_low, &stack_high);
+    if (stack_low == 0U || stack_high <= stack_low)
+        panic("task_init_boot: invalid boot stack");
     task_boot.sp = 0U;
-    task_boot.stack_low = (uintptr_t)boot_stack_bottom;
-    task_boot.stack_high = (uintptr_t)boot_stack_top;
+    task_boot.stack_low = stack_low;
+    task_boot.stack_high = stack_high;
     task_boot.entry = NULL;
     task_boot.arg = NULL;
     task_boot.id = 0U;
@@ -186,7 +186,7 @@ static struct task *task_create_common(const struct task_attr *attr, void (*entr
     task->ext = &task_ext_pool[index].base;
 
     task_write_canary(task);
-    arch_task_init_context(task);
+    port_task_init_context(task);
     task->state = TASK_STATE_READY;
     spin_unlock_irqrestore(&task_pool_lock, flags);
     return task;
@@ -214,7 +214,7 @@ struct task *task_create_on(uint32_t cpu, void (*entry)(void *), void *arg, cons
 struct task *task_create_unpinned(void (*entry)(void *), void *arg, const char *name)
 {
     struct task_attr attr = {
-        .cpu = this_cpu()->cpu_index,
+        .cpu = port_this_cpu()->cpu_index,
         .pinned = false,
         .policy = TASK_SCHED_NORMAL,
         .rt_priority = 0U,
@@ -225,7 +225,7 @@ struct task *task_create_unpinned(void (*entry)(void *), void *arg, const char *
 
 struct task *task_create(void (*entry)(void *), void *arg, const char *name)
 {
-    return task_create_on(this_cpu()->cpu_index, entry, arg, name);
+    return task_create_on(port_this_cpu()->cpu_index, entry, arg, name);
 }
 
 struct task *task_create_rt_on(uint32_t cpu, enum task_sched_policy policy, uint8_t priority, void (*entry)(void *),
@@ -248,7 +248,7 @@ struct task *task_create_rt_on(uint32_t cpu, enum task_sched_policy policy, uint
 struct task *task_create_rt(enum task_sched_policy policy, uint8_t priority, void (*entry)(void *), void *arg,
                             const char *name)
 {
-    return task_create_rt_on(this_cpu()->cpu_index, policy, priority, entry, arg, name);
+    return task_create_rt_on(port_this_cpu()->cpu_index, policy, priority, entry, arg, name);
 }
 
 struct task *task_init_ap_idle(uint32_t cpu, uintptr_t stack_low, uintptr_t stack_high)
@@ -291,10 +291,10 @@ NORETURN void task_bootstrap(struct task *task)
         panic("task_bootstrap: task %u is not RUNNING", task->id);
 
     /*
-     * 阶段 4：新的内核任务以可抢占状态启动。需要沿用旧 IF=0 切换契约的
+     * 阶段 4：新的内核任务以可抢占状态启动。需要沿用旧中断关闭切换契约的
      * 阶段 2/3 自测任务，会在入口处立即关闭中断。
      */
-    arch_irq_enable();
+    port_irq_enable();
     task->entry(task->arg);
     task_exit(0);
 }
@@ -305,10 +305,10 @@ void task_switch_raw(struct task *prev, struct task *next)
         panic("task_switch_raw: null task");
     if (prev == next)
         panic("task_switch_raw: prev == next");
-    if (arch_irq_enabled())
+    if (port_irq_enabled())
         panic("task_switch_raw: interrupts must be disabled");
 
-    arch_context_switch(prev, next);
+    port_context_switch(prev, next);
 }
 
 void task_switch(struct task *prev, struct task *next)
@@ -317,7 +317,7 @@ void task_switch(struct task *prev, struct task *next)
         panic("task_switch: null task");
     if (prev == next)
         panic("task_switch: prev == next");
-    if (arch_irq_enabled())
+    if (port_irq_enabled())
         panic("task_switch: interrupts must be disabled");
     if (prev->state != TASK_STATE_RUNNING)
         panic("task_switch: prev task %u is not RUNNING", prev->id);
@@ -350,16 +350,16 @@ static struct task *task_current_running(const char *who)
         who = "task operation";
 
     /*
-     * 读取 this_cpu() 与 current 必须原子于抢占。否则任务可能在两条加载
+     * 读取 port_this_cpu() 与 current 必须原子于抢占。否则任务可能在两条加载
      * 指令之间被切走并在另一个 CPU 上恢复，随后读到旧 CPU 的 current，
      * 把校验和后续阻塞操作建立在一个错误的任务上。
      */
-    flags = arch_irq_save();
-    cpu = this_cpu();
+    flags = port_irq_save();
+    cpu = port_this_cpu();
     cur = cpu->current;
     if (cur == NULL)
         panic("%s: no current task", who);
-    if (in_irq_context())
+    if (port_in_irq_context())
         panic("%s: called from IRQ context", who);
     if (cur == cpu->idle_task)
         panic("%s: idle task cannot block or exit", who);
@@ -367,9 +367,9 @@ static struct task *task_current_running(const char *who)
         panic("%s: task %u has preempt_count=%u", who, cur->id, cur->preempt_count);
     if (cur->state != TASK_STATE_RUNNING)
         panic("%s: task %u is not RUNNING", who, cur->id);
-    if (!arch_irq_flags_enabled(flags))
+    if (!port_irq_flags_enabled(flags))
         panic("%s: interrupts disabled", who);
-    arch_irq_restore(flags);
+    port_irq_restore(flags);
     return cur;
 }
 
@@ -466,8 +466,8 @@ NORETURN void task_exit(int status)
      * task_exit() 永不返回。
      */
     /* 校验期间任务可能已被抢占并迁移，关中断后再取当前 CPU。 */
-    flags = arch_irq_save();
-    cpu = this_cpu();
+    flags = port_irq_save();
+    cpu = port_this_cpu();
     spin_lock(&cpu->rq_lock);
     if (cur->state != TASK_STATE_RUNNING)
         panic("task_exit: task %u is not RUNNING", cur->id);
@@ -475,7 +475,7 @@ NORETURN void task_exit(int status)
     cur->state = TASK_STATE_DEAD;
     spin_unlock(&cpu->rq_lock);
     sched_schedule();
-    arch_irq_restore(flags);
+    port_irq_restore(flags);
     panic("task_exit: task %u returned after switch", cur->id);
 }
 
@@ -551,7 +551,7 @@ bool task_join(struct task *target, int *status)
 
 void task_prepare_block(list_t *wait_list, struct wait_queue *wq, bool timed, uint32_t deadline)
 {
-    struct cpu *cpu = this_cpu();
+    struct cpu *cpu = port_this_cpu();
     struct task *cur = cpu->current;
 
     if (wait_list == NULL)
@@ -587,19 +587,19 @@ void task_block(void)
     uint64_t flags;
 
     /* 与 task_exit() 相同：先关中断，保证 CPU/current 快照不会跨迁移。 */
-    flags = arch_irq_save();
-    cpu = this_cpu();
+    flags = port_irq_save();
+    cpu = port_this_cpu();
     cur = cpu->current;
 
     if (cur == NULL)
         panic("task_block: no current task");
     if (cur == cpu->idle_task)
         panic("task_block: idle task cannot block");
-    if (in_irq_context())
+    if (port_in_irq_context())
         panic("task_block: called from IRQ context");
     if (cur->preempt_count != 0U)
         panic("task_block: task %u has preempt_count=%u", cur->id, cur->preempt_count);
-    if (!arch_irq_flags_enabled(flags))
+    if (!port_irq_flags_enabled(flags))
         panic("task_block: blocking with interrupts disabled");
 
     /*
@@ -608,7 +608,7 @@ void task_block(void)
      * wake_pending 会由 sched_schedule() 在本地 rq_lock 下处理。
      */
     if (cur->state == TASK_STATE_RUNNING) {
-        arch_irq_restore(flags);
+        port_irq_restore(flags);
         return;
     }
     if (cur->state != TASK_STATE_BLOCKED)
@@ -618,7 +618,7 @@ void task_block(void)
         sched_schedule();
     else if (cur->state != TASK_STATE_RUNNING)
         panic("task_block: task %u entered state %u", cur->id, (uint32_t)cur->state);
-    arch_irq_restore(flags);
+    port_irq_restore(flags);
 }
 
 bool task_unblock(struct task *task)
@@ -639,8 +639,8 @@ void task_sleep_ticks(uint32_t ticks)
         return;
 
     /* 进入阻塞前必须用当前 CPU 的 sleepq；关中断后再取 CPU/current。 */
-    flags = arch_irq_save();
-    cpu = this_cpu();
+    flags = port_irq_save();
+    cpu = port_this_cpu();
     cur = cpu->current;
     spin_lock(&cpu->rq_lock);
     if (cur->state != TASK_STATE_RUNNING)
@@ -655,7 +655,7 @@ void task_sleep_ticks(uint32_t ticks)
     cur->state = TASK_STATE_BLOCKED;
     list_insert_last(&cpu->sleepq, &cur->links.sleep);
     spin_unlock(&cpu->rq_lock);
-    arch_irq_restore(flags);
+    port_irq_restore(flags);
 
     task_block();
 
@@ -663,15 +663,15 @@ void task_sleep_ticks(uint32_t ticks)
      * 阻塞任务可能被 task_set_affinity() 迁移，或者在唤醒时被放置到另一个
      * CPU。清理工作要在实际唤醒该任务的 CPU 上进行。
      */
-    flags = arch_irq_save();
-    cpu = this_cpu();
+    flags = port_irq_save();
+    cpu = port_this_cpu();
     spin_lock(&cpu->rq_lock);
     if (list_contains(&cpu->sleepq, &cur->links.sleep))
         panic("task_sleep_ticks: task %u left on sleep queue", cur->id);
     cur->wait.timed = false;
     cur->wait.deadline_ticks = 0U;
     spin_unlock(&cpu->rq_lock);
-    arch_irq_restore(flags);
+    port_irq_restore(flags);
 }
 
 void task_sleep_until_ns(uint64_t deadline_ns)
@@ -702,8 +702,8 @@ void task_sleep_until_ns(uint64_t deadline_ns)
     }
 
     /* hrtimerq 也同样属于当前 CPU；先关中断再取 CPU/current。 */
-    flags = arch_irq_save();
-    cpu = this_cpu();
+    flags = port_irq_save();
+    cpu = port_this_cpu();
     cur = cpu->current;
     spin_lock(&cpu->rq_lock);
     if (cur->state != TASK_STATE_RUNNING)
@@ -723,13 +723,13 @@ void task_sleep_until_ns(uint64_t deadline_ns)
     list_insert_last(&cpu->hrtimerq, &cur->links.hrtimer);
     timer_rearm_locked();
     spin_unlock(&cpu->rq_lock);
-    arch_irq_restore(flags);
+    port_irq_restore(flags);
 
     task_block();
 
     /* 与 task_sleep_ticks() 一样，在唤醒我们的 CPU 上执行清理。 */
-    flags = arch_irq_save();
-    cpu = this_cpu();
+    flags = port_irq_save();
+    cpu = port_this_cpu();
     spin_lock(&cpu->rq_lock);
     if (list_contains(&cpu->hrtimerq, &cur->links.hrtimer)) {
         list_delete(&cpu->hrtimerq, &cur->links.hrtimer);
@@ -738,17 +738,17 @@ void task_sleep_until_ns(uint64_t deadline_ns)
     if (cur->timing.hrtimer_deadline_ns != 0U)
         panic("task_sleep_until_ns: task %u deadline survived", cur->id);
     spin_unlock(&cpu->rq_lock);
-    arch_irq_restore(flags);
+    port_irq_restore(flags);
 }
 
 void task_sleep_tick(void)
 {
-    struct cpu *cpu = this_cpu();
+    struct cpu *cpu = port_this_cpu();
     uint32_t now = atomic_load_acquire_u32(&cpu->timer_ticks);
     uint64_t flags;
     list_node_t *node;
 
-    flags = arch_irq_save();
+    flags = port_irq_save();
     spin_lock(&cpu->rq_lock);
     node = list_first(&cpu->sleepq);
     while (node != NULL) {
@@ -760,5 +760,5 @@ void task_sleep_tick(void)
         node = next;
     }
     spin_unlock(&cpu->rq_lock);
-    arch_irq_restore(flags);
+    port_irq_restore(flags);
 }

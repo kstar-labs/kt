@@ -82,12 +82,14 @@ C_SRCS   := \
 	arch/x86_64/ap_boot.c \
 	arch/x86_64/task_switch.c \
 	arch/x86_64/trap.c \
+	port/x86_64/kernel_port.c \
 	time/time.c \
 	time/hrtimer.c \
 	time/latency.c \
 	time/timer.c \
 	kernel/task.c \
 	kernel/task_ext.c \
+	kernel/kernel_cpu.c \
 	kernel/sched/sched.c \
 	kernel/sched/sched_balance.c \
 	kernel/sched/sched_rt.c \
@@ -142,7 +144,7 @@ QEMU_BASE := -machine q35 -enable-kvm -cpu host -smp $(SMP) -m 256M \
              -display none -no-reboot
 QEMU_RUN  := $(QEMU_BASE) -serial mon:stdio -kernel $(KERNEL_BIN)
 
-.PHONY: all kernel run test test-phase2 test-phase3 test-phase4 test-phase5 test-phase6 test-smp test-smp-matrix test-class-coexist test-fair test-affinity test-phase7a test-balance test-balance-stress test-phase7c test-phase7 test-perf test-rt-order test-rt-wake test-rt-mutex test-rt-mutex-smp test-rt-perf test-rt test-task-exit test-task-exit-matrix test-review-timeout test-review-affinity test-review-wait test-review-timebase test-review-lifecycle test-review-fair test-review-rt test-review-races test-review-core test-review-units test-review test-matrix clean
+.PHONY: all kernel run test test-phase2 test-phase3 test-phase4 test-phase5 test-phase6 test-smp test-smp-matrix test-class-coexist test-fair test-affinity test-phase7a test-balance test-balance-stress test-phase7c test-phase7 test-perf test-rt-order test-rt-wake test-rt-mutex test-rt-mutex-smp test-rt-perf test-rt test-task-exit test-task-exit-matrix test-review-timeout test-review-affinity test-review-wait test-review-timebase test-review-lifecycle test-review-fair test-review-rt test-review-races test-review-core test-review-units check-core-portability test-review test-matrix clean
 
 all: kernel
 
@@ -792,7 +794,10 @@ test-rt-order: $(KERNEL_BIN)
 		--expect-regex '^rt-order: rr_elapsed_ticks=[0-9]+' \
 		--expect-cpu-lines
 
-test-review:
+check-core-portability:
+	python3 tests/check_core_portability.py
+
+test-review: check-core-portability
 	$(MAKE) --no-print-directory test-review-units SMP=1
 	$(MAKE) --no-print-directory test-review-core SMP=1
 	$(MAKE) --no-print-directory test-review-timebase SMP=1

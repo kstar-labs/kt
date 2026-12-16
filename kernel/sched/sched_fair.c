@@ -1,6 +1,6 @@
 #include "sched_class.h"
 
-#include "cpu.h"
+#include "kernel_cpu.h"
 #include "list.h"
 #include "panic.h"
 #include "task.h"

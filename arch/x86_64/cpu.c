@@ -19,7 +19,6 @@ STATIC_ASSERT(offsetof(struct cpu, self) == 0,
 #define AP_STACK_SIZE 16384U
 #define AP_ONLINE_TIMEOUT_MS 1000U
 
-struct cpu cpus[MAX_CPUS];
 static uint32_t ap_scheduler_enabled;
 
 /*

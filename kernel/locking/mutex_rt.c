@@ -1,12 +1,11 @@
 #include "rt_mutex.h"
 
 #include "atomic.h"
-#include "cpu.h"
+#include "kernel_port.h"
 #include "panic.h"
 #include "sched.h"
 #include "spinlock.h"
 #include "task.h"
-#include "trap.h"
 #include "types.h"
 
 #define RT_MUTEX_PI_MAX_DEPTH 32U
@@ -252,7 +251,7 @@ bool rt_mutex_trylock(rt_mutex_t *mutex)
 
     if (mutex == NULL)
         panic("rt_mutex_trylock: null mutex");
-    if (in_irq_context())
+    if (port_in_irq_context())
         panic("rt_mutex_trylock: called from IRQ context");
     cur = sched_current();
     if (cur == NULL)
@@ -281,7 +280,7 @@ bool rt_mutex_unlock(rt_mutex_t *mutex)
 
     if (mutex == NULL)
         panic("rt_mutex_unlock: null mutex");
-    if (in_irq_context())
+    if (port_in_irq_context())
         panic("rt_mutex_unlock: called from IRQ context");
     cur = sched_current();
     if (cur == NULL)
@@ -313,7 +312,7 @@ bool rt_mutex_unlock(rt_mutex_t *mutex)
     if (next != NULL) {
         rtm_refresh_boost_locked(next);
         /*
-         * 在仍持有 PI 锁（且 IF 已关闭）时唤醒。这样可以避免待处理的 self-IPI
+         * 在仍持有 PI 锁（且本地中断关闭）时唤醒。这样可以避免待处理的 self-IPI
          * 在调度器看到新持有者之前将当前任务调度走。
          */
         task_unblock(next);

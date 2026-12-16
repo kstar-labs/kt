@@ -14,9 +14,9 @@ struct cpu;
  *
  * 约定：
  *   - 调度器状态是每 CPU 的：current、idle_task、各调度类运行队列以及 tick
- *     超时睡眠队列都通过 this_cpu() 读取；每个 CPU 的 rq_lock 保护其运行队列、
+ *     超时睡眠队列都通过 port_this_cpu() 读取；每个 CPU 的 rq_lock 保护其运行队列、
  *     current/idle，以及由该 CPU 负责的任务状态转换；
- *   - sched_init() 要求 IF=0；sched_schedule() 自行保存/恢复标志，并在真正
+ *   - sched_init() 要求本地中断关闭；sched_schedule() 自行保存/恢复标志，并在真正
  *     进行上下文切换之前释放 rq_lock；
  *   - 每个任务都有当前的 task.cpu.affinity；新任务默认属于调用它的 CPU，
  *     task_set_affinity() 可以迁移 READY 或 BLOCKED 任务；sched_enqueue() 在
@@ -35,7 +35,7 @@ struct cpu;
  *     != 0 的任务中调用；定时器/tick 和 reschedule IPI 路径只做事件记账，且
  *     可以设置 need_resched（tick 仅在调度类 tick 钩子要求时设置），trap 返回
  *     钩子在可抢占时消费它；
- *   - preempt_enable() 可以在 preempt_count 归零后（且 IF 已使能）消费待处理的
+ *   - preempt_enable() 可以在 preempt_count 归零后（且本地中断已使能）消费待处理的
  *     need_resched；trap 返回钩子对普通定时器 tick 执行相同处理；
  *   - 任务生命周期：任务可以在入口返回或调用 task_exit()；随后变为
  *     TASK_STATE_DEAD，不再入队，并且在下一个任务的 sched_finish_switch()
@@ -65,7 +65,7 @@ struct task *sched_current(void);
  * 将一个 READY、尚未入队、非 idle 的任务入队。pinned 任务进入其当前亲和 CPU；
  * unpinned fair 任务会选择负载最低的在线 CPU，并把 task.cpu.affinity 更新为该
  * CPU。该函数获取目标 rq_lock、设置 need_resched，并在目标是另一个在线 CPU
- * 时发送 reschedule IPI。调用者无论是否开启 IF 都可以调用；函数会保存/恢复 IF。
+ * 时发送 reschedule IPI。调用者无论本地中断是否开启都可以调用；函数会保存/恢复中断状态。
  */
 void sched_enqueue(struct task *task);
 
@@ -135,7 +135,7 @@ void sched_finish_switch(void);
 bool sched_tick(void);
 
 /*
- * 当前 CPU 的核心调度入口。可以在 IF 关闭或开启时调用；它保存标志，获取本 CPU
+ * 当前 CPU 的核心调度入口。可以在本地中断关闭或开启时调用；它保存标志，获取本 CPU
  * 的 rq_lock 做决策，在 task_switch_raw() 之前释放该锁，然后在当前任务恢复时
  * 清除 need_resched 并恢复标志。不得从 IRQ 上下文调用，也不得在
  * current->preempt_count != 0 时调用。当前任务可能处于 RUNNING（正常让出/抢占）、

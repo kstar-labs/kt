@@ -2,16 +2,15 @@
 #include "sched_internal.h"
 
 #include "atomic.h"
-#include "cpu.h"
 #include "hrtimer.h"
-#include "lapic.h"
+#include "kernel_cpu.h"
+#include "kernel_port.h"
 #include "latency.h"
 #include "panic.h"
 #include "sched_class.h"
 #include "spinlock.h"
 #include "task.h"
 #include "time.h"
-#include "trap.h"
 #include "types.h"
 
 /* 阶段 8 的调度类优先级：RT > fair > idle。 */
@@ -71,7 +70,7 @@ void sched_lock_cpu_pair(struct cpu *a, struct cpu *b, struct sched_cpu_pair_loc
         lock->second = a;
     }
 
-    lock->flags = arch_irq_save();
+    lock->flags = port_irq_save();
     spin_lock(&lock->first->rq_lock);
     if (lock->second != NULL)
         spin_lock(&lock->second->rq_lock);
@@ -82,7 +81,7 @@ void sched_unlock_cpu_pair(struct sched_cpu_pair_lock *lock)
     if (lock->second != NULL)
         spin_unlock(&lock->second->rq_lock);
     spin_unlock(&lock->first->rq_lock);
-    arch_irq_restore(lock->flags);
+    port_irq_restore(lock->flags);
 }
 
 /*
@@ -103,12 +102,12 @@ static struct cpu *sched_lock_task_cpu(struct task *task, uint64_t *flags)
         if (cpu->idle_task == NULL || !cpu->online)
             return NULL;
 
-        *flags = arch_irq_save();
+        *flags = port_irq_save();
         spin_lock(&cpu->rq_lock);
         if (task->cpu.affinity == index)
             return cpu;
         spin_unlock(&cpu->rq_lock);
-        arch_irq_restore(*flags);
+        port_irq_restore(*flags);
     }
 }
 
@@ -126,21 +125,21 @@ static struct task *sched_pick_next_locked(struct cpu *cpu)
 
 void sched_kick_cpu(struct cpu *cpu)
 {
-    if (cpu == this_cpu())
+    if (cpu == port_this_cpu())
         return;
     if (!cpu->online)
         return;
-    lapic_send_ipi(cpu->apic_id, (uint8_t)TRAP_VECTOR_RESCHED);
+    port_send_resched_ipi(cpu->cpu_index);
 }
 
 /* 让本地 CPU 在当前临界区结束后接受一次重调度 trap。 */
 static void sched_kick_self(void)
 {
-    struct cpu *cpu = this_cpu();
+    struct cpu *cpu = port_this_cpu();
 
-    if (in_irq_context() || !cpu->online || cpu->idle_task == NULL)
+    if (port_in_irq_context() || !cpu->online || cpu->idle_task == NULL)
         return;
-    lapic_send_ipi(cpu->apic_id, (uint8_t)TRAP_VECTOR_RESCHED);
+    port_send_resched_ipi(cpu->cpu_index);
 }
 
 /*
@@ -188,9 +187,9 @@ static void sched_detach_sleep_locked(struct cpu *cpu, struct task *task)
 
 void sched_init(struct task *idle_task)
 {
-    struct cpu *cpu = this_cpu();
+    struct cpu *cpu = port_this_cpu();
 
-    if (arch_irq_enabled())
+    if (port_irq_enabled())
         panic("sched_init: interrupts must be disabled");
     if (idle_task == NULL)
         panic("sched_init: null idle task");
@@ -225,17 +224,17 @@ void sched_init(struct task *idle_task)
 
 struct task *sched_current(void)
 {
-    /* 读取 this_cpu() 与 current 之间不能留下被抢占并迁移的窗口。 */
-    uint64_t flags = arch_irq_save();
-    struct task *cur = this_cpu()->current;
+    /* 读取 port_this_cpu() 与 current 之间不能留下被抢占并迁移的窗口。 */
+    uint64_t flags = port_irq_save();
+    struct task *cur = port_this_cpu()->current;
 
-    arch_irq_restore(flags);
+    port_irq_restore(flags);
     return cur;
 }
 
 void sched_finish_switch(void)
 {
-    struct cpu *cpu = this_cpu();
+    struct cpu *cpu = port_this_cpu();
     struct task *prev = cpu->finish_task;
     uint64_t flags;
     bool dead;
@@ -243,7 +242,7 @@ void sched_finish_switch(void)
     if (prev == NULL)
         return;
 
-    flags = arch_irq_save();
+    flags = port_irq_save();
     spin_lock(&cpu->rq_lock);
     if (cpu->finish_task != prev || !prev->cpu.switching_out || prev->cpu.affinity != cpu->cpu_index)
         panic("sched_finish_switch: corrupt switch state on cpu %u", cpu->cpu_index);
@@ -260,7 +259,7 @@ void sched_finish_switch(void)
      */
     if (dead)
         task_exit_ready(prev);
-    arch_irq_restore(flags);
+    port_irq_restore(flags);
 }
 
 void sched_enqueue(struct task *task)
@@ -334,7 +333,7 @@ void sched_enqueue(struct task *task)
         task->cpu.affinity = target_cpu;
         sched_class_enqueue_locked(target, task);
         atomic_store_release_u32(&target->need_resched, 1U);
-        kick = target != this_cpu();
+        kick = target != port_this_cpu();
         local_preempt = !kick && sched_ready_preempts_current_locked(target, task);
         sched_unlock_cpu_pair(&pair);
 
@@ -453,7 +452,7 @@ bool sched_unblock(struct task *task)
     }
 
     if (woke) {
-        if (target_cpu != this_cpu()->cpu_index) {
+        if (target_cpu != port_this_cpu()->cpu_index) {
             kick = true;
         } else {
             local_preempt = sched_ready_preempts_current_locked(&cpus[target_cpu], task);
@@ -538,10 +537,10 @@ void sched_set_pi_boost(struct task *task, uint8_t priority)
         atomic_store_release_u32(&cpu->need_resched, 1U);
 
     spin_unlock(&cpu->rq_lock);
-    arch_irq_restore(flags);
+    port_irq_restore(flags);
 
     if (local_kick) {
-        if (cpu == this_cpu())
+        if (cpu == port_this_cpu())
             sched_kick_self();
         else
             sched_kick_cpu(cpu);
@@ -556,7 +555,7 @@ void sched_set_pi_boost(struct task *task, uint8_t priority)
  */
 bool sched_tick(void)
 {
-    struct cpu *cpu = this_cpu();
+    struct cpu *cpu = port_this_cpu();
     struct task *cur;
     uint64_t flags;
     bool need = false;
@@ -564,13 +563,13 @@ bool sched_tick(void)
     if (cpu->idle_task == NULL)
         return false;
 
-    flags = arch_irq_save();
+    flags = port_irq_save();
     spin_lock(&cpu->rq_lock);
     cur = cpu->current;
     if (cur != NULL && cur->state == TASK_STATE_RUNNING && cur->sched.class != NULL && cur->sched.class->tick != NULL)
         need = cur->sched.class->tick(cpu, cur);
     spin_unlock(&cpu->rq_lock);
-    arch_irq_restore(flags);
+    port_irq_restore(flags);
     return need;
 }
 
@@ -594,35 +593,35 @@ bool task_set_weight(struct task *task, uint32_t weight)
 
     if (task->state == TASK_STATE_DEAD || task->state == TASK_STATE_NEW || task->sched.class != &sched_class_fair) {
         spin_unlock(&target->rq_lock);
-        arch_irq_restore(flags);
+        port_irq_restore(flags);
         return false;
     }
 
     task->sched.weight = weight;
     spin_unlock(&target->rq_lock);
-    arch_irq_restore(flags);
+    port_irq_restore(flags);
     return true;
 }
 
 void sched_yield(void)
 {
-    uint64_t flags = arch_irq_save();
-    struct cpu *cpu = this_cpu();
+    uint64_t flags = port_irq_save();
+    struct cpu *cpu = port_this_cpu();
 
     if (cpu->current != NULL)
         cpu->current->sched.yield_requested = true;
     sched_schedule();
-    arch_irq_restore(flags);
+    port_irq_restore(flags);
 }
 
 void sched_schedule(void)
 {
-    uint64_t flags = arch_irq_save();
-    struct cpu *cpu = this_cpu();
+    uint64_t flags = port_irq_save();
+    struct cpu *cpu = port_this_cpu();
     struct task *prev;
     struct task *next;
 
-    if (in_irq_context())
+    if (port_in_irq_context())
         panic("sched_schedule: called from IRQ context");
     if (cpu->current == NULL || cpu->idle_task == NULL)
         panic("sched_schedule: scheduler not initialized");
@@ -695,7 +694,7 @@ void sched_schedule(void)
             panic("sched_schedule: DEAD task %u selected again", prev->id);
         next->state = TASK_STATE_RUNNING;
         spin_unlock(&cpu->rq_lock);
-        arch_irq_restore(flags);
+        port_irq_restore(flags);
         return;
     }
 
@@ -737,5 +736,5 @@ void sched_schedule(void)
     cpu->current = next;
     task_switch_raw(prev, next);
     sched_finish_switch();
-    arch_irq_restore(flags);
+    port_irq_restore(flags);
 }

@@ -1,10 +1,9 @@
 #include "mutex.h"
 
-#include "cpu.h"
+#include "kernel_port.h"
 #include "panic.h"
 #include "sched.h"
 #include "task.h"
-#include "trap.h"
 #include "types.h"
 
 void mutex_init(mutex_t *mutex)
@@ -61,7 +60,7 @@ void mutex_unlock(mutex_t *mutex)
 
     if (mutex == NULL)
         panic("mutex_unlock: null mutex");
-    if (in_irq_context())
+    if (port_in_irq_context())
         panic("mutex_unlock: called from IRQ context");
 
     cur = sched_current();
