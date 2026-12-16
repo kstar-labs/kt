@@ -120,7 +120,11 @@ Avatar OS task 专项学习项目：用 **x86_64 + QEMU/KVM** 做一个 kernel-o
 ### 阶段 5 已实现
 
 - `struct task` 增加 per-task `preempt_count`；`preempt_disable()` /
-  `preempt_enable()` / `preemptible()` 基于它工作，任务切换后计数跟随任务；
+  `preempt_enable()` / `preemptible()` 基于它工作，任务切换后计数跟随任务。
+  为避免 IF=1 的普通 spinlock 在读写 per-CPU current/need_resched 时被抢占并
+  迁移，这三个函数都在短暂关中断下读取或更新任务计数；`preempt_enable()` 在
+  计数归零且调用方 IF 开启时，保持关中断消费 `need_resched` 并调度，再恢复
+  调用方 IF；
 - `include/spinlock.h` 引入 `spinlock_t`，锁对象只有 lock word：
   - `spin_lock()`：`preempt_disable()` + 原子获取，不关中断；
   - `spin_unlock()`：释放 + `preempt_enable()`；
@@ -132,8 +136,9 @@ Avatar OS task 专项学习项目：用 **x86_64 + QEMU/KVM** 做一个 kernel-o
   时间片耗尽时返回 true）；`trap_return_check()` 只在 `preemptible()` 时消费
   `need_resched`。持普通 spinlock 时 timer IRQ 仍发生，但不会切走持锁任务；
 - `sched_schedule()` 拒绝 IRQ context 和 `preempt_count != 0` 的调用；
-  `preempt_enable()` 在计数归零、IF 已开且有 pending `need_resched` 时，先在
-  本地关中断再调度，避免检查与切换之间的中断窗口；
+  `preempt_enable()` 在计数归零且调用方 IF 已开、存在 pending `need_resched`
+  时，在仍关中断的状态下直接调度，然后恢复调用方 IF，避免检查/切换之间被
+  抢占或迁移；
 - console 锁迁移为正式的全局 irqsave spinlock；公共输出仍包住完整一次调用，
   raw 输出函数避免递归，ISR 不打印；
 - 首次 console 输出前必须先初始化 per-CPU GS（`cpu_init_local(0)`）；
@@ -154,13 +159,18 @@ Avatar OS task 专项学习项目：用 **x86_64 + QEMU/KVM** 做一个 kernel-o
 - `task_block()` / `task_unblock()`：
   - 上层阻塞原语在各自内部锁下完成“检查条件 + 插 wait_node + 置 BLOCKED”，
     释放锁后才调用 `task_block()`；
-  - `task_unblock()` 可在任务/IRQ 上下文调用，只做唤醒/入队，不调度；
+  - `task_unblock()` 可在任务/IRQ 上下文调用，只做唤醒/入队，不调度；返回
+    true 表示本次调用新增了一次唤醒，目标已经 READY/RUNNING 或已有
+    wake_pending 时返回 false；
 - `include/waitqueue.h` / `kernel/waitqueue.c`：
   - `wait_queue_t` 自带 spinlock 和 waiter 链表；
   - `wait_queue_wait(wq, cond, arg, timeout_ticks)` 在同一把队列锁下检查条件、
     入队并置 BLOCKED，返回条件成立或超时；
   - 条件/更新回调在队列锁内执行，禁止睡眠/阻塞/再取锁；
   - `wait_queue_signal_one/all()` 在同一锁域内更新条件并唤醒；
+  - 超时唤醒不获取 waitqueue 锁，因此已超时但尚未运行的等待者可能残留
+    `wait_node`。`wait_queue_wake_one()` 会移除并跳过这些 stale 节点，直到
+    真正唤醒一个 BLOCKED 等待者，避免一次 `signal_one` 被空等待者吞掉；
   - `wait_queue_update()` / `wait_queue_wake_one/all()` 保留给显式拆步场景；
 - 基于 tick 的超时：
   - 定时器 tick 在 `timer_ticks++` 后调用 `task_sleep_tick()`；阶段 6 最初扫描
@@ -230,6 +240,10 @@ Avatar OS task 专项学习项目：用 **x86_64 + QEMU/KVM** 做一个 kernel-o
 - 唤醒/新建任务的 vruntime 规则：入队时把 vruntime 至少抬到本 CPU 当前最小
   可运行 fair vruntime（runq 队首 + 当前 fair 任务）；已有更高 vruntime 的保留，
   不做无界睡眠补偿；相同 vruntime 按到达顺序排队。
+- 显式 `sched_yield()` 的 fair 任务重新入队时，会把 vruntime 抬到当前 runq
+  末尾任务的 vruntime 再按稳定顺序插入，因此总会排到同 CPU 所有现有可运行
+  fair 任务之后；只有一个可运行任务时仍会立即选回自己。RT 的队首/队尾规则
+  保持不变。
 - `task_set_weight(task, weight)` 只作用于 fair 任务，不重排队列；只影响后续
   tick 记账。参数/目标 CPU 的前置条件和返回 false 的情形见 `task.h`。
 - `task_set_affinity(task, cpu)` 支持 READY（已入队/未入队）和 BLOCKED
@@ -255,10 +269,12 @@ Avatar OS task 专项学习项目：用 **x86_64 + QEMU/KVM** 做一个 kernel-o
   CPU 编号。`task_create()`/`task_create_on()` 默认 pinned；
   `task_create_unpinned()` 创建可由调度器自动迁移的 fair 任务；
   `task_set_affinity(task, CPU_AFFINITY_ANY)` 解除绑定。
-- 负载指标先采用 (fair weight sum, nr_running)：统计每颗 CPU 当前 fair current
-  和 fair runq；最轻 CPU 按 weight sum、再按 nr 选择，平手保留较小 CPU 编号。
-  `sched_enqueue()` 为新 unpinned 任务选最轻 CPU；`sched_unblock()` 对 off-CPU 的
-  unpinned 任务做唤醒放置。pinned、仍在 on_cpu 或正在切换中的任务不会被唤醒迁移。
+- 负载指标先采用 (fair weight sum, nr_running)：统计每颗 CPU 上运行中或已重新
+  入队的 fair current、调度器已选出但尚未发布为 current 的 `cpu->next_task`，
+  以及 fair runq；扫描时按指针去重。最轻 CPU 按 weight sum、再按 nr 选择，平手
+  保留较小 CPU 编号。`sched_enqueue()` 为新 unpinned 任务选最轻 CPU；
+  `sched_unblock()` 对 off-CPU 的 unpinned 任务做唤醒放置。pinned、仍在 on_cpu
+  或正在切换中的任务不会被唤醒迁移。
 - idle pull：`cpu_idle_loop()` 在 halt 前调用 `sched_balance_idle()`。本地是 idle
   且 rq 为空时，扫描其他在线 CPU 上“有 unpinned READY victim 且至少两个 fair
   runnable 任务”的源 CPU，按最高 weight sum 选择；取 runq 尾部（高 vruntime）
@@ -269,8 +285,10 @@ Avatar OS task 专项学习项目：用 **x86_64 + QEMU/KVM** 做一个 kernel-o
   取 `rq_lock`；既有的 wait-queue/mutex condition lock -> target `rq_lock` 的顺序
   不变；timer 仍只取本 CPU `rq_lock`，ISR 不调度。
 - switch-out 窗口：调度器在释放 `rq_lock` 前记录
-  `prev->switching_out`/`cpu->finish_task`；下一个任务在 `task_bootstrap()` 或
-  `sched_schedule()` 的切换后路径调用 `sched_finish_switch()` 签收。所有 READY
+  `prev->switching_out`/`cpu->finish_task`，同时登记被选出但尚未成为 current 的
+  `cpu->next_task`；下一个任务在 `task_bootstrap()` 或 `sched_schedule()` 的切换
+  后路径调用 `sched_finish_switch()` 签收并清空这两个指针。负载扫描把
+  `next_task` 计入并去重，避免切换窗口里整颗 CPU 短暂显示为空载。所有 READY
   迁移路径跳过 `switching_out` 任务，避免其上下文保存尚未完成时被另一颗 CPU
   入队。仍然不支持直接从一颗 CPU 迁移 RUNNING 任务。
 - timer 超时唤醒发生在 timer ISR，保留在本地 CPU 入队（不在 ISR 跨 CPU 取锁）；
@@ -451,13 +469,17 @@ CPU hotplug 和运行中任务迁移等后续内容尚未开始。任务退出/j
   joiner claim 和回收由全局 `task_pool_lock` 串行化；生命周期验收包含
   SMP=4/8 下多 CPU 并发创建/join、两个 joiner 竞争同一 DEAD 目标、池耗尽与恢复。
 - 任务生命周期限制：未 join 的 DEAD 槽不参与分配；没有父任务关系、自动
-  reaper、join 超时/取消、引用计数或 generation，join 后旧指针失效。同一
-  目标只有一个 joiner。退出时不自动释放普通 mutex/wait 对象，持有 rt_mutex
-  会 panic；普通 mutex 持有状态没有集中计数，无法自动检测。
+  reaper、join 超时/取消、引用计数或 generation，join 后旧指针失效；由于
+  没有 generation，旧指针指向的槽位被新任务复用后调用 task_join() 存在 ABA
+  风险，调用者必须丢弃旧指针。同一目标只有一个 joiner。退出时不自动释放普通
+  mutex/wait 对象，持有 rt_mutex 会 panic；普通 mutex 持有状态没有集中计数，
+  无法自动检测。
 - 时间基准/定时器：高精度路径依赖 invariant TSC 和 CPUID TSC-deadline；不满足时
   退回周期 1 kHz，`task_sleep_until_ns()` 退回 tick sleep。当前仍没有 tickless、
   timer wheel；wait queue/mutex 的 timeout 仍按 tick，只有显式
-  `task_sleep_until_ns()` 使用 hrtimer。活跃 hrtimer 任务在 BLOCKED 期间不迁移；
+  `task_sleep_until_ns()` 使用 hrtimer。相对 tick 超时使用 32-bit 半区间
+  wrap-safe 比较，`task_sleep_ticks()`/`wait_queue_wait()` 的 ticks/timeout_ticks
+  必须小于 2^31。活跃 hrtimer 任务在 BLOCKED 期间不迁移；
   高精度睡眠、tick 和调度共享 same CPU timer，ISR 仍只取本地 `rq_lock`。
   阶段 1a/2/3 selftest 和阶段 2–6 的单核 AP 路径不启用 AP timer。
 - 等待队列和 mutex 已做 SMP=2/4/8 的真实跨 CPU 验收，但一个任务仍只有一个
@@ -682,6 +704,9 @@ normal 模式下每个 AP 也会初始化 scheduler/idle/timer，随后所有核
 `make test-balance` 通过 `selftest=balance` 触发阶段 7c 功能验收，Makefile 要求
 `SMP=4`。要求：
 
+- 4 个 CPU 上各有一个 pinned fair hog，其中 CPU2 的 weight=1024、其余为
+  4096；32 个连续的 unpinned probe 必须按 weight_sum 初始放置到 CPU2，覆盖
+  上下文切换窗口中 current/next 尚未发布的负载扫描；
 - 4 个 unpinned worker 在 spawn barrier 前的创建放置覆盖 CPU0..3（mask=0xF）；
 - 3 个 pinned hog（CPU3）和 1 个 pinned guard（CPU2）在运行循环中持续检查
   `cpu.pinned`/`cpu.affinity`/当前 CPU；
@@ -691,8 +716,9 @@ normal 模式下每个 AP 也会初始化 scheduler/idle/timer，随后所有核
   idle loop 必须主动拉取一个任务，而不是等 tick；
 - RUNNING controller 的 `CPU_AFFINITY_ANY`/当前 CPU 重新绑定不移动任务；
 - 检查 lock/class/canary 并输出动态行 `balance: spread=4 wake_cpu=1 pull_cpu=1`；
-- 标记：`TEST PASS: balance-spread`、`balance-pinned`、`balance-wake-placement`、
-  `balance-idle-pull`、`balance`；QEMU 退出码 1；无 `PANIC:`。
+- 标记：`TEST PASS: balance-weight-placement`、`balance-spread`、`balance-pinned`、
+  `balance-wake-placement`、`balance-idle-pull`、`balance`；QEMU 退出码 1；
+  无 `PANIC:`。
 
 `make test-balance-stress` 通过 `selftest=balance-stress` 触发阶段 7c 迁移压力，
 要求 `SMP>=4`（本次验证 SMP=4/8）：
@@ -818,6 +844,30 @@ make test-review
 affinity/timeout（SMP=2/4）、lifecycle/races（SMP=4/8）。每个 review 目标
 都验证静态标记、CPU online 行和 `RESULT: PASS`，任何 `PANIC:`/`TEST FAIL`
 均视为失败。
+
+## 后续非 RT 修复
+
+本轮对 waitqueue、fair、抢占、console 和生命周期契约的后续审查修复（均已在
+main 上带回归验证）：
+
+- **stale wait_node 吞唤醒**：已超时但尚未运行的等待者会保留 wait 节点；
+  `wait_queue_wake_one()` 现在跳过已 READY 的 stale 节点，直到真正唤醒一个
+  BLOCKED 等待者；`task_unblock()`/`sched_unblock()` 返回本次是否新增唤醒。
+  回归：`test-review-wait` 的 `review-wait-stale-timeout`。
+- **fair yield 不轮转**：显式 `sched_yield()` 的 fair 任务现在通过抬高
+  vruntime 排到同 CPU 其他可运行 fair 任务之后。回归：`test-review-fair` 的
+  `review-fair-yield`。
+- **切换窗口负载漏计**：`struct cpu` 记录已选出但尚未成为 current 的
+  `next_task`，负载扫描按 current/next_task/runq 去重；修复 CPU 在切换窗口
+  短暂显示为空载、权重放置偶发选错 CPU 的问题。回归：`test-balance` 的 32
+  轮 `balance-weight-placement`。
+- **preempt 快照竞态**：`preempt_disable()`/`preempt_enable()`/`preemptible()`
+  在短暂关中断下读写 per-CPU current/preempt_count/need_resched；
+  `preempt_enable()` 在计数归零且调用方 IF 开启时保持关中断完成调度，再恢复 IF。
+- **console 越界读**：格式串在 `%l`/`%z` 等长度修饰符处结束时不再越过终止符；
+  `test-review-core` 增加 `rvfmt-tail-l`/`rvfmt-tail-z` 回归。
+- **生命周期/时间契约**：`task_join()` 文档明确槽位复用后的指针 ABA 风险；
+  `task_sleep_ticks()`/`wait_queue_wait()` 明确 tick 超时必须小于 2^31。
 
 ## 目录
 

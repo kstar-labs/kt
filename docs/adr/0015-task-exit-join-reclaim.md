@@ -56,7 +56,9 @@
      留给下一次 `task_create()` 覆盖。
    - 回收是显式的：没有父任务关系、孤儿扫描或自动 reaper；未 join 的 DEAD 任务
      会一直占着槽位。这样 joiner 的 `struct task *` 在 join 返回前保持有效；
-     join 成功后旧指针失效，调用者不能继续使用。
+     join 成功后旧指针失效，调用者不能继续使用。任务池按槽位地址识别任务且
+     没有 generation：槽位被后续 task_create() 复用后，旧指针与新任务无法
+     区分，再调用 task_join() 存在 ABA 风险，调用者必须彻底丢弃已 join 的指针。
 
 4. **任务池由全局锁保护**
    - `kernel/task.c` 新增静态 `task_pool_lock`。槽位分配与初始化、

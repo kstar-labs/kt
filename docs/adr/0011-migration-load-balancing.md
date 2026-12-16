@@ -57,6 +57,13 @@ prev 的 state 已经是 READY。
    选择最轻在线 CPU，然后在目标的 rq_lock 下把 `cpu_affinity` 更新为该 CPU 并
    入队。pinned 任务仍严格使用自己的 `cpu_affinity`。这覆盖新建任务的初始放置。
 
+   > 后续修订：切换窗口会先把 next 从 runq 取出，但 `cpu->current` 要等
+   > `spin_unlock()` 之后才能发布。只统计 current+runq 会让该 CPU 在窗口内
+   > 短暂显示为空载，权重放置测试因此偶发选错 CPU。`struct cpu` 增加
+   > `next_task` 作为切换临时状态（不是维护的负载字段）：`sched_schedule()`
+   > 在释放 rq_lock 前登记，`sched_finish_switch()` 签收时清空；负载扫描只计入
+   > RUNNING 或 `on_rq` 的 fair current、`next_task` 和 fair runq，并按指针去重。
+
 3. **唤醒放置：**
 
    `sched_unblock()` 对 `pinned=false`、BLOCKED、off-CPU 且未处于 switch-out
