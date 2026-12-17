@@ -46,12 +46,22 @@ include/kt/{time,timer,hrtimer,time_port}.h
 ```sh
 make check-core-portability
 make check-release
+make release-lib
+make check-link
 ```
 
 - `check-core-portability` 扫描 `kernel/` 和模块公共头，禁止直接依赖架构、trap、
   LAPIC 或宿主 panic/console/latency 头。
 - `check-release` 只把 `include/kt/` 暂存为 include 根目录，编译所有
   `kernel/**/*.c` 并逐个独立编译公共头；日志/延迟观测关闭，验证最小宿主依赖。
+- `release-lib` 用 `-c` 把上述源码编译为 `build/release/obj/` 下的对象文件，
+  再用 `ar` 打包为 `build/release/libkt.a`，同时保留
+  `build/release/include/kt/` 和 `build/release/manifest.txt`。默认使用最小
+  host 配置（当前 `SMP`、关闭日志/延迟），可通过 `KT_RELEASE_DEFINES` 覆盖。
+- `check-link` 编译 `tests/minimal_host_stub.c` 与 `tests/link_entry.c`，用
+  `-nostdlib` 和 `--whole-archive` 链接静态库，验证每个模块对象都被链接且所有
+  必须的 port/host 符号都能被一个最小宿主 stub 满足。该 stub 只用于链接检查，
+  不是可启动的调度器宿主。
 
 ## 编译期配置
 
@@ -97,7 +107,9 @@ void kt_host_latency_timer_irq(uint64_t latency_ns);
 ```
 
 宿主可以用自己的 console/panic/延迟统计实现这些函数；参考 x86_64 宿主的实现
-位于 `lib/panic.c`、`driver/console.c` 和 `driver/latency.c`。
+位于 `lib/panic.c`、`driver/console.c` 和 `driver/latency.c`。`make check-link`
+使用的 `tests/minimal_host_stub.c` 是一个仅满足链接依赖的最小 stub，不能作为
+可运行宿主。
 
 ## Port API
 

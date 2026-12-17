@@ -36,6 +36,8 @@
 #   make test-review-api 运行外部任务存储/执行域扩展审查（SMP=1）
 #   make test-matrix     对 TEST_SMP_MATRIX 运行阶段 1a 自测
 #   make check-release   只用 include/kt + kernel 编译，验证发布自洽
+#   make release-lib     用 -c 编译对象并打包 build/release/libkt.a
+#   make check-link      用最小 host stub 链接 libkt.a
 #   make check-core-portability 检查核心没有直接包含架构/宿主头
 #   make clean
 #
@@ -57,6 +59,7 @@ TEST_TIMEOUT     ?= 10
 TEST_APPEND      ?= selftest=boot-serial
 TEST_SMP_MATRIX  ?= 1 2 4
 
+AR      := ar
 CC      := gcc
 CFLAGS  := -std=gnu11 -O2 -g -Wall -Wextra -Werror
 CFLAGS  += -ffreestanding -fno-builtin -fno-tree-loop-distribute-patterns
@@ -71,6 +74,10 @@ CFLAGS  += -MMD -MP
 LDFLAGS := -nostdlib -nostartfiles -nodefaultlibs -no-pie
 LDFLAGS += -Wl,-T,arch/x86_64/link.ld
 LDFLAGS += -Wl,-z,max-page-size=0x1000 -Wl,--build-id=none
+
+# release-lib/check-link use their own host-oriented compile flags. The
+# default is the minimal host contract: single CPU, no log/latency services.
+KT_RELEASE_DEFINES ?= -DKT_CONFIG_SMP_CPUS=$(SMP) -DKT_CONFIG_ENABLE_LOG=0 -DKT_CONFIG_ENABLE_LATENCY=0
 
 C_SRCS   := \
 	lib/string.c \
@@ -149,7 +156,7 @@ QEMU_BASE := -machine q35 -enable-kvm -cpu host -smp $(SMP) -m 256M \
              -display none -no-reboot
 QEMU_RUN  := $(QEMU_BASE) -serial mon:stdio -kernel $(KERNEL_BIN)
 
-.PHONY: all kernel run test test-phase2 test-phase3 test-phase4 test-phase5 test-phase6 test-smp test-smp-matrix test-class-coexist test-fair test-affinity test-phase7a test-balance test-balance-stress test-phase7c test-phase7 test-perf test-rt-order test-rt-wake test-rt-mutex test-rt-mutex-smp test-rt-perf test-rt test-task-exit test-task-exit-matrix test-review-timeout test-review-affinity test-review-wait test-review-timebase test-review-lifecycle test-review-fair test-review-rt test-review-races test-review-core test-review-units test-review-api check-core-portability check-release test-review test-matrix clean
+.PHONY: all kernel run test test-phase2 test-phase3 test-phase4 test-phase5 test-phase6 test-smp test-smp-matrix test-class-coexist test-fair test-affinity test-phase7a test-balance test-balance-stress test-phase7c test-phase7 test-perf test-rt-order test-rt-wake test-rt-mutex test-rt-mutex-smp test-rt-perf test-rt test-task-exit test-task-exit-matrix test-review-timeout test-review-affinity test-review-wait test-review-timebase test-review-lifecycle test-review-fair test-review-rt test-review-races test-review-core test-review-units test-review-api check-core-portability check-release release-lib check-link test-review test-matrix clean
 
 all: kernel
 
@@ -820,7 +827,13 @@ check-core-portability:
 check-release:
 	CC="$(CC)" python3 tests/check_release.py
 
-test-review: check-core-portability check-release
+release-lib:
+	CC="$(CC)" AR="$(AR)" KT_RELEASE_DEFINES='$(KT_RELEASE_DEFINES)' python3 tests/release_lib.py
+
+check-link: release-lib
+	CC="$(CC)" KT_RELEASE_DEFINES='$(KT_RELEASE_DEFINES)' python3 tests/check_link.py
+
+test-review: check-core-portability check-release check-link
 	$(MAKE) --no-print-directory test-review-units SMP=1
 	$(MAKE) --no-print-directory test-review-api SMP=1
 	$(MAKE) --no-print-directory test-review-core SMP=1

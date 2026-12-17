@@ -114,9 +114,26 @@ VM-exit、地址空间、FPU 上下文以及 CPU 热插拔尚未实现。`kt_sch
 ```sh
 make check-core-portability   # 禁止核心直接依赖架构/宿主头
 make check-release           # 只用 include/kt + kernel 编译
+make release-lib              # -c 编译对象并打包 build/release/libkt.a
+make check-link               # 用最小 host stub 链接静态库
 make test                    # 基本 QEMU 自测
 make test-review             # 更大范围的调度/锁/时间/生命周期审查
 ```
+
+`make release-lib` 把 `include/kt/` 暂存到 `build/release/include/kt/`，把
+`kernel/**/*.c` 编译为 `build/release/obj/` 下的对象文件，再打包成
+`build/release/libkt.a`，并写入构建信息 `build/release/manifest.txt`。默认是最小
+host 配置（当前 `SMP`、关闭日志和延迟观测）；可通过 `KT_RELEASE_DEFINES` 覆盖：
+
+```sh
+make check-link KT_RELEASE_DEFINES='-DKT_CONFIG_SMP_CPUS=4 -DKT_CONFIG_ENABLE_LOG=1 -DKT_CONFIG_ENABLE_LATENCY=1'
+```
+
+`make check-link` 使用 [tests/minimal_host_stub.c](tests/minimal_host_stub.c) 和
+[tests/link_entry.c](tests/link_entry.c) 构造一个仅用于链接检查的宿主，并用
+`-nostdlib`、`--whole-archive` 链接 `libkt.a`，确保每个对象都被拉入且所有必须的
+`kt_port_*`/`kt_host_panic()` 引用都能解析。该 stub 不实现可运行的调度器；它只
+用于验证链接边界。生成的静态库针对当前构建宿主架构和编译配置，不是通用二进制。
 
 参考宿主实现位于 `port/x86_64/` 和 `arch/x86_64/`；独立示例（x86_64 SMP 与
 AArch64 GICv3 SMP）保存在工作区的 `task_lab_demo/`，不随核心发布。
