@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Ensure the portable runtime does not include architecture/host interfaces."""
+"""Ensure the portable runtime does not include architecture/host interfaces.
+
+The optional built-in CPU port is the only place allowed to contain inline
+assembly; its architecture selection is explicit and opt-in.
+"""
 
 from pathlib import Path
 import re
@@ -12,6 +16,7 @@ ROOT = Path(__file__).resolve().parent.parent
 MODULE_HEADERS = [
     "include/kt/atomic.h",
     "include/kt/config.h",
+    "include/kt/cpu_port.h",
     "include/kt/host.h",
     "include/kt/hrtimer.h",
     "include/kt/kernel_cpu.h",
@@ -47,6 +52,7 @@ CALL_RE = re.compile(
     r'arch_cpu_relax|this_cpu|in_irq_context|lapic_send_ipi)\s*\('
 )
 ASM_RE = re.compile(r'\b(?:__asm__|asm)\b')
+ASM_ALLOWED = {"include/kt/cpu_port.h"}
 
 
 def scan() -> int:
@@ -56,6 +62,7 @@ def scan() -> int:
 
     for path in files:
         text = path.read_text()
+        relative = path.relative_to(ROOT).as_posix()
         for line_no, line in enumerate(text.splitlines(), 1):
             if INCLUDE_RE.search(line):
                 print(f"{path.relative_to(ROOT)}:{line_no}: forbidden host/arch include: {line.strip()}")
@@ -63,7 +70,7 @@ def scan() -> int:
             if CALL_RE.search(line):
                 print(f"{path.relative_to(ROOT)}:{line_no}: forbidden host/arch call: {line.strip()}")
                 failures += 1
-            if ASM_RE.search(line):
+            if ASM_RE.search(line) and relative not in ASM_ALLOWED:
                 print(f"{path.relative_to(ROOT)}:{line_no}: direct assembly in core: {line.strip()}")
                 failures += 1
 

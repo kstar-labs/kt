@@ -55,4 +55,13 @@
 #define KT_CONFIG_ENABLE_LATENCY 1
 #endif
 
+/*
+ * 可选内置 CPU 局部 port（本地 IRQ 开关 + cpu_relax），支持 x86_64、
+ * AArch64、RISC-V64。默认 0，宿主继续提供这些 kt_port_* 函数；自定义
+ * IRQ 模型必须保持 0。RISC-V 还需要显式选择 S/M mode。
+ */
+#ifndef KT_CONFIG_ENABLE_BUILTIN_CPU_PORT
+#define KT_CONFIG_ENABLE_BUILTIN_CPU_PORT 0
+#endif
+
 #endif /* KT_CONFIG_H */

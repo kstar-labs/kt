@@ -72,11 +72,16 @@ make check-single-header  # 编译/链接生成的单头
 #define KT_CONFIG_TASK_STACK_SIZE 16384U
 #define KT_CONFIG_ENABLE_LOG 1
 #define KT_CONFIG_ENABLE_LATENCY 1
+#define KT_CONFIG_ENABLE_BUILTIN_CPU_PORT 0
 ```
 
+在 x86_64/AArch64/RISC-V64 上，`KT_CONFIG_ENABLE_BUILTIN_CPU_PORT=1` 会让 kt 内置
+本地 IRQ 开关和 `kt_port_cpu_relax()`，宿主可省略这六个 port 实现；自定义 IRQ
+模型保持 0。RISC-V 还需显式选择 S/M mode。
+
 当 `KT_CONFIG_ENABLE_LOG=0` 时不需要 `kt_host_log()`；当
-`KT_CONFIG_ENABLE_LATENCY=0` 时不需要 `kt_host_latency_*()`。`kt_host_panic()` 和
-两个 port 始终是必需的。
+`KT_CONFIG_ENABLE_LATENCY=0` 时不需要 `kt_host_latency_*()`。`kt_host_panic()` 和其余 port 函数始终是必需的；启用内置
+CPU port 时可省去上面六个局部 port 函数。
 
 BSP 的基本顺序：
 

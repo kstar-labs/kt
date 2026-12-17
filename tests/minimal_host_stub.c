@@ -57,6 +57,8 @@ void kt_host_latency_timer_irq(uint64_t latency_ns)
 }
 #endif
 
+/* The optional built-in CPU port replaces these six functions. */
+#if !KT_CONFIG_ENABLE_BUILTIN_CPU_PORT
 uint64_t kt_port_irq_save(void)
 {
     return 0U;
@@ -85,6 +87,7 @@ bool kt_port_irq_flags_enabled(uint64_t flags)
 void kt_port_cpu_relax(void)
 {
 }
+#endif
 
 struct kt_cpu *kt_port_this_cpu(void)
 {

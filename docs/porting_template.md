@@ -58,7 +58,11 @@ void kt_host_latency_timer_irq(uint64_t latency_ns) { (void)latency_ns; }
 
 `va_list` 相关声明来自宿主自己的编译器内建头；模块公共头不强制使用某种 libc。
 
-## 3. 调度器 port（include/kt/kernel_port.h）
+## 3. CPU 局部 port 与调度器 port（include/kt/cpu_port.h + kernel_port.h）
+
+如果启用 `KT_CONFIG_ENABLE_BUILTIN_CPU_PORT=1`，下面前六个函数可省略（由
+`include/kt/cpu_port.h` 提供）；自定义 IRQ 模型保持 0 并自行实现。RISC-V64 需要
+选择 `KT_CONFIG_RISCV_SMODE` 或 `KT_CONFIG_RISCV_MMODE`。
 
 ```c
 uint64_t kt_port_irq_save(void);          /* 保存并屏蔽本地 IRQ */

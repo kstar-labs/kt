@@ -1,6 +1,7 @@
 #ifndef KT_KERNEL_PORT_H
 #define KT_KERNEL_PORT_H
 
+#include "kt/cpu_port.h"
 #include "kt/types.h"
 
 struct kt_cpu;
@@ -10,20 +11,11 @@ struct kt_task;
  * 任务/调度运行时的架构端口。
  *
  * 核心源码只调用这里的 kt_port_* 接口，不包含架构头文件，也不直接访问
- * 中断控制、LAPIC、trap frame 或上下文切换汇编。移植一个内核时实现这些
- * 函数即可；x86_64 参考实现在 port/x86_64/kernel_port.c。
+ * 中断控制、LAPIC、trap frame 或上下文切换汇编。局部 IRQ/relax 原语在
+ * cpu_port.h 中，可选择内置实现；其余函数仍需宿主移植。
  *
  * 所有函数都在模块需要的最小语义上定义，不要求宿主采用某一种 CPU 架构。
  */
-uint64_t kt_port_irq_save(void);
-void kt_port_irq_restore(uint64_t flags);
-void kt_port_irq_enable(void);
-bool kt_port_irq_enabled(void);
-bool kt_port_irq_flags_enabled(uint64_t flags);
-
-/* 自旋等待提示；可以只是编译器屏障/空操作。 */
-void kt_port_cpu_relax(void);
-
 /*
  * 返回当前 CPU 的 struct kt_cpu 对象。宿主必须在任何调度器使用前完成每 CPU
  * 存储的绑定；模块的 current/idle/queue 状态都以该对象为根。

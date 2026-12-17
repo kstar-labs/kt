@@ -51,6 +51,7 @@ make check-single-header  # 编译/链接生成的单头
 2. 一个只包含声明的 TU 连续包含两次 `kt.h`，验证声明模式和 include guard；
 3. 使用 [tests/minimal_host_stub.c](../tests/minimal_host_stub.c) 的最简
    host stub，以同样的配置编译；
-4. 用 `-nostdlib` 链接，分别验证最小配置和开启日志/延迟/多 CPU 配置。
+4. 用 `-nostdlib` 链接，分别验证最小配置、开启日志/延迟/多 CPU 配置，以及
+   内置 CPU port 配置。
 
 `make test-review` 会自动运行 `make check-single-header`。

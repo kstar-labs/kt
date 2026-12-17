@@ -27,6 +27,7 @@ include/kt/kt.h             聚合入口
 include/kt/config.h         编译期配置
 include/kt/version.h        版本号
 include/kt/host.h           宿主服务接口
+include/kt/cpu_port.h       可选内置 CPU 局部 port（IRQ/relax）
 include/kt/kernel_port.h    调度器 port
 include/kt/time_port.h      时间/定时器 port
 include/kt/task.h           任务生命周期与任务存储池
@@ -68,8 +69,8 @@ make check-single-header
   `build/single-header/kt.h`。单头仍以 `include/kt + kernel` 为源码，使用
   `KT_IMPLEMENTATION` 在恰好一个 TU 中实例化。
 - `check-single-header` 编译一个实现 TU、一个重复包含两次的声明 TU、最小 host
-  stub，并在 `-nostdlib` 下链接；同时检查最小配置和开启日志/延迟/多 CPU 的配置。
-  细节见 [docs/single-header.md](single-header.md)。
+  stub，并在 `-nostdlib` 下链接；同时检查最小配置、开启日志/延迟/多 CPU 的配置，
+  以及内置 CPU port 配置。细节见 [docs/single-header.md](single-header.md)。
 
 ## 编译期配置
 
@@ -84,9 +85,10 @@ make check-single-header
 | `KT_CONFIG_TASK_STACK_SIZE` | 16384 | 普通任务内核栈字节数，必须为 16 的倍数 |
 | `KT_CONFIG_ENABLE_LOG` | 1 | 为 0 时不要求宿主实现 `kt_host_log()` |
 | `KT_CONFIG_ENABLE_LATENCY` | 1 | 为 0 时不要求实现 `kt_host_latency_*()` |
+| `KT_CONFIG_ENABLE_BUILTIN_CPU_PORT` | 0 | 为 1 时使用 x86_64/AArch64/RISC-V64 内置的本地 IRQ/relax 实现 |
 
 默认配置是单 CPU、静态任务池、开启日志和延迟观测的学习配置。想要最小依赖的
-宿主可以关闭后两个选项；`kt_host_panic()` 和 port 函数始终必需。
+宿主可以关闭日志/延迟选项；`kt_host_panic()` 和未内置的 port 函数仍然必需。
 
 ## 宿主服务
 
@@ -119,15 +121,25 @@ void kt_host_latency_timer_irq(uint64_t latency_ns);
 使用的 `tests/minimal_host_stub.c` 是一个仅满足链接依赖的最小 stub，不能作为
 可运行宿主。
 
+## CPU 局部原语（可选内置）
+
+`include/kt/cpu_port.h` 声明以下六个函数（本地 IRQ 开关和自旋提示）：
+
+- `kt_port_irq_save` / `kt_port_irq_restore`
+- `kt_port_irq_enable` / `kt_port_irq_enabled` / `kt_port_irq_flags_enabled`
+- `kt_port_cpu_relax`
+
+默认 `KT_CONFIG_ENABLE_BUILTIN_CPU_PORT=0`，由宿主实现这些外部 port 函数。设为 1 时，
+x86_64/AArch64/RISC-V64 使用 kt 内置的 inline 实现；自定义 IRQ 模型（如 GIC
+priority masking、IRQ tracing）应保持 0 并提供自己的实现。RISC-V 还必须显式定义
+`KT_CONFIG_RISCV_SMODE` 或 `KT_CONFIG_RISCV_MMODE` 之一；内核态和特权级假设见头文件注释。
+
 ## Port API
 
 调度器 port（`include/kt/kernel_port.h`）：
 
 | 接口 | 语义 |
 |---|---|
-| `kt_port_irq_save/restore` | 保存并关闭本地中断，或恢复之前保存的标志。 |
-| `kt_port_irq_enable/enabled/flags_enabled` | 开启/查询本地中断；`flags_enabled` 检查保存的标志。 |
-| `kt_port_cpu_relax` | 自旋等待提示；可以是空操作。 |
 | `kt_port_this_cpu` | 返回当前 CPU 的 `struct kt_cpu *`；须在任何调度器使用前完成每 CPU 存储绑定。 |
 | `kt_port_in_irq_context` | 当前是否处于异常/中断分发上下文；须可从调度器关中断路径安全调用。 |
 | `kt_port_context_switch` | 保存 `prev` 的机器上下文并恢复 `next`；调用时本地中断已关闭。 |

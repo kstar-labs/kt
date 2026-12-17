@@ -18,6 +18,7 @@
 #include "kt/rt_mutex.h"
 #include "kt/waitqueue.h"
 #include "kt/kernel_cpu.h"
+#include "kt/cpu_port.h"
 #include "kt/kernel_port.h"
 #include "kt/sched_prio.h"
 #include "kt/sched_class.h"

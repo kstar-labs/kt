@@ -40,6 +40,17 @@ CONFIGS = [
             "-DKT_CONFIG_ENABLE_LATENCY=1",
         ],
     ),
+    (
+        # The RISC-V mode macro is ignored on x86_64/AArch64; it lets the same
+        # configuration also test a cross-compiled RISC-V single header.
+        "builtin",
+        [
+            "-DKT_CONFIG_ENABLE_BUILTIN_CPU_PORT=1",
+            "-DKT_CONFIG_RISCV_SMODE",
+            "-DKT_CONFIG_ENABLE_LOG=0",
+            "-DKT_CONFIG_ENABLE_LATENCY=0",
+        ],
+    ),
 ]
 
 
