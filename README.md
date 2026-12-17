@@ -31,8 +31,29 @@ arch/           参考 x86_64 启动、异常、LAPIC、上下文切换
 port/           参考 port（x86_64）与移植模板
 driver/ lib/    参考 console、panic、latency、字符串
 tests/          自测与 QEMU harness
+tools/          单头生成器等构建工具
 docs/           porting、扩展、模板和历史设计记录
 ```
+
+## 单头发布（可选）
+
+如果需要一个 STB 风格的单文件发布，执行：
+
+```sh
+make single-header        # 生成 build/single-header/kt.h
+make check-single-header  # 编译/链接生成的单头
+```
+
+在且仅在一个翻译单元中定义 `KT_IMPLEMENTATION`，其他翻译单元只做声明包含：
+
+```c
+#define KT_IMPLEMENTATION
+#include "kt.h"
+```
+
+单头仍需要宿主实现 `kt_port_*`、`kt_port_time_*`、`kt_host_panic()` 以及按配置
+启用的可选服务；它的源码仍是 `include/kt/` + `kernel/`，`kt.h` 是可重复生成的
+产物。详细约束见 [docs/single-header.md](docs/single-header.md)。
 
 ## 最小接入
 
@@ -106,6 +127,7 @@ VM-exit、地址空间、FPU 上下文以及 CPU 热插拔尚未实现。`kt_sch
 - [docs/porting.md](docs/porting.md)：宿主服务、port API、启动事件和发布边界；
 - [docs/porting_template.md](docs/porting_template.md)：最小 port 实现模板；
 - [docs/extensions.md](docs/extensions.md)：存储、执行域、用户态、vCPU 和 CPU 扩展；
+- [docs/single-header.md](docs/single-header.md)：STB 风格单头的生成与约束；
 - [DEVELOPMENT.md](DEVELOPMENT.md)：task-lab 阶段的开发记录和学习日志；
 - [TASK_LEARNING_PLAN.md](TASK_LEARNING_PLAN.md)：原始学习计划。
 
@@ -116,6 +138,8 @@ make check-core-portability   # 禁止核心直接依赖架构/宿主头
 make check-release           # 只用 include/kt + kernel 编译
 make release-lib              # -c 编译对象并打包 build/release/libkt.a
 make check-link               # 用最小 host stub 链接静态库
+make single-header            # 生成 build/single-header/kt.h
+make check-single-header      # 编译/链接生成的单头
 make test                    # 基本 QEMU 自测
 make test-review             # 更大范围的调度/锁/时间/生命周期审查
 ```

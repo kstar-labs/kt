@@ -38,6 +38,8 @@
 #   make check-release   只用 include/kt + kernel 编译，验证发布自洽
 #   make release-lib     用 -c 编译对象并打包 build/release/libkt.a
 #   make check-link      用最小 host stub 链接 libkt.a
+#   make single-header   生成 build/single-header/kt.h（STB 风格单头）
+#   make check-single-header 编译并链接生成的单头实现
 #   make check-core-portability 检查核心没有直接包含架构/宿主头
 #   make clean
 #
@@ -156,7 +158,7 @@ QEMU_BASE := -machine q35 -enable-kvm -cpu host -smp $(SMP) -m 256M \
              -display none -no-reboot
 QEMU_RUN  := $(QEMU_BASE) -serial mon:stdio -kernel $(KERNEL_BIN)
 
-.PHONY: all kernel run test test-phase2 test-phase3 test-phase4 test-phase5 test-phase6 test-smp test-smp-matrix test-class-coexist test-fair test-affinity test-phase7a test-balance test-balance-stress test-phase7c test-phase7 test-perf test-rt-order test-rt-wake test-rt-mutex test-rt-mutex-smp test-rt-perf test-rt test-task-exit test-task-exit-matrix test-review-timeout test-review-affinity test-review-wait test-review-timebase test-review-lifecycle test-review-fair test-review-rt test-review-races test-review-core test-review-units test-review-api check-core-portability check-release release-lib check-link test-review test-matrix clean
+.PHONY: all kernel run test test-phase2 test-phase3 test-phase4 test-phase5 test-phase6 test-smp test-smp-matrix test-class-coexist test-fair test-affinity test-phase7a test-balance test-balance-stress test-phase7c test-phase7 test-perf test-rt-order test-rt-wake test-rt-mutex test-rt-mutex-smp test-rt-perf test-rt test-task-exit test-task-exit-matrix test-review-timeout test-review-affinity test-review-wait test-review-timebase test-review-lifecycle test-review-fair test-review-rt test-review-races test-review-core test-review-units test-review-api check-core-portability check-release release-lib check-link single-header check-single-header test-review test-matrix clean
 
 all: kernel
 
@@ -833,7 +835,13 @@ release-lib:
 check-link: release-lib
 	CC="$(CC)" KT_RELEASE_DEFINES='$(KT_RELEASE_DEFINES)' python3 tests/check_link.py
 
-test-review: check-core-portability check-release check-link
+single-header:
+	python3 tools/amalgamate.py
+
+check-single-header: single-header
+	CC="$(CC)" python3 tests/check_single_header.py
+
+test-review: check-core-portability check-release check-link check-single-header
 	$(MAKE) --no-print-directory test-review-units SMP=1
 	$(MAKE) --no-print-directory test-review-api SMP=1
 	$(MAKE) --no-print-directory test-review-core SMP=1

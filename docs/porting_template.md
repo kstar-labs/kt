@@ -180,6 +180,7 @@ if (kt_sched_balance_idle()) {
 - [ ] `make check-core-portability` 通过
 - [ ] `make release-lib` 生成对象文件和 `build/release/libkt.a`
 - [ ] `make check-link` 用最小 host stub 链接 `libkt.a` 成功
+- [ ] `make check-single-header` 生成的 STB 风格单头可编译并链接
 - [ ] 单 CPU 能启动、创建任务、睡眠/唤醒、退出并 join
 - [ ] 定时器中断能驱动 tick 和 hrtimer
 - [ ] AP 上线后能看到所有 CPU 的 idle/scheduler 状态

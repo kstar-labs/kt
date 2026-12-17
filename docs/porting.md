@@ -48,6 +48,8 @@ make check-core-portability
 make check-release
 make release-lib
 make check-link
+make single-header
+make check-single-header
 ```
 
 - `check-core-portability` 扫描 `kernel/` 和模块公共头，禁止直接依赖架构、trap、
@@ -62,6 +64,12 @@ make check-link
   `-nostdlib` 和 `--whole-archive` 链接静态库，验证每个模块对象都被链接且所有
   必须的 port/host 符号都能被一个最小宿主 stub 满足。该 stub 只用于链接检查，
   不是可启动的调度器宿主。
+- `single-header` 调用 `tools/amalgamate.py`，把公共头、私有头和核心源码合并成
+  `build/single-header/kt.h`。单头仍以 `include/kt + kernel` 为源码，使用
+  `KT_IMPLEMENTATION` 在恰好一个 TU 中实例化。
+- `check-single-header` 编译一个实现 TU、一个重复包含两次的声明 TU、最小 host
+  stub，并在 `-nostdlib` 下链接；同时检查最小配置和开启日志/延迟/多 CPU 的配置。
+  细节见 [docs/single-header.md](single-header.md)。
 
 ## 编译期配置
 

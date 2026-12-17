@@ -1,13 +1,17 @@
+#ifdef KT_SINGLE_HEADER
+#include "kt.h"
+#else
 #include "kt/host.h"
 #include "kt/kernel_port.h"
 #include "kt/time_port.h"
+#endif
 
 /*
- * Link-only host stub for `make check-link`.
+ * Link-only host stub for `make check-link` and `make check-single-header`.
  *
  * This is intentionally not a bootable host and never runs a scheduler. Its
  * purpose is to satisfy every mandatory kt_port_* and kt_host_* reference that
- * the release objects can emit. Optional services are compiled only when the
+ * the implementation can emit. Optional services are compiled only when the
  * matching KT_CONFIG_ENABLE_* macro is enabled, so the default release build
  * proves the minimal host contract.
  */
