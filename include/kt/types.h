@@ -1,6 +1,8 @@
 #ifndef KT_TYPES_H
 #define KT_TYPES_H
 
+#include "kt/config.h"
+
 /*
  * 第一方代码唯一的官方整数类型集合。
  * 宽度来自编译器，因此目标平台变化时仍能保持正确。

@@ -1,10 +1,10 @@
 #include "kt/sched.h"
+#include "kt/host.h"
 
 #include "kt/atomic.h"
 #include "kt/kernel_cpu.h"
 #include "kt/kernel_port.h"
 #include "kt/list.h"
-#include "panic.h"
 #include "kt/rt_mutex.h"
 #include "kt/sched_class.h"
 #include "sched_internal.h"
@@ -130,7 +130,7 @@ uint32_t kt_sched_choose_cpu_unpinned(void)
     }
 
     if (!found)
-        panic("sched_choose_cpu_unpinned: no online CPU");
+        kt_host_panic("sched_choose_cpu_unpinned: no online CPU");
     return best;
 }
 
@@ -247,7 +247,7 @@ bool kt_sched_balance_idle(void)
 
     if (victim->cpu.on_cpu || victim->cpu.switching_out || victim->state != KT_TASK_STATE_READY ||
         victim->cpu.affinity != source->cpu_index)
-        panic("sched_balance_idle: invalid victim %u state=%u on_cpu=%u sw=%u", victim->id, (uint32_t)victim->state,
+        kt_host_panic("sched_balance_idle: invalid victim %u state=%u on_cpu=%u sw=%u", victim->id, (uint32_t)victim->state,
               victim->cpu.on_cpu ? 1U : 0U, victim->cpu.switching_out ? 1U : 0U);
     kt_sched_class_dequeue_locked(source, victim);
     victim->cpu.affinity = local->cpu_index;
@@ -270,7 +270,7 @@ bool kt_task_set_affinity(struct kt_task *task, uint32_t cpu)
     bool unpin = cpu == KT_CPU_AFFINITY_ANY;
 
     if (task == NULL)
-        panic("task_set_affinity: null task");
+        kt_host_panic("task_set_affinity: null task");
     if (!unpin && cpu >= KT_CONFIG_SMP_CPUS)
         return false;
     old_cpu = task->cpu.affinity;
@@ -350,9 +350,9 @@ bool kt_task_set_affinity(struct kt_task *task, uint32_t cpu)
             uint32_t remaining = 0U;
 
             if (!kt_list_contains(&source->sleepq, &task->links.sleep))
-                panic("task_set_affinity: task %u timeout not in source sleepq", task->id);
+                kt_host_panic("task_set_affinity: task %u timeout not in source sleepq", task->id);
             if (kt_list_contains(&target->sleepq, &task->links.sleep))
-                panic("task_set_affinity: task %u already in target sleepq", task->id);
+                kt_host_panic("task_set_affinity: task %u already in target sleepq", task->id);
 
             /*
              * timer_ticks 是每 CPU 的，且各 CPU 的起点并不同步。将绝对

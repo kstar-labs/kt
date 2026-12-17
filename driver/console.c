@@ -4,6 +4,7 @@
 #include "serial.h"
 #include "kt/spinlock.h"
 #include "string.h"
+#include "kt/host.h"
 #include "kt/types.h"
 
 /*
@@ -209,3 +210,15 @@ void console_printf(const char *fmt, ...)
     va_end(ap);
     kt_spin_unlock_irqrestore(&console_spinlock, flags);
 }
+
+
+#if KT_CONFIG_ENABLE_LOG
+void kt_host_log(const char *fmt, ...)
+{
+    va_list ap;
+
+    va_start(ap, fmt);
+    console_vprintf(fmt, ap);
+    va_end(ap);
+}
+#endif

@@ -1,8 +1,8 @@
 #include "kt/sched_class.h"
+#include "kt/host.h"
 
 #include "kt/kernel_cpu.h"
 #include "kt/list.h"
-#include "panic.h"
 #include "kt/task.h"
 #include "kt/types.h"
 
@@ -51,21 +51,21 @@ static void rt_enqueue(struct kt_cpu *cpu, struct kt_task *task)
     bool head;
 
     if (cpu == NULL || task == NULL)
-        panic("rt_enqueue: null cpu/task");
+        kt_host_panic("rt_enqueue: null cpu/task");
     if (task->sched.class != &kt_sched_class_rt)
-        panic("rt_enqueue: task %u has wrong class", task->id);
+        kt_host_panic("rt_enqueue: task %u has wrong class", task->id);
     if (!kt_task_sched_is_rt(task))
-        panic("rt_enqueue: task %u has no effective RT priority", task->id);
+        kt_host_panic("rt_enqueue: task %u has no effective RT priority", task->id);
     if (task->sched.on_rq)
-        panic("rt_enqueue: task %u is already on a run queue", task->id);
+        kt_host_panic("rt_enqueue: task %u is already on a run queue", task->id);
     if (task->state != KT_TASK_STATE_READY)
-        panic("rt_enqueue: task %u is not READY", task->id);
+        kt_host_panic("rt_enqueue: task %u is not READY", task->id);
     if (task->cpu.affinity != cpu->cpu_index)
-        panic("rt_enqueue: task %u affinity %u, cpu %u", task->id, task->cpu.affinity, cpu->cpu_index);
+        kt_host_panic("rt_enqueue: task %u affinity %u, cpu %u", task->id, task->cpu.affinity, cpu->cpu_index);
 
     prio = kt_task_effective_rt_prio(task);
     if (prio < KT_SCHED_RT_PRIO_MIN || prio > KT_SCHED_RT_PRIO_MAX)
-        panic("rt_enqueue: task %u invalid priority %u", task->id, prio);
+        kt_host_panic("rt_enqueue: task %u invalid priority %u", task->id, prio);
 
     if (task->sched.policy == KT_TASK_SCHED_RR && task->sched.rt_slice == 0U)
         task->sched.rt_slice = KT_SCHED_RR_QUANTUM_TICKS;
@@ -86,11 +86,11 @@ static void rt_dequeue(struct kt_cpu *cpu, struct kt_task *task)
     uint32_t prio;
 
     if (cpu == NULL || task == NULL)
-        panic("rt_dequeue: null cpu/task");
+        kt_host_panic("rt_dequeue: null cpu/task");
     if (task->sched.class != &kt_sched_class_rt)
-        panic("rt_dequeue: task %u has wrong class", task->id);
+        kt_host_panic("rt_dequeue: task %u has wrong class", task->id);
     if (!task->sched.on_rq)
-        panic("rt_dequeue: task %u is not queued", task->id);
+        kt_host_panic("rt_dequeue: task %u is not queued", task->id);
 
     prio = kt_task_effective_rt_prio(task);
     if (prio >= KT_SCHED_RT_PRIO_LEVELS || !kt_list_contains(&cpu->rt_queue[prio], &task->links.run)) {
@@ -108,7 +108,7 @@ static void rt_dequeue(struct kt_cpu *cpu, struct kt_task *task)
             }
         }
         if (!found)
-            panic("rt_dequeue: task %u not in cpu %u RT queues", task->id, cpu->cpu_index);
+            kt_host_panic("rt_dequeue: task %u not in cpu %u RT queues", task->id, cpu->cpu_index);
     }
 
     kt_list_delete(&cpu->rt_queue[prio], &task->links.run);
@@ -125,25 +125,25 @@ static struct kt_task *rt_pick_next(struct kt_cpu *cpu)
     struct kt_task *task;
 
     if (cpu == NULL)
-        panic("rt_pick_next: null cpu");
+        kt_host_panic("rt_pick_next: null cpu");
     prio = rt_highest_prio(cpu);
     if (prio < 0)
         return NULL;
     node = kt_list_delete_first(&cpu->rt_queue[(uint32_t)prio]);
     if (node == NULL)
-        panic("rt_pick_next: bitmap/queue mismatch at prio %d", prio);
+        kt_host_panic("rt_pick_next: bitmap/queue mismatch at prio %d", prio);
     if (kt_list_is_empty(&cpu->rt_queue[(uint32_t)prio]))
         rt_bitmap_clear(cpu, (uint32_t)prio);
 
     task = kt_list_node_parent(node, struct kt_task, links.run);
     if (!task->sched.on_rq)
-        panic("rt_pick_next: task %u was not on_rq", task->id);
+        kt_host_panic("rt_pick_next: task %u was not on_rq", task->id);
     if (task->sched.class != &kt_sched_class_rt)
-        panic("rt_pick_next: task %u has wrong class", task->id);
+        kt_host_panic("rt_pick_next: task %u has wrong class", task->id);
     if (task->state != KT_TASK_STATE_READY)
-        panic("rt_pick_next: task %u is not READY", task->id);
+        kt_host_panic("rt_pick_next: task %u is not READY", task->id);
     if (kt_task_effective_rt_prio(task) != (uint32_t)prio)
-        panic("rt_pick_next: task %u priority changed while queued", task->id);
+        kt_host_panic("rt_pick_next: task %u priority changed while queued", task->id);
 
     task->sched.on_rq = false;
     return task;
@@ -153,11 +153,11 @@ static bool rt_tick(struct kt_cpu *cpu, struct kt_task *task)
 {
     (void)cpu;
     if (task == NULL)
-        panic("rt_tick: null task");
+        kt_host_panic("rt_tick: null task");
     if (task->sched.class != &kt_sched_class_rt)
-        panic("rt_tick: task %u has wrong class", task->id);
+        kt_host_panic("rt_tick: task %u has wrong class", task->id);
     if (task->state != KT_TASK_STATE_RUNNING)
-        panic("rt_tick: task %u is not RUNNING", task->id);
+        kt_host_panic("rt_tick: task %u is not RUNNING", task->id);
 
     task->sched.runtime_ticks++;
 

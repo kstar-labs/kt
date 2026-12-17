@@ -41,7 +41,7 @@ static void pit_wait_count(uint32_t count)
 void arch_delay_us(uint32_t us)
 {
     if (kt_time_highres_available()) {
-        uint64_t hz = kt_time_tsc_frequency();
+        uint64_t hz = kt_time_counter_frequency();
         uint64_t start = arch_read_tsc();
         uint64_t delta = (hz / 1000000ULL) * (uint64_t)us +
                          ((hz % 1000000ULL) * (uint64_t)us) / 1000000ULL;

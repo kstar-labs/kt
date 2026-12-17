@@ -136,8 +136,8 @@ static void perf_main_entry(void *arg)
         panic("perf: main is not a fair task");
     }
 
-    console_printf("perf: clock tsc_mhz=%llu source=%s timer=tsc-deadline\n",
-                   (unsigned long long)(kt_time_tsc_frequency() / 1000000ULL),
+    console_printf("perf: clock counter_mhz=%llu source=%s timer=one-shot\n",
+                   (unsigned long long)(kt_time_counter_frequency() / 1000000ULL),
                    kt_time_source());
     console_printf("TEST PASS: %s-clock\n", perf_prefix());
 

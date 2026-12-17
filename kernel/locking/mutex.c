@@ -1,7 +1,7 @@
 #include "kt/mutex.h"
+#include "kt/host.h"
 
 #include "kt/kernel_port.h"
-#include "panic.h"
 #include "kt/sched.h"
 #include "kt/task.h"
 #include "kt/types.h"
@@ -9,7 +9,7 @@
 void kt_mutex_init(kt_mutex_t *mutex)
 {
     if (mutex == NULL)
-        panic("mutex_init: null mutex");
+        kt_host_panic("mutex_init: null mutex");
 
     kt_spinlock_init(&mutex->lock);
     mutex->owner = NULL;
@@ -22,7 +22,7 @@ void kt_mutex_lock(kt_mutex_t *mutex)
     uint64_t flags;
 
     if (mutex == NULL)
-        panic("mutex_lock: null mutex");
+        kt_host_panic("mutex_lock: null mutex");
     kt_task_assert_can_block("mutex_lock");
     cur = kt_sched_current();
 
@@ -40,9 +40,9 @@ void kt_mutex_lock(kt_mutex_t *mutex)
             return;
         }
         if (mutex->owner == cur)
-            panic("mutex_lock: recursive lock by task %u", cur->id);
+            kt_host_panic("mutex_lock: recursive lock by task %u", cur->id);
         if (cur->state != KT_TASK_STATE_RUNNING)
-            panic("mutex_lock: task %u is not RUNNING", cur->id);
+            kt_host_panic("mutex_lock: task %u is not RUNNING", cur->id);
 
         kt_task_prepare_block(&mutex->waiters, NULL, false, 0U);
         kt_spin_unlock_irqrestore(&mutex->lock, flags);
@@ -59,17 +59,17 @@ void kt_mutex_unlock(kt_mutex_t *mutex)
     uint64_t flags;
 
     if (mutex == NULL)
-        panic("mutex_unlock: null mutex");
+        kt_host_panic("mutex_unlock: null mutex");
     if (kt_port_in_irq_context())
-        panic("mutex_unlock: called from IRQ context");
+        kt_host_panic("mutex_unlock: called from IRQ context");
 
     cur = kt_sched_current();
     if (cur == NULL)
-        panic("mutex_unlock: no current task");
+        kt_host_panic("mutex_unlock: no current task");
 
     kt_spin_lock_irqsave(&mutex->lock, &flags);
     if (mutex->owner != cur)
-        panic("mutex_unlock: task %u does not own mutex", cur->id);
+        kt_host_panic("mutex_unlock: task %u does not own mutex", cur->id);
 
     mutex->owner = NULL;
     if (!kt_list_is_empty(&mutex->waiters)) {

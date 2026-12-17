@@ -1,8 +1,8 @@
 #include "kt/sched_class.h"
+#include "kt/host.h"
 
 #include "kt/kernel_cpu.h"
 #include "kt/list.h"
-#include "panic.h"
 #include "kt/task.h"
 #include "kt/types.h"
 
@@ -51,15 +51,15 @@ static void fair_enqueue(struct kt_cpu *cpu, struct kt_task *task)
     kt_list_node_t *node;
 
     if (cpu == NULL || task == NULL)
-        panic("fair_enqueue: null cpu/task");
+        kt_host_panic("fair_enqueue: null cpu/task");
     if (task->sched.class != &kt_sched_class_fair)
-        panic("fair_enqueue: task %u has wrong class", task->id);
+        kt_host_panic("fair_enqueue: task %u has wrong class", task->id);
     if (task->sched.on_rq)
-        panic("fair_enqueue: task %u is already on a run queue", task->id);
+        kt_host_panic("fair_enqueue: task %u is already on a run queue", task->id);
     if (task->state != KT_TASK_STATE_READY)
-        panic("fair_enqueue: task %u is not READY", task->id);
+        kt_host_panic("fair_enqueue: task %u is not READY", task->id);
     if (task->cpu.affinity != cpu->cpu_index)
-        panic("fair_enqueue: task %u affinity %u, cpu %u", task->id, task->cpu.affinity, cpu->cpu_index);
+        kt_host_panic("fair_enqueue: task %u affinity %u, cpu %u", task->id, task->cpu.affinity, cpu->cpu_index);
 
     /*
      * 不要携带无界的睡眠补偿：被唤醒/新建的任务进入时，其 vruntime 不得
@@ -107,13 +107,13 @@ static void fair_enqueue(struct kt_cpu *cpu, struct kt_task *task)
 static void fair_dequeue(struct kt_cpu *cpu, struct kt_task *task)
 {
     if (cpu == NULL || task == NULL)
-        panic("fair_dequeue: null cpu/task");
+        kt_host_panic("fair_dequeue: null cpu/task");
     if (task->sched.class != &kt_sched_class_fair)
-        panic("fair_dequeue: task %u has wrong class", task->id);
+        kt_host_panic("fair_dequeue: task %u has wrong class", task->id);
     if (!task->sched.on_rq)
-        panic("fair_dequeue: task %u is not queued", task->id);
+        kt_host_panic("fair_dequeue: task %u is not queued", task->id);
     if (!kt_list_contains(&cpu->runq, &task->links.run))
-        panic("fair_dequeue: task %u is not in cpu %u runq", task->id, cpu->cpu_index);
+        kt_host_panic("fair_dequeue: task %u is not in cpu %u runq", task->id, cpu->cpu_index);
 
     kt_list_delete(&cpu->runq, &task->links.run);
     task->sched.on_rq = false;
@@ -125,7 +125,7 @@ static struct kt_task *fair_pick_next(struct kt_cpu *cpu)
     struct kt_task *task;
 
     if (cpu == NULL)
-        panic("fair_pick_next: null cpu");
+        kt_host_panic("fair_pick_next: null cpu");
 
     node = kt_list_delete_first(&cpu->runq);
     if (node == NULL)
@@ -133,11 +133,11 @@ static struct kt_task *fair_pick_next(struct kt_cpu *cpu)
 
     task = kt_list_node_parent(node, struct kt_task, links.run);
     if (!task->sched.on_rq)
-        panic("fair_pick_next: task %u was not on_rq", task->id);
+        kt_host_panic("fair_pick_next: task %u was not on_rq", task->id);
     if (task->sched.class != &kt_sched_class_fair)
-        panic("fair_pick_next: task %u has wrong class", task->id);
+        kt_host_panic("fair_pick_next: task %u has wrong class", task->id);
     if (task->state != KT_TASK_STATE_READY)
-        panic("fair_pick_next: task %u is not READY", task->id);
+        kt_host_panic("fair_pick_next: task %u is not READY", task->id);
 
     task->sched.on_rq = false;
     return task;
@@ -149,13 +149,13 @@ static bool fair_tick(struct kt_cpu *cpu, struct kt_task *task)
 
     (void)cpu;
     if (task == NULL)
-        panic("fair_tick: null task");
+        kt_host_panic("fair_tick: null task");
     if (task->sched.class != &kt_sched_class_fair)
-        panic("fair_tick: task %u has wrong class", task->id);
+        kt_host_panic("fair_tick: task %u has wrong class", task->id);
     if (task->state != KT_TASK_STATE_RUNNING)
-        panic("fair_tick: task %u is not RUNNING", task->id);
+        kt_host_panic("fair_tick: task %u is not RUNNING", task->id);
     if (task->sched.weight < KT_SCHED_WEIGHT_MIN || task->sched.weight > KT_SCHED_WEIGHT_MAX)
-        panic("fair_tick: task %u has invalid weight %u", task->id, task->sched.weight);
+        kt_host_panic("fair_tick: task %u has invalid weight %u", task->id, task->sched.weight);
 
     task->sched.runtime_ticks++;
     delta = ((uint64_t)FAIR_TICK_DELTA * KT_SCHED_WEIGHT_DEFAULT) / (uint64_t)task->sched.weight;

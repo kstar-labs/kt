@@ -25,7 +25,7 @@
 #   make test-review-timeout  运行审查：定时等待迁移回归
 #   make test-review-affinity 运行审查：亲和性/PI 守卫约定（SMP>=2）
 #   make test-review-wait 运行审查：等待队列/互斥锁边界语义（SMP=1）
-#   make test-review-timebase 运行审查：TSC/hrtimer 边界语义（SMP=1）
+#   make test-review-timebase 运行审查：时间基准/hrtimer 边界语义（SMP=1）
 #   make test-review-lifecycle 运行审查：并发池/join/执行域扩展生命周期（SMP>=4）
 #   make test-review-fair 运行审查：动态权重与 vruntime 下限（SMP=1）
 #   make test-review-rt 运行审查：rt_mutex 交接与 RR+PI 行为（SMP=1）
@@ -33,7 +33,10 @@
 #   make test-review-core 运行审查：字符串/原子/抢占/trap/console printf（SMP=1）
 #   make test-review-units 运行审查：纯辅助函数单元检查（SMP=1）
 #   make test-review     在其 SMP 矩阵上运行全部审查测试
+#   make test-review-api 运行外部任务存储/执行域扩展审查（SMP=1）
 #   make test-matrix     对 TEST_SMP_MATRIX 运行阶段 1a 自测
+#   make check-release   只用 include/kt + kernel 编译，验证发布自洽
+#   make check-core-portability 检查核心没有直接包含架构/宿主头
 #   make clean
 #
 # 需要 /dev/kvm 与 qemu-system-x86_64。刻意使用 KVM：学习计划面向
@@ -85,9 +88,9 @@ C_SRCS   := \
 	arch/x86_64/trap.c \
 	port/x86_64/kernel_port.c \
 	port/x86_64/time_port.c \
-	time/time.c \
-	time/hrtimer.c \
-	time/timer.c \
+	kernel/time/time.c \
+	kernel/time/hrtimer.c \
+	kernel/time/timer.c \
 	kernel/task.c \
 	kernel/task_ext.c \
 	kernel/kernel_cpu.c \
@@ -128,7 +131,8 @@ C_SRCS   := \
 	tests/review_rt_selftest.c \
 	tests/review_races_selftest.c \
 	tests/review_core_selftest.c \
-	tests/review_units_selftest.c
+	tests/review_units_selftest.c \
+	tests/review_api_selftest.c
 
 ASM_SRCS := arch/x86_64/boot.S arch/x86_64/exception.S \
             arch/x86_64/ap_trampoline.S arch/x86_64/switch.S \
@@ -145,7 +149,7 @@ QEMU_BASE := -machine q35 -enable-kvm -cpu host -smp $(SMP) -m 256M \
              -display none -no-reboot
 QEMU_RUN  := $(QEMU_BASE) -serial mon:stdio -kernel $(KERNEL_BIN)
 
-.PHONY: all kernel run test test-phase2 test-phase3 test-phase4 test-phase5 test-phase6 test-smp test-smp-matrix test-class-coexist test-fair test-affinity test-phase7a test-balance test-balance-stress test-phase7c test-phase7 test-perf test-rt-order test-rt-wake test-rt-mutex test-rt-mutex-smp test-rt-perf test-rt test-task-exit test-task-exit-matrix test-review-timeout test-review-affinity test-review-wait test-review-timebase test-review-lifecycle test-review-fair test-review-rt test-review-races test-review-core test-review-units check-core-portability test-review test-matrix clean
+.PHONY: all kernel run test test-phase2 test-phase3 test-phase4 test-phase5 test-phase6 test-smp test-smp-matrix test-class-coexist test-fair test-affinity test-phase7a test-balance test-balance-stress test-phase7c test-phase7 test-perf test-rt-order test-rt-wake test-rt-mutex test-rt-mutex-smp test-rt-perf test-rt test-task-exit test-task-exit-matrix test-review-timeout test-review-affinity test-review-wait test-review-timebase test-review-lifecycle test-review-fair test-review-rt test-review-races test-review-core test-review-units test-review-api check-core-portability check-release test-review test-matrix clean
 
 all: kernel
 
@@ -396,8 +400,8 @@ test-perf: $(KERNEL_BIN)
 		--timeout $(TEST_TIMEOUT) \
 		--append "selftest=perf" \
 		--log "$(BUILD_DIR)/test-perf.log" \
-		--expect "time: tsc=" \
-		--expect "timer: mode=tsc-deadline" \
+		--expect "time: counter=" \
+		--expect "timer: mode=one-shot" \
 		--expect "TEST PASS: perf-clock" \
 		--expect "TEST PASS: perf-timerlat" \
 		--expect "TEST PASS: perf" \
@@ -630,6 +634,21 @@ test-review-core: $(KERNEL_BIN)
 		--expect-cpu-lines
 
 # 审查覆盖：纯辅助函数单元测试。
+test-review-api: $(KERNEL_BIN)
+	@test "$(SMP)" -eq 1 || { echo "test-review-api requires SMP=1"; exit 1; }
+	python3 tests/qemu_harness.py \
+		--qemu "$(QEMU)" \
+		--kernel "$(KERNEL_BIN)" \
+		--smp $(SMP) \
+		--timeout $(TEST_TIMEOUT) \
+		--append "selftest=review-api" \
+		--log "$(BUILD_DIR)/test-review-api.log" \
+		--expect "boot: BSP reached C" \
+		--expect "TEST PASS: review-api-storage" \
+		--expect "TEST PASS: review-api-ext" \
+		--expect "TEST PASS: review-api" \
+		--expect-cpu-lines
+
 test-review-units: $(KERNEL_BIN)
 	@test "$(SMP)" -eq 1 || { echo "test-review-units requires SMP=1"; exit 1; }
 	python3 tests/qemu_harness.py \
@@ -715,8 +734,8 @@ test-rt-perf: $(KERNEL_BIN)
 		--timeout $(TEST_TIMEOUT) \
 		--append "selftest=rt-perf" \
 		--log "$(BUILD_DIR)/test-rt-perf.log" \
-		--expect "time: tsc=" \
-		--expect "timer: mode=tsc-deadline" \
+		--expect "time: counter=" \
+		--expect "timer: mode=one-shot" \
 		--expect "TEST PASS: rt-perf-clock" \
 		--expect "TEST PASS: rt-perf-timerlat" \
 		--expect "TEST PASS: rt-perf" \
@@ -798,8 +817,12 @@ test-rt-order: $(KERNEL_BIN)
 check-core-portability:
 	python3 tests/check_core_portability.py
 
-test-review: check-core-portability
+check-release:
+	CC="$(CC)" python3 tests/check_release.py
+
+test-review: check-core-portability check-release
 	$(MAKE) --no-print-directory test-review-units SMP=1
+	$(MAKE) --no-print-directory test-review-api SMP=1
 	$(MAKE) --no-print-directory test-review-core SMP=1
 	$(MAKE) --no-print-directory test-review-timebase SMP=1
 	$(MAKE) --no-print-directory test-review-wait SMP=1

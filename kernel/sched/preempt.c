@@ -1,9 +1,9 @@
 #include "kt/preempt.h"
+#include "kt/host.h"
 
 #include "kt/atomic.h"
 #include "kt/kernel_cpu.h"
 #include "kt/kernel_port.h"
-#include "panic.h"
 #include "kt/sched.h"
 #include "kt/task.h"
 #include "kt/types.h"
@@ -33,7 +33,7 @@ void kt_preempt_enable(void)
         return;
     }
     if (cur->preempt_count == 0U)
-        panic("preempt_enable: underflow on task %u", cur->id);
+        kt_host_panic("preempt_enable: underflow on task %u", cur->id);
 
     cur->preempt_count--;
     if (cur->preempt_count == 0U && kt_port_irq_flags_enabled(flags) && !kt_port_in_irq_context() &&

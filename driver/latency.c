@@ -3,6 +3,7 @@
 #include "cpu.h"
 #include "kt/task.h"
 #include "kt/time.h"
+#include "kt/host.h"
 #include "kt/types.h"
 
 static inline struct latency_stats *latency_stats_current(void)
@@ -90,3 +91,31 @@ void latency_switch(void)
 {
     latency_stats_current()->switches++;
 }
+
+
+#if KT_CONFIG_ENABLE_LATENCY
+void kt_host_latency_mark_wake(struct kt_task *task)
+{
+    latency_mark_wake(task);
+}
+
+void kt_host_latency_mark_run(struct kt_task *task, uint64_t now_ns)
+{
+    latency_mark_run(task, now_ns);
+}
+
+void kt_host_latency_switch(void)
+{
+    latency_switch();
+}
+
+void kt_host_latency_tick(uint64_t now_ns)
+{
+    latency_tick(now_ns);
+}
+
+void kt_host_latency_timer_irq(uint64_t latency_ns)
+{
+    latency_timer_irq(latency_ns);
+}
+#endif

@@ -259,7 +259,7 @@ static void ru_check_sched_helpers(void)
 
 static void ru_check_time_edges(void)
 {
-    uint64_t hz = kt_time_tsc_frequency();
+    uint64_t hz = kt_time_counter_frequency();
     uint64_t values[] = {
         1ULL, 999999999ULL, 1000000000ULL, 1000000001ULL,
         0xFFFFFFFFULL
@@ -267,14 +267,14 @@ static void ru_check_time_edges(void)
 
     if (!kt_time_highres_available() || hz == 0U)
         panic("review-units: timebase unavailable");
-    if (kt_time_tsc_to_ns(0U) != 0U || kt_time_ns_to_tsc(0U) != 0U ||
-        kt_time_tsc_to_ns(hz) != 1000000000ULL ||
-        kt_time_ns_to_tsc(1000000000ULL) != hz)
+    if (kt_time_counter_to_ns(0U) != 0U || kt_time_ns_to_counter(0U) != 0U ||
+        kt_time_counter_to_ns(hz) != 1000000000ULL ||
+        kt_time_ns_to_counter(1000000000ULL) != hz)
         panic("review-units: time conversion anchors wrong");
     for (uint32_t i = 0U; i < KT_ARRAY_SIZE(values); i++) {
         uint64_t ns = values[i];
-        uint64_t tsc = kt_time_ns_to_tsc(ns);
-        uint64_t back = kt_time_tsc_to_ns(tsc);
+        uint64_t tsc = kt_time_ns_to_counter(ns);
+        uint64_t back = kt_time_counter_to_ns(tsc);
 
         if (back > ns || ns - back > 2ULL)
             panic("review-units: time edge %llu -> %llu",

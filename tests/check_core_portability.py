@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Ensure the task/time modules do not include architecture/host interfaces."""
+"""Ensure the portable runtime does not include architecture/host interfaces."""
 
 from pathlib import Path
 import re
@@ -7,17 +7,17 @@ import sys
 
 ROOT = Path(__file__).resolve().parent.parent
 
-# Portable module headers. include/cpu.h is the x86_64 host-compatibility
-# wrapper and is intentionally excluded from this scan.
+# Portable module headers. Host-side include/cpu.h, panic.h, latency.h and
+# console.h are intentionally excluded from this scan.
 MODULE_HEADERS = [
     "include/kt/atomic.h",
+    "include/kt/config.h",
+    "include/kt/host.h",
     "include/kt/hrtimer.h",
     "include/kt/kernel_cpu.h",
     "include/kt/kernel_port.h",
-    "include/latency.h",
     "include/kt/list.h",
     "include/kt/mutex.h",
-    "include/panic.h",
     "include/kt/preempt.h",
     "include/kt/rt_mutex.h",
     "include/kt/sched.h",
@@ -30,6 +30,8 @@ MODULE_HEADERS = [
     "include/kt/time_port.h",
     "include/kt/timer.h",
     "include/kt/types.h",
+    "include/kt/version.h",
+    "include/kt/kt.h",
     "include/kt/waitqueue.h",
 ]
 
@@ -37,7 +39,7 @@ MODULE_HEADERS = [
 # includes or entry points.
 INCLUDE_RE = re.compile(
     r'#\s*include\s*[<"](?:arch(?:/|\.h[">])|barrier\.h[">]|cpu\.h[">]|'
-    r'trap\.h[">]|lapic\.h[">])'
+    r'panic\.h[">]|console\.h[">]|latency\.h[">]|trap\.h[">]|lapic\.h[">])'
 )
 CALL_RE = re.compile(
     r'\b(?:arch_irq_save|arch_irq_restore|arch_irq_enable|arch_irq_enabled|'
@@ -49,7 +51,6 @@ ASM_RE = re.compile(r'\b(?:__asm__|asm)\b')
 
 def scan() -> int:
     files = sorted((ROOT / "kernel").rglob("*.[ch]"))
-    files += sorted((ROOT / "time").rglob("*.[ch]"))
     files += [ROOT / path for path in MODULE_HEADERS]
     failures = 0
 

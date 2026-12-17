@@ -1,6 +1,6 @@
 #include "kt/task_ext.h"
+#include "kt/host.h"
 
-#include "panic.h"
 
 static const struct kt_task_ext_ops kthread_ops = {
     .name = "kthread",
@@ -9,7 +9,7 @@ static const struct kt_task_ext_ops kthread_ops = {
 void kt_task_ext_init_kthread(struct kt_kthread_ext *ext)
 {
     if (ext == NULL)
-        panic("task_ext_init_kthread: null extension");
+        kt_host_panic("task_ext_init_kthread: null extension");
 
     ext->base.domain = KT_TASK_DOMAIN_KTHREAD;
     ext->base.ops = &kthread_ops;

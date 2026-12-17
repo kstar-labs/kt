@@ -3,6 +3,7 @@
 
 #include "kt/list.h"
 #include "kt/sched_prio.h"
+#include "kt/task_ext.h"
 #include "kt/types.h"
 
 /*
@@ -45,7 +46,7 @@ struct kt_task_ext;
 #define KT_CPU_AFFINITY_ANY ((uint32_t)0xFFFFFFFFU)
 
 enum kt_task_state {
-    KT_TASK_STATE_NEW = 0, /* 静态池中的空闲槽位 / 尚未启动的任务 */
+    KT_TASK_STATE_NEW = 0, /* 任务存储池中的空闲槽位 / 尚未启动的任务 */
     KT_TASK_STATE_READY,   /* 可运行；通常位于所属 CPU 的运行队列中 */
     KT_TASK_STATE_RUNNING, /* 当前正在其亲和 CPU 上运行 */
     KT_TASK_STATE_BLOCKED, /* 睡眠中；不在 CPU 上，也不在运行队列中 */
@@ -200,6 +201,33 @@ extern struct kt_task kt_task_boot;
 void kt_task_init_boot(void);
 
 /*
+ * 可选的普通任务存储池。
+ *
+ * 默认存储是模块内部的静态数组（KT_CONFIG_MAX_TASKS 个任务槽和
+ * KT_CONFIG_TASK_STACK_SIZE 字节栈）。宿主如果想使用自己管理的内存，必须
+ * 在每 CPU 存储已绑定之后、kt_task_init_boot() 之前调用
+ * kt_task_storage_configure()，提供三个连续数组：
+ *   - tasks：task_count 个 struct kt_task；
+ *   - kthread_exts：task_count 个 struct kt_kthread_ext；
+ *   - stacks：task_count * stack_size 字节内核栈。
+ *
+ * tasks 按 struct kt_task 对齐，kthread_exts 按 struct kt_kthread_ext 对齐，
+ * stacks 必须 16 字节对齐，stack_size 必须是 16 的倍数。模块不会分配或释放
+ * 这些内存，宿主要保证它们在运行时一直有效。boot 任务和 AP idle 任务不占用
+ * 这个池。配置成功返回 true；传入非法参数、或运行时已经通过
+ * kt_task_init_boot()/任务创建开始使用存储时返回 false。
+ */
+struct kt_task_storage {
+    struct kt_task *tasks;
+    struct kt_kthread_ext *kthread_exts;
+    uint8_t *stacks;
+    uint32_t task_count;
+    uint32_t stack_size;
+};
+
+bool kt_task_storage_configure(const struct kt_task_storage *storage);
+
+/*
  * 创建 kernel-thread 域任务时的调度属性。调度策略与执行域分离：调用者通过
  * struct kt_task_attr 选择 fair（KT_TASK_SCHED_NORMAL，rt_priority 必须为 0）或 RT FIFO/RR
  * （rt_priority 为 1..99，且当前内核要求 pinned=true）。
@@ -217,15 +245,27 @@ struct kt_task_attr {
 
 /*
  * 使用显式调度属性创建一个 kernel-thread 域任务。扩展初始化在任务入队前
- * 完成；当前只实现 KTHREAD 域，uthread/vCPU 的创建入口在各自子系统接入时
- * 提供。返回值与失败语义同 kt_task_create_on()。
+ * 完成；当前只提供 KTHREAD 域的默认扩展初始化，其他执行域通过
+ * kt_task_create_with_ext() 挂接。返回值与失败语义同 kt_task_create_on()。
  */
 struct kt_task *kt_task_create_kthread(void (*entry)(void *), void *arg,
                                  const struct kt_task_attr *attr,
                                  const char *name);
 
 /*
- * 从静态任务池创建任务并准备其初始栈帧。池耗尽时返回 NULL；entry 为 NULL
+ * 使用调用方提供的执行域扩展创建任务。ext 必须由对应的执行域初始化，且
+ * ext->ops 非空；模块不会复制或释放 ext 存储，ext 必须一直有效到任务被
+ * kt_task_join() 回收。回收时模块在任务池锁之外调用 ext->ops->release()。
+ * 普通 kernel-thread 任务继续使用 kt_task_create_kthread()；用户线程/vCPU
+ * 等执行域应通过这个入口把自己的扩展挂到任务上。
+ */
+struct kt_task *kt_task_create_with_ext(void (*entry)(void *), void *arg,
+                                 const struct kt_task_attr *attr,
+                                 struct kt_task_ext *ext,
+                                 const char *name);
+
+/*
+ * 从任务存储池创建任务并准备其初始栈帧。池耗尽时返回 NULL；entry 为 NULL
  * 属于编程错误，会触发 panic。新任务以 KT_TASK_STATE_READY 启动，links.run
  * 未链接；调度器必须先将其入队，它才能运行。池的分配/回收由全局锁串行化；
  * 仍被未回收 DEAD 任务占用的槽位不会分配给分配器。
@@ -278,7 +318,7 @@ struct kt_task *kt_task_init_ap_idle(uint32_t cpu, uintptr_t stack_low,
 KT_NORETURN void kt_task_exit(int status);
 
 /*
- * 等待任务退出并回收其静态槽位。目标必须是静态任务池中的活动任务
+ * 等待任务退出并回收其槽位。目标必须是任务存储池中的活动任务
  * （READY/RUNNING/BLOCKED）或僵尸任务，且不能是调用者自身或 idle 任务。
  * 调用者必须是普通的 RUNNING 任务（任务上下文）；等待期间会无超时地阻塞。
  *

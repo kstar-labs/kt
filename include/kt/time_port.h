@@ -6,9 +6,9 @@
 /*
  * 时间模块的硬件端口。
  *
- * 时间模块（time/）负责时钟换算、tick/hrtimer 逻辑和定时器策略。读取硬件
- * 时钟、探测/标定时钟、one-shot/periodic 定时器编程以及定时器中断入口由
- * port 提供；时间模块不包含架构头，也不直接访问 TSC 或 LAPIC。
+ * 时间模块（kernel/time/）负责时钟换算、tick/hrtimer 逻辑和定时器策略。
+ * 读取硬件时钟、探测/标定计数器、one-shot/periodic 定时器编程以及定时器
+ * 中断入口由 port 提供；时间模块不包含架构头，也不直接访问硬件寄存器。
  */
 
 /* 仅 BSP 初始化一次：探测并标定硬件时钟，设置时钟源。 */
@@ -16,10 +16,10 @@ void kt_port_time_init_bsp(void);
 
 /* 高精度时钟是否可用，以及其原始计数器和频率。 */
 bool kt_port_time_highres_available(void);
-uint64_t kt_port_time_now_tsc(void);
-uint64_t kt_port_time_tsc_frequency(void);
+uint64_t kt_port_time_now_counter(void);
+uint64_t kt_port_time_counter_frequency(void);
 const char *kt_port_time_source(void);
-bool kt_port_time_tsc_deadline_supported(void);
+bool kt_port_time_oneshot_supported(void);
 
 /*
  * 仅 BSP、时钟探测之后调用一次：按需标定周期定时器硬件。周期模式需要

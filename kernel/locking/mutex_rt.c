@@ -1,8 +1,8 @@
 #include "kt/rt_mutex.h"
+#include "kt/host.h"
 
 #include "kt/atomic.h"
 #include "kt/kernel_port.h"
-#include "panic.h"
 #include "kt/sched.h"
 #include "kt/spinlock.h"
 #include "kt/task.h"
@@ -34,10 +34,10 @@ static void rtm_insert_waiter_locked(struct kt_rt_mutex *mutex,
     kt_list_node_t *node;
 
     if (kt_list_contains(&mutex->waiters, &task->links.wait))
-        panic("rt_mutex: task %u already waiting", task->id);
+        kt_host_panic("rt_mutex: task %u already waiting", task->id);
     task->pi.waiter_prio = kt_task_effective_rt_prio(task);
     if (task->state != KT_TASK_STATE_BLOCKED)
-        panic("rt_mutex: task %u waits while state %u", task->id,
+        kt_host_panic("rt_mutex: task %u waits while state %u", task->id,
               (uint32_t)task->state);
 
     for (node = kt_list_first(&mutex->waiters); node != NULL;
@@ -56,7 +56,7 @@ static void rtm_remove_waiter_locked(struct kt_rt_mutex *mutex,
                                      struct kt_task *task)
 {
     if (!kt_list_contains(&mutex->waiters, &task->links.wait))
-        panic("rt_mutex: task %u is not waiting", task->id);
+        kt_host_panic("rt_mutex: task %u is not waiting", task->id);
     kt_list_delete(&mutex->waiters, &task->links.wait);
 }
 
@@ -121,7 +121,7 @@ static void rtm_propagate_locked(struct kt_rt_mutex *mutex)
         struct kt_rt_mutex *blocked;
 
         if (depth++ >= RT_MUTEX_PI_MAX_DEPTH)
-            panic("rt_mutex: PI chain deeper than %u", RT_MUTEX_PI_MAX_DEPTH);
+            kt_host_panic("rt_mutex: PI chain deeper than %u", RT_MUTEX_PI_MAX_DEPTH);
         if (!rtm_refresh_boost_locked(owner))
             break;
         blocked = owner->pi.blocked_on;
@@ -139,14 +139,14 @@ static void rtm_propagate_locked(struct kt_rt_mutex *mutex)
 static void rtm_attach_owner_locked(struct kt_rt_mutex *mutex, struct kt_task *owner)
 {
     if (kt_list_contains(&owner->pi.held_locks, &mutex->held_node))
-        panic("rt_mutex: owner %u already holds mutex", owner->id);
+        kt_host_panic("rt_mutex: owner %u already holds mutex", owner->id);
     kt_list_insert_last(&owner->pi.held_locks, &mutex->held_node);
 }
 
 static void rtm_detach_owner_locked(struct kt_rt_mutex *mutex, struct kt_task *owner)
 {
     if (!kt_list_contains(&owner->pi.held_locks, &mutex->held_node))
-        panic("rt_mutex: owner %u does not hold mutex", owner->id);
+        kt_host_panic("rt_mutex: owner %u does not hold mutex", owner->id);
     kt_list_delete(&owner->pi.held_locks, &mutex->held_node);
 }
 
@@ -160,7 +160,7 @@ bool kt_rt_mutex_task_is_waiting(struct kt_task *task)
     kt_spin_lock_irqsave(&rt_mutex_pi_lock, &flags);
     waiting = task->pi.blocked_on != NULL;
     if ((kt_atomic_load_acquire_u32(&task->pi.waiting) != 0U) != waiting)
-        panic("rt_mutex_task_is_waiting: task %u wait mirror mismatch",
+        kt_host_panic("rt_mutex_task_is_waiting: task %u wait mirror mismatch",
               task->id);
     kt_spin_unlock_irqrestore(&rt_mutex_pi_lock, flags);
     return waiting;
@@ -169,7 +169,7 @@ bool kt_rt_mutex_task_is_waiting(struct kt_task *task)
 void kt_rt_mutex_init(kt_rt_mutex_t *mutex)
 {
     if (mutex == NULL)
-        panic("rt_mutex_init: null mutex");
+        kt_host_panic("rt_mutex_init: null mutex");
     mutex->owner = NULL;
     kt_list_init(&mutex->waiters);
     kt_list_node_init(&mutex->held_node);
@@ -183,7 +183,7 @@ void kt_rt_mutex_lock(kt_rt_mutex_t *mutex)
     bool waited = false;
 
     if (mutex == NULL)
-        panic("rt_mutex_lock: null mutex");
+        kt_host_panic("rt_mutex_lock: null mutex");
     kt_task_assert_can_block("rt_mutex_lock");
     cur = kt_sched_current();
 
@@ -198,24 +198,24 @@ void kt_rt_mutex_lock(kt_rt_mutex_t *mutex)
              * 再次加锁才算递归。
              */
             if (!waited)
-                panic("rt_mutex_lock: recursive lock by task %u", cur->id);
+                kt_host_panic("rt_mutex_lock: recursive lock by task %u", cur->id);
             if (cur->pi.blocked_on != NULL)
-                panic("rt_mutex_lock: woken owner %u still PI-blocked",
+                kt_host_panic("rt_mutex_lock: woken owner %u still PI-blocked",
                       cur->id);
             if (cur->state != KT_TASK_STATE_RUNNING)
-                panic("rt_mutex_lock: woken owner %u is not RUNNING",
+                kt_host_panic("rt_mutex_lock: woken owner %u is not RUNNING",
                       cur->id);
             kt_spin_unlock_irqrestore(&rt_mutex_pi_lock, flags);
             return;
         }
         if (cur->state != KT_TASK_STATE_RUNNING)
-            panic("rt_mutex_lock: task %u is not RUNNING", cur->id);
+            kt_host_panic("rt_mutex_lock: task %u is not RUNNING", cur->id);
         if (cur->pi.blocked_on != NULL)
-            panic("rt_mutex_lock: task %u is already PI-blocked", cur->id);
+            kt_host_panic("rt_mutex_lock: task %u is already PI-blocked", cur->id);
 
         if (owner == NULL) {
             if (!kt_list_is_empty(&mutex->waiters))
-                panic("rt_mutex_lock: free mutex has waiters");
+                kt_host_panic("rt_mutex_lock: free mutex has waiters");
             mutex->owner = cur;
             rtm_attach_owner_locked(mutex, cur);
             kt_spin_unlock_irqrestore(&rt_mutex_pi_lock, flags);
@@ -250,18 +250,18 @@ bool kt_rt_mutex_trylock(kt_rt_mutex_t *mutex)
     bool acquired = false;
 
     if (mutex == NULL)
-        panic("rt_mutex_trylock: null mutex");
+        kt_host_panic("rt_mutex_trylock: null mutex");
     if (kt_port_in_irq_context())
-        panic("rt_mutex_trylock: called from IRQ context");
+        kt_host_panic("rt_mutex_trylock: called from IRQ context");
     cur = kt_sched_current();
     if (cur == NULL)
-        panic("rt_mutex_trylock: no current task");
+        kt_host_panic("rt_mutex_trylock: no current task");
 
     kt_spin_lock_irqsave(&rt_mutex_pi_lock, &flags);
     owner = mutex->owner;
     if (owner == NULL) {
         if (!kt_list_is_empty(&mutex->waiters))
-            panic("rt_mutex_trylock: free mutex has waiters");
+            kt_host_panic("rt_mutex_trylock: free mutex has waiters");
         mutex->owner = cur;
         rtm_attach_owner_locked(mutex, cur);
         acquired = true;
@@ -279,12 +279,12 @@ bool kt_rt_mutex_unlock(kt_rt_mutex_t *mutex)
     bool ok = false;
 
     if (mutex == NULL)
-        panic("rt_mutex_unlock: null mutex");
+        kt_host_panic("rt_mutex_unlock: null mutex");
     if (kt_port_in_irq_context())
-        panic("rt_mutex_unlock: called from IRQ context");
+        kt_host_panic("rt_mutex_unlock: called from IRQ context");
     cur = kt_sched_current();
     if (cur == NULL)
-        panic("rt_mutex_unlock: no current task");
+        kt_host_panic("rt_mutex_unlock: no current task");
 
     kt_spin_lock_irqsave(&rt_mutex_pi_lock, &flags);
     if (mutex->owner != cur)
@@ -296,7 +296,7 @@ bool kt_rt_mutex_unlock(kt_rt_mutex_t *mutex)
         node = kt_list_delete_first(&mutex->waiters);
         next = rtm_waiter_from_node(node);
         if (next->pi.blocked_on != mutex)
-            panic("rt_mutex_unlock: waiter %u blocked on wrong mutex",
+            kt_host_panic("rt_mutex_unlock: waiter %u blocked on wrong mutex",
                   next->id);
         mutex->owner = next;
         next->pi.blocked_on = NULL;

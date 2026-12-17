@@ -1,10 +1,10 @@
 #include "kt/waitqueue.h"
+#include "kt/host.h"
 
 #include "kt/atomic.h"
 #include "kt/kernel_cpu.h"
 #include "kt/kernel_port.h"
 #include "kt/list.h"
-#include "panic.h"
 #include "kt/sched.h"
 #include "kt/task.h"
 #include "kt/timer.h"
@@ -13,7 +13,7 @@
 void kt_wait_queue_init(kt_wait_queue_t *wq)
 {
     if (wq == NULL)
-        panic("wait_queue_init: null queue");
+        kt_host_panic("wait_queue_init: null queue");
 
     kt_spinlock_init(&wq->lock);
     kt_list_init(&wq->waiters);
@@ -28,7 +28,7 @@ bool kt_wait_queue_wait(kt_wait_queue_t *wq, kt_wait_condition_fn cond, void *ar
     uint64_t flags;
 
     if (wq == NULL || cond == NULL)
-        panic("wait_queue_wait: null queue/condition");
+        kt_host_panic("wait_queue_wait: null queue/condition");
     kt_task_assert_can_block("wait_queue_wait");
 
     cur = kt_sched_current();
@@ -74,7 +74,7 @@ bool kt_wait_queue_wait(kt_wait_queue_t *wq, kt_wait_condition_fn cond, void *ar
             }
         }
         if (cur->state != KT_TASK_STATE_RUNNING)
-            panic("wait_queue_wait: task %u is not RUNNING", cur->id);
+            kt_host_panic("wait_queue_wait: task %u is not RUNNING", cur->id);
 
         kt_task_prepare_block(&wq->waiters, wq, timed, deadline);
         kt_spin_unlock_irqrestore(&wq->lock, flags);
@@ -88,7 +88,7 @@ void kt_wait_queue_update(kt_wait_queue_t *wq, kt_wait_update_fn update, void *a
     uint64_t flags;
 
     if (wq == NULL)
-        panic("wait_queue_update: null queue");
+        kt_host_panic("wait_queue_update: null queue");
     kt_spin_lock_irqsave(&wq->lock, &flags);
     if (update != NULL)
         update(arg);
@@ -117,7 +117,7 @@ void kt_wait_queue_wake_one(kt_wait_queue_t *wq)
     uint64_t flags;
 
     if (wq == NULL)
-        panic("wait_queue_wake_one: null queue");
+        kt_host_panic("wait_queue_wake_one: null queue");
     kt_spin_lock_irqsave(&wq->lock, &flags);
     wait_queue_wake_one_locked(wq);
     kt_spin_unlock_irqrestore(&wq->lock, flags);
@@ -128,7 +128,7 @@ void kt_wait_queue_wake_all(kt_wait_queue_t *wq)
     uint64_t flags;
 
     if (wq == NULL)
-        panic("wait_queue_wake_all: null queue");
+        kt_host_panic("wait_queue_wake_all: null queue");
     kt_spin_lock_irqsave(&wq->lock, &flags);
     while (!kt_list_is_empty(&wq->waiters))
         wait_queue_wake_one_locked(wq);
@@ -140,7 +140,7 @@ void kt_wait_queue_signal_one(kt_wait_queue_t *wq, kt_wait_update_fn update, voi
     uint64_t flags;
 
     if (wq == NULL)
-        panic("wait_queue_signal_one: null queue");
+        kt_host_panic("wait_queue_signal_one: null queue");
     kt_spin_lock_irqsave(&wq->lock, &flags);
     if (update != NULL)
         update(arg);
@@ -154,7 +154,7 @@ void kt_wait_queue_signal_all(kt_wait_queue_t *wq, kt_wait_update_fn update, voi
     uint64_t flags;
 
     if (wq == NULL)
-        panic("wait_queue_signal_all: null queue");
+        kt_host_panic("wait_queue_signal_all: null queue");
     kt_spin_lock_irqsave(&wq->lock, &flags);
     if (update != NULL)
         update(arg);

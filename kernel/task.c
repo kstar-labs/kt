@@ -1,10 +1,10 @@
 #include "kt/task.h"
+#include "kt/host.h"
 
 #include "kt/atomic.h"
 #include "kt/hrtimer.h"
 #include "kt/kernel_cpu.h"
 #include "kt/kernel_port.h"
-#include "panic.h"
 #include "kt/sched.h"
 #include "kt/sched_class.h"
 #include "kt/spinlock.h"
@@ -14,8 +14,8 @@
 #include "kt/types.h"
 #include "kt/waitqueue.h"
 
-#define TASK_STACK_SIZE   16384U
-#define MAX_TASKS         16U
+#define TASK_STACK_SIZE   KT_CONFIG_TASK_STACK_SIZE
+#define MAX_TASKS         KT_CONFIG_MAX_TASKS
 #define TASK_STACK_CANARY 0x5A5A5A5A5A5A5A5AULL
 
 KT_STATIC_ASSERT((TASK_STACK_SIZE % 16U) == 0, "task stacks must be 16-byte aligned at the top");
@@ -23,16 +23,22 @@ KT_STATIC_ASSERT((TASK_STACK_SIZE % 16U) == 0, "task stacks must be 16-byte alig
 struct kt_task kt_task_boot;
 
 /*
- * 当前 main 保持静态任务池，因此扩展池与任务槽一一对应，boot/AP idle 也有
- * 静态扩展对象。以后支持动态任务时，执行域创建路径可以改为分配 ext，并由
- * ops->release 归还；调度核心只依赖 task->ext 指针。
+ * 普通任务使用可替换的存储池：默认是这里的静态数组，宿主也可以在
+ * kt_task_init_boot() 之前通过 kt_task_storage_configure() 提供自己的
+ * task/kthread-ext/stack 数组。boot 和 AP idle 任务不在这个池中。
  */
 static struct kt_kthread_ext task_boot_ext;
-static struct kt_task task_pool[MAX_TASKS];
-static struct kt_kthread_ext task_ext_pool[MAX_TASKS];
+static struct kt_task default_task_pool[MAX_TASKS];
+static struct kt_kthread_ext default_task_ext_pool[MAX_TASKS];
 static struct kt_task ap_idle_tasks[KT_MAX_CPUS];
 static struct kt_kthread_ext ap_idle_exts[KT_MAX_CPUS];
-static uint8_t task_stacks[MAX_TASKS][TASK_STACK_SIZE] KT_ALIGNED(16);
+static uint8_t default_task_stacks[MAX_TASKS][TASK_STACK_SIZE] KT_ALIGNED(16);
+static struct kt_task *task_pool = default_task_pool;
+static struct kt_kthread_ext *task_ext_pool = default_task_ext_pool;
+static uint8_t *task_stacks = &default_task_stacks[0][0];
+static uint32_t task_pool_count = MAX_TASKS;
+static uint32_t task_stack_size = TASK_STACK_SIZE;
+static bool task_storage_in_use;
 static uint32_t next_task_id = 1U;
 static kt_spinlock_t task_pool_lock = KT_SPINLOCK_INIT;
 static kt_wait_queue_t task_join_wq; /* 由 kt_task_init_boot() 初始化 */
@@ -96,16 +102,58 @@ static void task_init_state(struct kt_task *task, const struct kt_sched_class *c
     task->ext = NULL;
 }
 
+bool kt_task_storage_configure(const struct kt_task_storage *storage)
+{
+    uint64_t flags;
+
+    if (storage == NULL || storage->tasks == NULL ||
+        storage->kthread_exts == NULL || storage->stacks == NULL)
+        return false;
+    if (storage->task_count == 0U || storage->stack_size == 0U)
+        return false;
+    if ((storage->stack_size % 16U) != 0U)
+        return false;
+    if (((uintptr_t)storage->tasks % _Alignof(struct kt_task)) != 0U)
+        return false;
+    if (((uintptr_t)storage->kthread_exts % _Alignof(struct kt_kthread_ext)) != 0U)
+        return false;
+    if (((uintptr_t)storage->stacks % 16U) != 0U)
+        return false;
+
+    flags = kt_port_irq_save();
+    kt_spin_lock(&task_pool_lock);
+    if (task_storage_in_use) {
+        kt_spin_unlock(&task_pool_lock);
+        kt_port_irq_restore(flags);
+        return false;
+    }
+
+    task_pool = storage->tasks;
+    task_ext_pool = storage->kthread_exts;
+    task_stacks = storage->stacks;
+    task_pool_count = storage->task_count;
+    task_stack_size = storage->stack_size;
+    for (uint32_t i = 0U; i < task_pool_count; i++)
+        task_pool[i].state = KT_TASK_STATE_NEW;
+
+    kt_spin_unlock(&task_pool_lock);
+    kt_port_irq_restore(flags);
+    return true;
+}
+
 void kt_task_init_boot(void)
 {
     uintptr_t stack_low;
     uintptr_t stack_high;
 
+    /* 从这一刻起，普通任务池的存储不再允许更换。 */
+    task_storage_in_use = true;
+
     /* 在 BSP 启动初始化执行之前，不会有任务退出或被 join。 */
     kt_wait_queue_init(&task_join_wq);
     kt_port_boot_stack_bounds(&stack_low, &stack_high);
     if (stack_low == 0U || stack_high <= stack_low)
-        panic("task_init_boot: invalid boot stack");
+        kt_host_panic("task_init_boot: invalid boot stack");
     kt_task_boot.sp = 0U;
     kt_task_boot.stack_low = stack_low;
     kt_task_boot.stack_high = stack_high;
@@ -122,33 +170,35 @@ void kt_task_init_boot(void)
 static void task_attr_validate(const struct kt_task_attr *attr)
 {
     if (attr == NULL)
-        panic("task_create: null task attribute");
+        kt_host_panic("task_create: null task attribute");
     if (attr->cpu >= KT_CONFIG_SMP_CPUS || attr->cpu >= KT_MAX_CPUS)
-        panic("task_create: invalid cpu %u", attr->cpu);
+        kt_host_panic("task_create: invalid cpu %u", attr->cpu);
     if (attr->policy != KT_TASK_SCHED_NORMAL &&
         attr->policy != KT_TASK_SCHED_FIFO &&
         attr->policy != KT_TASK_SCHED_RR)
-        panic("task_create: invalid policy %u", (uint32_t)attr->policy);
+        kt_host_panic("task_create: invalid policy %u", (uint32_t)attr->policy);
     if (attr->policy == KT_TASK_SCHED_NORMAL) {
         if (attr->rt_priority != 0U)
-            panic("task_create: fair task has rt priority %u", attr->rt_priority);
+            kt_host_panic("task_create: fair task has rt priority %u", attr->rt_priority);
         return;
     }
     if (attr->rt_priority < KT_SCHED_RT_PRIO_MIN || attr->rt_priority > KT_SCHED_RT_PRIO_MAX)
-        panic("task_create: invalid priority %u", attr->rt_priority);
+        kt_host_panic("task_create: invalid priority %u", attr->rt_priority);
     if (!attr->pinned)
-        panic("task_create: RT task must be pinned");
+        kt_host_panic("task_create: RT task must be pinned");
 }
 
 static struct kt_task *task_create_common(const struct kt_task_attr *attr, void (*entry)(void *), void *arg,
-                                       const char *name)
+                                       struct kt_task_ext *ext, const char *name)
 {
     struct kt_task *task = NULL;
     uint32_t index;
     uint64_t flags;
 
     if (entry == NULL)
-        panic("task_create: null entry");
+        kt_host_panic("task_create: null entry");
+    if (ext != NULL && ext->ops == NULL)
+        kt_host_panic("task_create: extension has no ops");
     task_attr_validate(attr);
 
     /*
@@ -156,7 +206,8 @@ static struct kt_task *task_create_common(const struct kt_task_attr *attr, void 
      * 此锁，也使创建过程与 kt_task_join() 复用已死亡槽位的过程串行化。
      */
     kt_spin_lock_irqsave(&task_pool_lock, &flags);
-    for (uint32_t i = 0; i < MAX_TASKS; i++) {
+    task_storage_in_use = true;
+    for (uint32_t i = 0; i < task_pool_count; i++) {
         if (task_pool[i].state == KT_TASK_STATE_NEW) {
             task = &task_pool[i];
             break;
@@ -169,8 +220,8 @@ static struct kt_task *task_create_common(const struct kt_task_attr *attr, void 
 
     index = (uint32_t)(task - task_pool);
 
-    task->stack_low = (uintptr_t)&task_stacks[index][0];
-    task->stack_high = task->stack_low + TASK_STACK_SIZE;
+    task->stack_low = (uintptr_t)(task_stacks + (size_t)index * task_stack_size);
+    task->stack_high = task->stack_low + task_stack_size;
     task->entry = entry;
     task->arg = arg;
     task->id = next_task_id++;
@@ -182,8 +233,12 @@ static struct kt_task *task_create_common(const struct kt_task_attr *attr, void 
         task->sched.rt_slice = 0U;
         task->sched.class = &kt_sched_class_rt;
     }
-    kt_task_ext_init_kthread(&task_ext_pool[index]);
-    task->ext = &task_ext_pool[index].base;
+    if (ext == NULL) {
+        kt_task_ext_init_kthread(&task_ext_pool[index]);
+        task->ext = &task_ext_pool[index].base;
+    } else {
+        task->ext = ext;
+    }
 
     task_write_canary(task);
     kt_port_task_init_context(task);
@@ -196,7 +251,17 @@ struct kt_task *kt_task_create_kthread(void (*entry)(void *), void *arg,
                                  const struct kt_task_attr *attr,
                                  const char *name)
 {
-    return task_create_common(attr, entry, arg, name);
+    return task_create_common(attr, entry, arg, NULL, name);
+}
+
+struct kt_task *kt_task_create_with_ext(void (*entry)(void *), void *arg,
+                                 const struct kt_task_attr *attr,
+                                 struct kt_task_ext *ext,
+                                 const char *name)
+{
+    if (ext == NULL)
+        kt_host_panic("task_create_with_ext: null extension");
+    return task_create_common(attr, entry, arg, ext, name);
 }
 
 struct kt_task *kt_task_create_on(uint32_t cpu, void (*entry)(void *), void *arg, const char *name)
@@ -234,9 +299,9 @@ struct kt_task *kt_task_create_rt_on(uint32_t cpu, enum kt_task_sched_policy pol
     struct kt_task_attr attr;
 
     if (policy != KT_TASK_SCHED_FIFO && policy != KT_TASK_SCHED_RR)
-        panic("task_create_rt_on: invalid policy %u", (uint32_t)policy);
+        kt_host_panic("task_create_rt_on: invalid policy %u", (uint32_t)policy);
     if (priority < KT_SCHED_RT_PRIO_MIN || priority > KT_SCHED_RT_PRIO_MAX)
-        panic("task_create_rt_on: invalid priority %u", priority);
+        kt_host_panic("task_create_rt_on: invalid priority %u", priority);
 
     attr.cpu = cpu;
     attr.pinned = true;
@@ -256,9 +321,9 @@ struct kt_task *kt_task_init_ap_idle(uint32_t cpu, uintptr_t stack_low, uintptr_
     struct kt_task *task;
 
     if (cpu == 0U || cpu >= KT_CONFIG_SMP_CPUS || cpu >= KT_MAX_CPUS)
-        panic("task_init_ap_idle: invalid cpu %u", cpu);
+        kt_host_panic("task_init_ap_idle: invalid cpu %u", cpu);
     if (stack_low == 0U || stack_high <= stack_low)
-        panic("task_init_ap_idle: invalid stack bounds");
+        kt_host_panic("task_init_ap_idle: invalid stack bounds");
 
     task = &ap_idle_tasks[cpu];
     task->sp = 0U;
@@ -285,10 +350,10 @@ KT_NORETURN void kt_task_bootstrap(struct kt_task *task)
     kt_sched_finish_switch();
 
     if (task == NULL || task->entry == NULL)
-        panic("task_bootstrap: invalid task");
+        kt_host_panic("task_bootstrap: invalid task");
 
     if (task->state != KT_TASK_STATE_RUNNING)
-        panic("task_bootstrap: task %u is not RUNNING", task->id);
+        kt_host_panic("task_bootstrap: task %u is not RUNNING", task->id);
 
     /*
      * 阶段 4：新的内核任务以可抢占状态启动。需要沿用旧中断关闭切换契约的
@@ -302,11 +367,11 @@ KT_NORETURN void kt_task_bootstrap(struct kt_task *task)
 void kt_task_switch_raw(struct kt_task *prev, struct kt_task *next)
 {
     if (prev == NULL || next == NULL)
-        panic("task_switch_raw: null task");
+        kt_host_panic("task_switch_raw: null task");
     if (prev == next)
-        panic("task_switch_raw: prev == next");
+        kt_host_panic("task_switch_raw: prev == next");
     if (kt_port_irq_enabled())
-        panic("task_switch_raw: interrupts must be disabled");
+        kt_host_panic("task_switch_raw: interrupts must be disabled");
 
     kt_port_context_switch(prev, next);
 }
@@ -314,17 +379,17 @@ void kt_task_switch_raw(struct kt_task *prev, struct kt_task *next)
 void kt_task_switch(struct kt_task *prev, struct kt_task *next)
 {
     if (prev == NULL || next == NULL)
-        panic("task_switch: null task");
+        kt_host_panic("task_switch: null task");
     if (prev == next)
-        panic("task_switch: prev == next");
+        kt_host_panic("task_switch: prev == next");
     if (kt_port_irq_enabled())
-        panic("task_switch: interrupts must be disabled");
+        kt_host_panic("task_switch: interrupts must be disabled");
     if (prev->state != KT_TASK_STATE_RUNNING)
-        panic("task_switch: prev task %u is not RUNNING", prev->id);
+        kt_host_panic("task_switch: prev task %u is not RUNNING", prev->id);
     if (next->state != KT_TASK_STATE_READY)
-        panic("task_switch: next task %u is not READY", next->id);
+        kt_host_panic("task_switch: next task %u is not READY", next->id);
     if (next->sp == 0U)
-        panic("task_switch: next task %u has no saved SP", next->id);
+        kt_host_panic("task_switch: next task %u has no saved SP", next->id);
 
     prev->state = KT_TASK_STATE_READY;
     next->state = KT_TASK_STATE_RUNNING;
@@ -358,17 +423,17 @@ static struct kt_task *task_current_running(const char *who)
     cpu = kt_port_this_cpu();
     cur = cpu->current;
     if (cur == NULL)
-        panic("%s: no current task", who);
+        kt_host_panic("%s: no current task", who);
     if (kt_port_in_irq_context())
-        panic("%s: called from IRQ context", who);
+        kt_host_panic("%s: called from IRQ context", who);
     if (cur == cpu->idle_task)
-        panic("%s: idle task cannot block or exit", who);
+        kt_host_panic("%s: idle task cannot block or exit", who);
     if (cur->preempt_count != 0U)
-        panic("%s: task %u has preempt_count=%u", who, cur->id, cur->preempt_count);
+        kt_host_panic("%s: task %u has preempt_count=%u", who, cur->id, cur->preempt_count);
     if (cur->state != KT_TASK_STATE_RUNNING)
-        panic("%s: task %u is not RUNNING", who, cur->id);
+        kt_host_panic("%s: task %u is not RUNNING", who, cur->id);
     if (!kt_port_irq_flags_enabled(flags))
-        panic("%s: interrupts disabled", who);
+        kt_host_panic("%s: interrupts disabled", who);
     kt_port_irq_restore(flags);
     return cur;
 }
@@ -380,13 +445,14 @@ void kt_task_assert_can_block(const char *who)
 
 static bool task_is_pool_member(const struct kt_task *task)
 {
-    uintptr_t base = (uintptr_t)&task_pool[0];
+    uintptr_t base = (uintptr_t)task_pool;
+    uintptr_t bytes = (uintptr_t)task_pool_count * sizeof(struct kt_task);
     uintptr_t addr;
 
     if (task == NULL)
         return false;
     addr = (uintptr_t)task;
-    if (addr < base || addr >= base + sizeof(task_pool))
+    if (addr < base || addr >= base + bytes)
         return false;
     return ((addr - base) % sizeof(struct kt_task)) == 0U;
 }
@@ -449,13 +515,13 @@ KT_NORETURN void kt_task_exit(int status)
 
     cur = task_current_running("task_exit");
     if (kt_list_count(&cur->pi.held_locks) != 0)
-        panic("task_exit: task %u still holds rt_mutex", cur->id);
+        kt_host_panic("task_exit: task %u still holds rt_mutex", cur->id);
     if (!kt_task_check_canary(cur))
-        panic("task_exit: task %u stack canary corrupted", cur->id);
+        kt_host_panic("task_exit: task %u stack canary corrupted", cur->id);
 
     ext = cur->ext;
     if (ext == NULL || ext->ops == NULL)
-        panic("task_exit: task %u has no execution extension", cur->id);
+        kt_host_panic("task_exit: task %u has no execution extension", cur->id);
     if (ext->ops->detach != NULL)
         ext->ops->detach(cur);
 
@@ -470,13 +536,13 @@ KT_NORETURN void kt_task_exit(int status)
     cpu = kt_port_this_cpu();
     kt_spin_lock(&cpu->rq_lock);
     if (cur->state != KT_TASK_STATE_RUNNING)
-        panic("task_exit: task %u is not RUNNING", cur->id);
+        kt_host_panic("task_exit: task %u is not RUNNING", cur->id);
     cur->exit.status = status;
     cur->state = KT_TASK_STATE_DEAD;
     kt_spin_unlock(&cpu->rq_lock);
     kt_sched_schedule();
     kt_port_irq_restore(flags);
-    panic("task_exit: task %u returned after switch", cur->id);
+    kt_host_panic("task_exit: task %u returned after switch", cur->id);
 }
 
 bool kt_task_join(struct kt_task *target, int *status)
@@ -487,7 +553,7 @@ bool kt_task_join(struct kt_task *target, int *status)
     int exit_status;
 
     if (target == NULL)
-        panic("task_join: null task");
+        kt_host_panic("task_join: null task");
     kt_task_assert_can_block("task_join");
     cur = kt_sched_current();
     if (target == cur)
@@ -511,21 +577,21 @@ bool kt_task_join(struct kt_task *target, int *status)
     kt_spin_unlock_irqrestore(&task_pool_lock, flags);
 
     if (!kt_wait_queue_wait(&task_join_wq, task_exit_done, target, 0U))
-        panic("task_join: wait returned without exit for task %u", target->id);
+        kt_host_panic("task_join: wait returned without exit for task %u", target->id);
 
     if (!kt_task_check_canary(target))
-        panic("task_join: task %u stack canary corrupted", target->id);
+        kt_host_panic("task_join: task %u stack canary corrupted", target->id);
 
     kt_spin_lock_irqsave(&task_pool_lock, &flags);
     if (target->state != KT_TASK_STATE_DEAD || !target->exit.done || target->cpu.on_cpu || target->cpu.switching_out) {
-        panic("task_join: task %u not fully dead (state=%u done=%u on_cpu=%u sw=%u)", target->id,
+        kt_host_panic("task_join: task %u not fully dead (state=%u done=%u on_cpu=%u sw=%u)", target->id,
               (uint32_t)target->state, target->exit.done ? 1U : 0U, target->cpu.on_cpu ? 1U : 0U,
               target->cpu.switching_out ? 1U : 0U);
     }
     exit_status = target->exit.status;
     ext = target->ext;
     if (ext == NULL || ext->ops == NULL)
-        panic("task_join: task %u has no execution extension", target->id);
+        kt_host_panic("task_join: task %u has no execution extension", target->id);
     target->ext = NULL;
     kt_spin_unlock_irqrestore(&task_pool_lock, flags);
 
@@ -540,7 +606,7 @@ bool kt_task_join(struct kt_task *target, int *status)
     kt_spin_lock_irqsave(&task_pool_lock, &flags);
     if (target->state != KT_TASK_STATE_DEAD || !target->exit.done || target->cpu.on_cpu ||
         target->cpu.switching_out)
-        panic("task_join: task %u changed during extension release", target->id);
+        kt_host_panic("task_join: task %u changed during extension release", target->id);
     task_release_slot_locked(target);
     kt_spin_unlock_irqrestore(&task_pool_lock, flags);
 
@@ -555,19 +621,19 @@ void kt_task_prepare_block(kt_list_t *wait_list, struct kt_wait_queue *wq, bool 
     struct kt_task *cur = cpu->current;
 
     if (wait_list == NULL)
-        panic("task_prepare_block: null wait list");
+        kt_host_panic("task_prepare_block: null wait list");
     if (cur == NULL)
-        panic("task_prepare_block: no current task");
+        kt_host_panic("task_prepare_block: no current task");
     if (cur->cpu.affinity != cpu->cpu_index)
-        panic("task_prepare_block: task %u affinity mismatch", cur->id);
+        kt_host_panic("task_prepare_block: task %u affinity mismatch", cur->id);
 
     kt_spin_lock(&cpu->rq_lock);
     if (cur->state != KT_TASK_STATE_RUNNING)
-        panic("task_prepare_block: task %u is not RUNNING", cur->id);
+        kt_host_panic("task_prepare_block: task %u is not RUNNING", cur->id);
     if (kt_list_contains(wait_list, &cur->links.wait))
-        panic("task_prepare_block: task %u already on wait list", cur->id);
+        kt_host_panic("task_prepare_block: task %u already on wait list", cur->id);
     if (kt_list_contains(&cpu->sleepq, &cur->links.sleep))
-        panic("task_prepare_block: task %u already on sleep queue", cur->id);
+        kt_host_panic("task_prepare_block: task %u already on sleep queue", cur->id);
 
     cur->state = KT_TASK_STATE_BLOCKED;
     cur->cpu.wake_pending = false;
@@ -592,15 +658,15 @@ void kt_task_block(void)
     cur = cpu->current;
 
     if (cur == NULL)
-        panic("task_block: no current task");
+        kt_host_panic("task_block: no current task");
     if (cur == cpu->idle_task)
-        panic("task_block: idle task cannot block");
+        kt_host_panic("task_block: idle task cannot block");
     if (kt_port_in_irq_context())
-        panic("task_block: called from IRQ context");
+        kt_host_panic("task_block: called from IRQ context");
     if (cur->preempt_count != 0U)
-        panic("task_block: task %u has preempt_count=%u", cur->id, cur->preempt_count);
+        kt_host_panic("task_block: task %u has preempt_count=%u", cur->id, cur->preempt_count);
     if (!kt_port_irq_flags_enabled(flags))
-        panic("task_block: blocking with interrupts disabled");
+        kt_host_panic("task_block: blocking with interrupts disabled");
 
     /*
      * 在到达这里之前，一次唤醒或 trap 返回可能已经将该任务调度走又调度
@@ -612,19 +678,19 @@ void kt_task_block(void)
         return;
     }
     if (cur->state != KT_TASK_STATE_BLOCKED)
-        panic("task_block: task %u is in state %u", cur->id, (uint32_t)cur->state);
+        kt_host_panic("task_block: task %u is in state %u", cur->id, (uint32_t)cur->state);
 
     if (cur->state == KT_TASK_STATE_BLOCKED)
         kt_sched_schedule();
     else if (cur->state != KT_TASK_STATE_RUNNING)
-        panic("task_block: task %u entered state %u", cur->id, (uint32_t)cur->state);
+        kt_host_panic("task_block: task %u entered state %u", cur->id, (uint32_t)cur->state);
     kt_port_irq_restore(flags);
 }
 
 bool kt_task_unblock(struct kt_task *task)
 {
     if (task == NULL)
-        panic("task_unblock: null task");
+        kt_host_panic("task_unblock: null task");
     return kt_sched_unblock(task);
 }
 
@@ -644,9 +710,9 @@ void kt_task_sleep_ticks(uint32_t ticks)
     cur = cpu->current;
     kt_spin_lock(&cpu->rq_lock);
     if (cur->state != KT_TASK_STATE_RUNNING)
-        panic("task_sleep_ticks: task %u is not RUNNING", cur->id);
+        kt_host_panic("task_sleep_ticks: task %u is not RUNNING", cur->id);
     if (kt_list_contains(&cpu->sleepq, &cur->links.sleep))
-        panic("task_sleep_ticks: task %u already sleeping", cur->id);
+        kt_host_panic("task_sleep_ticks: task %u already sleeping", cur->id);
 
     cur->wait.queue = NULL;
     cur->wait.timed = true;
@@ -667,7 +733,7 @@ void kt_task_sleep_ticks(uint32_t ticks)
     cpu = kt_port_this_cpu();
     kt_spin_lock(&cpu->rq_lock);
     if (kt_list_contains(&cpu->sleepq, &cur->links.sleep))
-        panic("task_sleep_ticks: task %u left on sleep queue", cur->id);
+        kt_host_panic("task_sleep_ticks: task %u left on sleep queue", cur->id);
     cur->wait.timed = false;
     cur->wait.deadline_ticks = 0U;
     kt_spin_unlock(&cpu->rq_lock);
@@ -707,11 +773,11 @@ void kt_task_sleep_until_ns(uint64_t deadline_ns)
     cur = cpu->current;
     kt_spin_lock(&cpu->rq_lock);
     if (cur->state != KT_TASK_STATE_RUNNING)
-        panic("task_sleep_until_ns: task %u is not RUNNING", cur->id);
+        kt_host_panic("task_sleep_until_ns: task %u is not RUNNING", cur->id);
     if (cur->timing.hrtimer_deadline_ns != 0U)
-        panic("task_sleep_until_ns: task %u already has a hi-res sleep", cur->id);
+        kt_host_panic("task_sleep_until_ns: task %u already has a hi-res sleep", cur->id);
     if (kt_list_contains(&cpu->sleepq, &cur->links.sleep))
-        panic("task_sleep_until_ns: task %u is already on tick sleepq", cur->id);
+        kt_host_panic("task_sleep_until_ns: task %u is already on tick sleepq", cur->id);
 
     cur->wait.queue = NULL;
     cur->wait.timed = false;
@@ -731,7 +797,7 @@ void kt_task_sleep_until_ns(uint64_t deadline_ns)
     kt_spin_lock(&cpu->rq_lock);
     kt_hrtimer_cancel_locked(cpu, cur);
     if (cur->timing.hrtimer_deadline_ns != 0U)
-        panic("task_sleep_until_ns: task %u deadline survived", cur->id);
+        kt_host_panic("task_sleep_until_ns: task %u deadline survived", cur->id);
     kt_spin_unlock(&cpu->rq_lock);
     kt_port_irq_restore(flags);
 }

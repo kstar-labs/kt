@@ -33,16 +33,6 @@
  *     拥有。
  * 这些字段由 kt_sched_init() 初始化，并由 kt_port_this_cpu() 绑定的 CPU 对象持有。
  */
-#define KT_MAX_CPUS 8U
-
-#ifndef KT_CONFIG_SMP_CPUS
-#define KT_CONFIG_SMP_CPUS 1U
-#endif
-
-#if KT_CONFIG_SMP_CPUS < 1 || KT_CONFIG_SMP_CPUS > KT_MAX_CPUS
-#error "KT_CONFIG_SMP_CPUS must be between 1 and KT_MAX_CPUS"
-#endif
-
 struct kt_task;
 
 struct kt_cpu {

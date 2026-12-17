@@ -1,7 +1,7 @@
 #include "kt/kernel_cpu.h"
+#include "kt/host.h"
 
 #include "kt/atomic.h"
-#include "panic.h"
 #include "kt/sched.h"
 
 /*
@@ -16,11 +16,11 @@ struct kt_cpu *kt_sched_cpu_bind(uint32_t cpu_index)
     struct kt_cpu *cpu;
 
     if (cpu_index >= KT_CONFIG_SMP_CPUS || cpu_index >= KT_MAX_CPUS)
-        panic("sched_cpu_bind: invalid cpu %u", cpu_index);
+        kt_host_panic("sched_cpu_bind: invalid cpu %u", cpu_index);
 
     cpu = &kt_cpus[cpu_index];
     if (cpu->self != NULL && (cpu->self != cpu || cpu->cpu_index != cpu_index))
-        panic("sched_cpu_bind: cpu %u already bound", cpu_index);
+        kt_host_panic("sched_cpu_bind: cpu %u already bound", cpu_index);
 
     cpu->self = cpu;
     cpu->cpu_index = cpu_index;
@@ -33,11 +33,11 @@ void kt_sched_cpu_set_online(uint32_t cpu_index, bool online)
     uint32_t value = online ? 1U : 0U;
 
     if (cpu_index >= KT_CONFIG_SMP_CPUS || cpu_index >= KT_MAX_CPUS)
-        panic("sched_cpu_set_online: invalid cpu %u", cpu_index);
+        kt_host_panic("sched_cpu_set_online: invalid cpu %u", cpu_index);
 
     cpu = &kt_cpus[cpu_index];
     if (cpu->self != cpu)
-        panic("sched_cpu_set_online: cpu %u is not bound", cpu_index);
+        kt_host_panic("sched_cpu_set_online: cpu %u is not bound", cpu_index);
 
     kt_atomic_store_release_u32(&cpu->online, value);
 }

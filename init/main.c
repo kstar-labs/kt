@@ -88,6 +88,8 @@ KT_NORETURN void kernel_main(uint32_t magic, uint32_t info_phys)
         str_contains(cmdline, "selftest=review-core");
     bool review_units_selftest =
         str_contains(cmdline, "selftest=review-units");
+    bool review_api_selftest =
+        str_contains(cmdline, "selftest=review-api");
     bool balance_stress_selftest =
         str_contains(cmdline, "selftest=balance-stress");
     bool balance_selftest =
@@ -136,6 +138,8 @@ KT_NORETURN void kernel_main(uint32_t magic, uint32_t info_phys)
         panic("review-core selftest requires SMP=1");
     if (review_units_selftest && KT_CONFIG_SMP_CPUS != 1U)
         panic("review-units selftest requires SMP=1");
+    if (review_api_selftest && KT_CONFIG_SMP_CPUS != 1U)
+        panic("review-api selftest requires SMP=1");
     if (balance_selftest && KT_CONFIG_SMP_CPUS != 4U)
         panic("balance selftest requires SMP=4");
     if (balance_stress_selftest && KT_CONFIG_SMP_CPUS < 4U)
@@ -151,7 +155,8 @@ KT_NORETURN void kernel_main(uint32_t magic, uint32_t info_phys)
                                phase5_selftest || phase6_selftest ||
                                fair_selftest || perf_selftest ||
                                rt_order_selftest || rt_mutex_selftest ||
-                               rt_wake_selftest || rt_perf_selftest;
+                               rt_wake_selftest || rt_perf_selftest ||
+                               review_api_selftest;
     smp_set_ap_scheduler(!single_cpu_selftest || smp_selftest);
 
     cpu_init_bsp();
@@ -222,6 +227,9 @@ KT_NORETURN void kernel_main(uint32_t magic, uint32_t info_phys)
 
     if (review_units_selftest)
         selftest_review_units();
+
+    if (review_api_selftest)
+        selftest_review_api();
 
     if (fair_selftest)
         selftest_fair();

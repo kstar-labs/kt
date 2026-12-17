@@ -1,9 +1,8 @@
 #include "kt/time.h"
+#include "kt/host.h"
 
 #include "kt/atomic.h"
-#include "console.h"
 #include "kt/kernel_port.h"
-#include "panic.h"
 #include "time_internal.h"
 #include "kt/time_port.h"
 #include "kt/timer.h"
@@ -20,18 +19,18 @@ static bool time_initialized;
 void kt_time_init_bsp(void)
 {
     if (kt_port_this_cpu()->cpu_index != 0U)
-        panic("time_init_bsp: must run on the BSP");
+        kt_host_panic("time_init_bsp: must run on the BSP");
     if (time_initialized)
-        panic("time_init_bsp: already initialized");
+        kt_host_panic("time_init_bsp: already initialized");
 
     kt_port_time_init_bsp();
 
     if (kt_port_time_highres_available()) {
-        console_printf("time: tsc=%llu MHz source=%s\n",
-                       (unsigned long long)(kt_port_time_tsc_frequency() / 1000000ULL),
+        kt_host_log("time: counter=%llu MHz source=%s\n",
+                       (unsigned long long)(kt_port_time_counter_frequency() / 1000000ULL),
                        kt_port_time_source());
     } else {
-        console_write("time: TSC unavailable; using coarse tick clock\n");
+        kt_host_log("time: high-res counter unavailable; using coarse tick clock\n");
     }
 
     kt_port_timer_init_bsp(KT_TIMER_TICK_HZ);
@@ -43,29 +42,29 @@ bool kt_time_highres_available(void)
     return kt_port_time_highres_available();
 }
 
-uint64_t kt_time_now_tsc(void)
+uint64_t kt_time_now_counter(void)
 {
-    return kt_port_time_now_tsc();
+    return kt_port_time_now_counter();
 }
 
-uint64_t kt_time_tsc_frequency(void)
+uint64_t kt_time_counter_frequency(void)
 {
-    return kt_port_time_tsc_frequency();
+    return kt_port_time_counter_frequency();
 }
 
-uint64_t kt_time_tsc_to_ns(uint64_t tsc)
+uint64_t kt_time_counter_to_ns(uint64_t counter)
 {
-    uint64_t hz = kt_port_time_tsc_frequency();
+    uint64_t hz = kt_port_time_counter_frequency();
 
     if (hz == 0U)
         return 0U;
-    return (tsc / hz) * KT_TIME_NS_PER_SEC +
-           ((tsc % hz) * KT_TIME_NS_PER_SEC) / hz;
+    return (counter / hz) * KT_TIME_NS_PER_SEC +
+           ((counter % hz) * KT_TIME_NS_PER_SEC) / hz;
 }
 
-uint64_t kt_time_ns_to_tsc(uint64_t ns)
+uint64_t kt_time_ns_to_counter(uint64_t ns)
 {
-    uint64_t hz = kt_port_time_tsc_frequency();
+    uint64_t hz = kt_port_time_counter_frequency();
 
     if (hz == 0U)
         return 0U;
@@ -75,10 +74,10 @@ uint64_t kt_time_ns_to_tsc(uint64_t ns)
 
 uint64_t kt_time_now_ns(void)
 {
-    uint64_t hz = kt_port_time_tsc_frequency();
+    uint64_t hz = kt_port_time_counter_frequency();
 
     if (hz != 0U)
-        return kt_time_tsc_to_ns(kt_port_time_now_tsc());
+        return kt_time_counter_to_ns(kt_port_time_now_counter());
 
     /*
      * 粗粒度回退：CPU0 的 1 kHz tick 是单一且单调的时钟原点。它仅用于
@@ -94,7 +93,7 @@ const char *kt_time_source(void)
     return kt_port_time_source();
 }
 
-bool kt_time_tsc_deadline_supported(void)
+bool kt_time_oneshot_supported(void)
 {
-    return kt_port_time_tsc_deadline_supported();
+    return kt_port_time_oneshot_supported();
 }

@@ -1,13 +1,12 @@
 # 架构无关运行时：porting contract
 
-本文件记录把任务/调度/锁核心和时间配套模块做成架构无关模块后的边界。
-运行时每 CPU 状态、宿主状态和时间状态已经分开；时间模块通过独立时间端口
-访问硬件。公共 API 已经统一到 `include/kt/` 目录、`kt_` 函数/类型前缀和
-`KT_` 常量前缀；动态任务内存和 user thread/vCPU 支持仍在后续阶段。
+本文件记录 `kt` 的发布边界、宿主服务、port API 和集成顺序。最终运行时源码由
+`include/kt/` 与 `kernel/` 两个目录组成；`docs/porting_template.md` 提供最小
+实现模板。
 
 ## 目录边界
 
-运行时核心源码：
+可移植运行时源码：
 
 ```text
 kernel/task.c
@@ -15,150 +14,196 @@ kernel/task_ext.c
 kernel/kernel_cpu.c
 kernel/sched/*.c
 kernel/locking/*.c
+kernel/time/time.c
+kernel/time/timer.c
+kernel/time/hrtimer.c
+kernel/time/time_internal.h
 ```
 
-时间配套模块源码：
+公共头全部位于 `include/kt/`：
 
 ```text
-time/time.c          时钟换算、初始化、粗粒度回退
-time/timer.c         每 CPU tick、虚拟定时器和定时器事件
-time/hrtimer.c       每 CPU hrtimer 队列和到期处理
-time/time_internal.h 时间模块每 CPU 状态
+include/kt/kt.h             聚合入口
+include/kt/config.h         编译期配置
+include/kt/version.h        版本号
+include/kt/host.h           宿主服务接口
+include/kt/kernel_port.h    调度器 port
+include/kt/time_port.h      时间/定时器 port
+include/kt/task.h           任务生命周期与任务存储池
+include/kt/task_ext.h       执行域扩展
+include/kt/sched*.h         调度器、调度类与优先级
+include/kt/{mutex,rt_mutex,waitqueue,spinlock,preempt}.h
+include/kt/{time,timer,hrtimer,time_port}.h
 ```
 
-核心依赖的通用头：
+`kernel/time/` 下的 `time_internal.h` 以及 `kernel/sched/sched_internal.h` 是
+私有实现头，不属于公共 API。`arch/`、`port/`、`driver/`、`include/cpu.h`、
+`include/panic.h`、`include/latency.h`、`include/console.h` 属于宿主或参考实现，
+不随运行时核心发布。
 
-```text
-include/kt/kernel_cpu.h      调度器每 CPU 状态（模块持有 kt_cpus[]，宿主绑定/初始化）
-include/kt/kernel_port.h     架构 port 接口
-include/kt/time.h, include/kt/hrtimer.h, include/kt/timer.h,
-include/kt/time_port.h
-include/kt/task.h, include/kt/sched.h, include/kt/task_ext.h,
-include/kt/preempt.h
-include/kt/spinlock.h, include/kt/waitqueue.h, include/kt/mutex.h,
-include/kt/rt_mutex.h
-include/kt/list.h, include/kt/types.h, include/kt/atomic.h
-```
-
-核心和时间模块不再包含 `arch/`、`trap.h`、`lapic.h` 或宿主侧的 `cpu.h`，也
-不直接调用 `arch_irq_*`、`this_cpu()`、`lapic_send_ipi()`、
-`arch_context_switch()` 或 TSC/LAPIC 定时器操作。这些操作统一通过
-`kt_port_*` / [include/kt/time_port.h](../include/kt/time_port.h) 接口进入参考 port。
-
-x86_64 参考 port 在 [port/x86_64/kernel_port.c](../port/x86_64/kernel_port.c)
-和 [port/x86_64/time_port.c](../port/x86_64/time_port.c)。
-[include/cpu.h](../include/cpu.h) 是宿主侧兼容头，负责把 x86_64 每 CPU 寻址、
-`this_cpu()`、启动接口以及 task-lab 的 `struct host_cpu` 留给当前宿主代码与
-测试使用；它不是核心模块需要包含的头文件。`host_cpu` 保存 APIC ID、IRQ
-嵌套深度、trap/IPI/诊断计数和 latency 统计，由
-`host_this_cpu()`/`host_cpu_of()` 访问；高精度时钟探测/读取、定时器硬件编程
-和定时器中断入口在时间端口。
-
-边界静态检查：
+发布检查：
 
 ```sh
 make check-core-portability
+make check-release
 ```
 
-该目标由 `make test-review` 自动执行，扫描 `kernel/`、`time/` 和模块公共头，
-禁止重新包含 `arch/`/`cpu.h`/`trap.h`/`lapic.h` 或直接调用架构入口。
+- `check-core-portability` 扫描 `kernel/` 和模块公共头，禁止直接依赖架构、trap、
+  LAPIC 或宿主 panic/console/latency 头。
+- `check-release` 只把 `include/kt/` 暂存为 include 根目录，编译所有
+  `kernel/**/*.c` 并逐个独立编译公共头；日志/延迟观测关闭，验证最小宿主依赖。
 
-## 公共命名空间与头文件布局
+## 编译期配置
 
-- 模块公共头统一放在 `include/kt/`；文件名保留原语义（task/sched/time/timer/
-  hrtimer/port 等）。
-- 导出函数、公共结构体/typedef 和导出全局对象使用 `kt_` 前缀，例如
-  `kt_task_create()`、`struct kt_task`、`kt_sched_class`、`kt_time_now_ns()`、
-  `kt_port_irq_save()`。
-- 常量、枚举值和宏使用 `KT_` 前缀，例如 `KT_TASK_STATE_READY`、
-  `KT_SCHED_RT_PRIO_MAX`、`KT_MAX_CPUS`、`KT_TIMER_TICK_HZ`、
-  `KT_CONFIG_SMP_CPUS`。
-- `include/kt/types.h` 提供标准固定宽度类型、`bool`/`NULL`/`true`/`false`/
-  `offsetof` 等通用基础名；这些标准名不作为模块 `kt_` 命名空间的一部分。
-  模块自有的属性/工具宏（如 `KT_NORETURN`、`KT_STATIC_ASSERT`、
-  `KT_ARRAY_SIZE`）使用 `KT_` 前缀。
-- 宿主侧的 `include/cpu.h`、`include/latency.h`、`include/panic.h`、
-  `include/trap.h`、`include/lapic.h` 等，以及 `arch/`/`port/` 中的宿主导出，
-  保持宿主命名空间；它们不属于可移植模块的公共 API。
+`include/kt/config.h` 给出默认值；宿主可在包含任何 kt 头之前用 `-D` 或生成配置头
+覆盖：
+
+| 宏 | 默认 | 含义 |
+|---|---:|---|
+| `KT_CONFIG_SMP_CPUS` | 1 | 参与的 CPU 数，必须不超过 `KT_CONFIG_MAX_CPUS` |
+| `KT_CONFIG_MAX_CPUS` | 8 | 每 CPU 数组的编译期上限；`KT_MAX_CPUS` 是其兼容别名 |
+| `KT_CONFIG_MAX_TASKS` | 16 | 普通任务池槽位数（boot/AP idle 不占用） |
+| `KT_CONFIG_TASK_STACK_SIZE` | 16384 | 普通任务内核栈字节数，必须为 16 的倍数 |
+| `KT_CONFIG_ENABLE_LOG` | 1 | 为 0 时不要求宿主实现 `kt_host_log()` |
+| `KT_CONFIG_ENABLE_LATENCY` | 1 | 为 0 时不要求实现 `kt_host_latency_*()` |
+
+默认配置是单 CPU、静态任务池、开启日志和延迟观测的学习配置。想要最小依赖的
+宿主可以关闭后两个选项；`kt_host_panic()` 和 port 函数始终必需。
+
+## 宿主服务
+
+核心通过 `include/kt/host.h` 访问宿主服务，不再直接包含宿主的全局头文件。
+
+必需：
+
+```c
+KT_NORETURN void kt_host_panic(const char *fmt, ...);
+```
+
+`KT_CONFIG_ENABLE_LOG` 打开时：
+
+```c
+void kt_host_log(const char *fmt, ...);
+```
+
+`KT_CONFIG_ENABLE_LATENCY` 打开时：
+
+```c
+void kt_host_latency_mark_wake(struct kt_task *task);
+void kt_host_latency_mark_run(struct kt_task *task, uint64_t now_ns);
+void kt_host_latency_switch(void);
+void kt_host_latency_tick(uint64_t now_ns);
+void kt_host_latency_timer_irq(uint64_t latency_ns);
+```
+
+宿主可以用自己的 console/panic/延迟统计实现这些函数；参考 x86_64 宿主的实现
+位于 `lib/panic.c`、`driver/console.c` 和 `driver/latency.c`。
 
 ## Port API
 
-宿主需要实现 [include/kt/kernel_port.h](../include/kt/kernel_port.h) 中的全部函数：
+调度器 port（`include/kt/kernel_port.h`）：
 
 | 接口 | 语义 |
 |---|---|
-| `kt_port_irq_save/restore` | 保存并关闭本地中断，或恢复之前保存的标志。返回值的具体含义由 port 定义。 |
-| `kt_port_irq_enable/enabled/flags_enabled` | 开启/查询本地中断；`flags_enabled` 检查 `kt_port_irq_save()` 保存的标志。 |
-| `kt_port_cpu_relax` | 自旋等待提示；可以是空操作或编译器屏障。 |
-| `kt_port_this_cpu` | 返回当前 CPU 的 `struct kt_cpu *`；必须在任何调度器使用前完成每 CPU 存储绑定。 |
-| `kt_port_in_irq_context` | 当前是否在异常/中断分发上下文；必须可从调度器关中断路径安全调用。 |
+| `kt_port_irq_save/restore` | 保存并关闭本地中断，或恢复之前保存的标志。 |
+| `kt_port_irq_enable/enabled/flags_enabled` | 开启/查询本地中断；`flags_enabled` 检查保存的标志。 |
+| `kt_port_cpu_relax` | 自旋等待提示；可以是空操作。 |
+| `kt_port_this_cpu` | 返回当前 CPU 的 `struct kt_cpu *`；须在任何调度器使用前完成每 CPU 存储绑定。 |
+| `kt_port_in_irq_context` | 当前是否处于异常/中断分发上下文；须可从调度器关中断路径安全调用。 |
 | `kt_port_context_switch` | 保存 `prev` 的机器上下文并恢复 `next`；调用时本地中断已关闭。 |
 | `kt_port_task_init_context` | 为新任务构造初始机器上下文；第一次切换到该任务时必须进入 `kt_task_bootstrap(task)`。 |
-| `kt_port_send_resched_ipi` | 向逻辑 CPU `cpu_index` 发送 reschedule IPI；目标 CPU 的 IPI 处理必须使模块观察到 `need_resched`。 |
-| `kt_port_boot_stack_bounds` | 返回 BSP 启动任务使用的栈低/高地址，供 `kt_task_init_boot()` 初始化。 |
+| `kt_port_send_resched_ipi` | 向逻辑 CPU `cpu_index` 发送 reschedule IPI；目标 CPU 的处理必须让模块观察到 `need_resched`。 |
+| `kt_port_boot_stack_bounds` | 返回 BSP 启动任务使用的栈低/高地址。 |
+
+时间 port（`include/kt/time_port.h`）：
+
+| 接口 | 语义 |
+|---|---|
+| `kt_port_time_init_bsp` | BSP 探测/标定高精度计数器并设置时钟源。 |
+| `kt_port_time_highres_available` | 高精度计数器是否可用。 |
+| `kt_port_time_now_counter` / `kt_port_time_counter_frequency` | 读取原始计数器和已标定频率。 |
+| `kt_port_time_source` | 返回时钟源名称，仅用于诊断。 |
+| `kt_port_time_oneshot_supported` | 是否支持 one-shot 定时器能力。 |
+| `kt_port_timer_init_bsp` | 仅 BSP 调用一次，按需标定/初始化周期定时器硬件。 |
+| `kt_port_timer_start_oneshot` / `kt_port_timer_start_periodic` | 启动当前 CPU 的 one-shot 或周期硬件定时器。 |
+| `kt_port_timer_arm_ns` | 把当前 CPU 的 one-shot 定时器编程到绝对纳秒 deadline。 |
+| `kt_port_timer_handle_interrupt` | 定时器中断入口：硬件 EOI + 调用时间模块的 tick/hrtimer 逻辑；IF=0，绝不调度。 |
 
 `kt_port_context_switch()` 的上下文格式由 port 定义；参考 x86_64 port 使用
 `task.sp` 保存 RSP，并要求 `offsetof(struct kt_task, sp) == 0`。共享调度器只依赖
-port 在切换边界上的原子性和状态约束，不包含上下文切换汇编。
-
-时间模块还需要实现 [include/kt/time_port.h](../include/kt/time_port.h)：
-
-| 接口 | 语义 |
-|---|---|
-| `kt_port_time_init_bsp` | BSP 探测/标定硬件时钟并设置时钟源。 |
-| `kt_port_time_highres_available` / `kt_port_time_now_tsc` / `kt_port_time_tsc_frequency` / `kt_port_time_source` | 查询高精度时钟能力、原始计数器、已标定频率和时钟源。 |
-| `kt_port_time_tsc_deadline_supported` | 是否支持 TSC-deadline one-shot（时间模块的能力判断，不直接访问硬件）。 |
-| `kt_port_timer_init_bsp` | 按需标定周期定时器硬件；仅 BSP 调用一次。 |
-| `kt_port_timer_start_oneshot` / `kt_port_timer_start_periodic` | 启动本 CPU 的 one-shot 或周期硬件定时器。 |
-| `kt_port_timer_arm_ns` | 把本 CPU 的 one-shot 定时器编程到绝对纳秒 deadline。 |
-| `kt_port_timer_handle_interrupt` | 定时器中断入口：执行硬件 EOI 并调用时间模块的 tick/hrtimer 逻辑。 |
+port 在切换边界上的原子性和状态约束。
 
 ## 宿主必须交付的事件
 
-宿主通过下列入口与运行时交互；运行时字段不再由宿主直接写：
+- **CPU 身份**：在设置每 CPU 寻址之前调用 `kt_sched_cpu_bind(cpu_index)`；把
+  `kt_port_this_cpu()` 指向返回的 `struct kt_cpu`。CPU 可参与调度时调用
+  `kt_sched_cpu_set_online(cpu_index, true)`。
+- **时间基线**：BSP 调用 `kt_time_init_bsp()`；每个 CPU 在调度器和 idle 任务就绪后
+  调用 `kt_timer_start()`。时间端口的 BSP 初始化必须在启动 AP 前完成。
+- **BSP 启动序列**：
+  `kt_task_init_boot()` → `kt_sched_init(&kt_task_boot)` →
+  `kt_sched_cpu_set_online(0, true)` → `kt_timer_start()` → 创建/入队任务 →
+  `kt_sched_schedule()` → 宿主 idle loop。
+- **AP 启动序列**：
+  `kt_task_init_ap_idle(cpu, low, high)` → `kt_sched_init(idle)` → `kt_timer_start()`
+  → `kt_sched_cpu_set_online(cpu, true)` → 宿主 idle loop。
+- **定时器中断**：架构 trap 分派器把定时器向量交给
+  `kt_port_timer_handle_interrupt()`；时间模块负责 tick 计数、超时、hrtimer 到期和
+  `kt_sched_tick_event()`，宿主不再直接调用调度器 tick 记账入口。
+- **trap 返回**：用 `kt_preemptible()` 检查抢占条件，用 `kt_sched_need_resched()`
+  查询当前 CPU 的请求，必要时调用 `kt_sched_schedule()`。
+- **reschedule IPI**：handler 调用 `kt_sched_request_resched()`，返回路径再调度。
+- **idle**：调用 `kt_sched_balance_idle()`，需要时调用 `kt_sched_schedule()`。
+- **新任务第一次运行**：port 初始上下文进入 `kt_task_bootstrap()`。
 
-- CPU 身份：设置每 CPU 寻址之前调用 `kt_sched_cpu_bind(cpu_index)`；CPU 可参与调度
-  时调用 `kt_sched_cpu_set_online(cpu_index, true)`。
-- 时间基线：BSP 在 LAPIC 初始化之后调用一次 `kt_time_init_bsp()`；每个 CPU 在进入
-  正常调度/中断前调用 `kt_timer_start()`，由时间模块初始化该 CPU 的 tick/hrtimer
-  状态并启动硬件定时器。
-- BSP：`kt_task_init_boot()` → `kt_sched_init(&kt_task_boot)` → `kt_timer_start()` → idle。
-- AP：`kt_task_init_ap_idle(cpu, low, high)` → `kt_sched_init(idle)` → `kt_timer_start()`。
-- 定时器中断：架构 trap 分派器把定时器向量交给
-  `kt_port_timer_handle_interrupt()`；时间模块负责 tick 计数、tick 超时、hrtimer
-  到期和调度侧的 tick 事件（`kt_sched_tick_event()`），宿主不再直接调用调度器
-  tick 记账入口。
-- trap 返回：用 `kt_preemptible()` 检查抢占条件，用 `kt_sched_need_resched()` 查询
-  当前 CPU 的请求，并在需要时调用 `kt_sched_schedule()`。
-- reschedule IPI：handler 调用 `kt_sched_request_resched()`，返回路径再调度。
-- idle：调用 `kt_sched_balance_idle()`，需要时调用 `kt_sched_schedule()`。
-- 新任务第一次运行：port 初始上下文进入 `kt_task_bootstrap()`。
+## 任务存储与执行域扩展
 
-核心还会直接使用这些独立服务：
+默认任务存储是模块内的静态数组，容量由 `KT_CONFIG_MAX_TASKS` 和
+`KT_CONFIG_TASK_STACK_SIZE` 决定。宿主需要控制内存时，必须在每 CPU 存储已
+绑定之后、`kt_task_init_boot()` 之前调用：
 
-- 观测：`latency_mark_run()`、`latency_mark_wake()`、`latency_switch()`；
-  实现位于宿主侧 `driver/latency.c`。
-- 故障：`panic()`。
-- 模块在 `kernel/kernel_cpu.c` 中拥有 `kt_cpus[KT_MAX_CPUS]` 数组；宿主在 CPU
-  启动时调用 `kt_sched_cpu_bind()` 绑定身份，再让 `kt_port_this_cpu()` 返回对应实例；
-  online 状态通过 `kt_sched_cpu_set_online()` 发布。
+```c
+struct kt_task_storage storage = {
+    .tasks = tasks,
+    .kthread_exts = kthread_exts,
+    .stacks = stacks,
+    .task_count = count,
+    .stack_size = stack_size,
+};
+bool ok = kt_task_storage_configure(&storage);
+```
 
-时间模块在 `time/` 中拥有自己的每 CPU 状态：tick 计数、one-shot 虚拟定时器和
-hrtimer 队列；调度器的 `struct kt_cpu` 只保留任务/队列/抢占状态。时间模块和调度器
-通过 `kt_sched_tick_event()`、`kt_sched_wake_locked()`、`kt_sched_request_resched()` 等
-模块入口协作。
+模块不分配、不释放这些数组；调用后 runtime 一直使用它们。`tasks` 按
+`struct kt_task` 对齐，`kthread_exts` 按 `struct kt_kthread_ext` 对齐，`stacks`
+必须 16 字节对齐，栈大小必须是 16 的倍数。`boot` 任务和 AP idle 任务有独立存储，
+不使用这个池。
+
+普通 kernel-thread 任务使用 `kt_task_create_*()`。执行域层可以创建自己的
+`struct kt_task_ext`，并通过：
+
+```c
+struct kt_task *kt_task_create_with_ext(void (*entry)(void *), void *arg,
+                                        const struct kt_task_attr *attr,
+                                        struct kt_task_ext *ext,
+                                        const char *name);
+```
+
+把执行域挂到任务上。模块不会复制或释放 ext 存储；任务被 `kt_task_join()` 回收时，
+在任务池锁之外调用 `ext->ops->release()`。用户线程、vCPU 等域应保持调度器与
+域状态分离；trap/syscall/VM-exit 分派留在可选扩展层或宿主，不要把用户/guest
+状态塞进 `struct kt_task`。
 
 ## 已知边界与后续工作
 
-- 运行时 `struct kt_cpu` 只保留调度状态和 `self`/`cpu_index`/`online`/
-  `need_resched`；前两者由 `kt_sched_cpu_bind()` 维护，online/need_resched 由
-  `kt_sched_cpu_set_online()`/`kt_sched_request_resched()` 维护。`timer_ticks` 和
-  `hrtimerq` 已移到时间模块，宿主集成路径不再直接写运行时字段。
-- 任务/栈/扩展本阶段继续使用 `task.c` 内的静态池；动态分配后端暂缓，后续再做
-  可插拔内存接口。
-- 公共符号已经统一使用 `kt_`/`KT_` 命名空间，公共头位于 `include/kt/`；
-  后续只需在打包时确定版本和目录安装规则。
-- trap/VM-exit 分派钩子、user thread/vCPU owner 对象和地址空间/FPU 状态尚未
-  实现；`kt_task_ext` 目前只有 kernel-thread 域有实际行为。
-- 当前测试仍通过完整 task-lab x86_64 集成运行；移植新架构时应增加对应 port
-  的 IRQ/上下文切换/定时器测试。
+- 任务/栈/ext 默认是静态池；外部存储通过 `kt_task_storage_configure()` 提供，
+  但模块仍不提供动态分配器或自动扩容。
+- `kt_uthread_ext` / `kt_vcpu_ext` 是执行域骨架；用户态 trap/syscall、vCPU
+  VM-exit、地址空间、FPU/SIMD 上下文和 process/VM owner 对象尚未实现。
+- `kt_sched_class` 接口目前是核心内扩展点；公共调度类注册/选择机制尚未提供。
+- 物理 CPU 数量由 `KT_CONFIG_SMP_CPUS` 编译期决定；CPU 热插拔和运行时 CPU
+  数量管理尚未提供。
+- 当前测试通过完整 task-lab x86_64 集成运行；新架构 port 需要自己的 IRQ、
+  上下文切换和定时器验收。
+
+历史阶段记录保留在 `docs/stage-logs/` 与 `docs/adr/`，其中的文件路径和旧 API
+名称是当时的快照。

@@ -1,7 +1,7 @@
 #include "kt/sched_class.h"
+#include "kt/host.h"
 
 #include "kt/kernel_cpu.h"
-#include "panic.h"
 #include "kt/task.h"
 
 /*
@@ -12,20 +12,20 @@ static void idle_enqueue(struct kt_cpu *cpu, struct kt_task *task)
 {
     (void)cpu;
     (void)task;
-    panic("idle_enqueue: idle class cannot be queued");
+    kt_host_panic("idle_enqueue: idle class cannot be queued");
 }
 
 static void idle_dequeue(struct kt_cpu *cpu, struct kt_task *task)
 {
     (void)cpu;
     (void)task;
-    panic("idle_dequeue: idle class cannot be dequeued");
+    kt_host_panic("idle_dequeue: idle class cannot be dequeued");
 }
 
 static struct kt_task *idle_pick_next(struct kt_cpu *cpu)
 {
     if (cpu == NULL || cpu->idle_task == NULL)
-        panic("idle_pick_next: no idle task");
+        kt_host_panic("idle_pick_next: no idle task");
     return cpu->idle_task;
 }
 

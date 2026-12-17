@@ -1,12 +1,10 @@
 #include "kt/timer.h"
+#include "kt/host.h"
 
 #include "kt/atomic.h"
-#include "console.h"
 #include "kt/hrtimer.h"
 #include "kt/kernel_cpu.h"
 #include "kt/kernel_port.h"
-#include "latency.h"
-#include "panic.h"
 #include "kt/sched.h"
 #include "kt/time.h"
 #include "time_internal.h"
@@ -21,7 +19,7 @@ uint32_t kt_timer_ticks_current(void)
 uint32_t kt_timer_ticks_of(uint32_t cpu_index)
 {
     if (cpu_index >= KT_MAX_CPUS)
-        panic("timer_ticks_of: invalid cpu %u", cpu_index);
+        kt_host_panic("timer_ticks_of: invalid cpu %u", cpu_index);
     return kt_atomic_load_acquire_u32(&time_cpu_of(cpu_index)->timer_ticks);
 }
 
@@ -40,9 +38,9 @@ void kt_timer_start(void)
     bool oneshot;
 
     if (cpu->current == NULL || cpu->idle_task == NULL)
-        panic("timer_start: scheduler is not initialized");
+        kt_host_panic("timer_start: scheduler is not initialized");
     if (kt_port_irq_enabled())
-        panic("timer_start: interrupts must be disabled");
+        kt_host_panic("timer_start: interrupts must be disabled");
 
     oneshot = kt_hrtimer_available();
     kt_atomic_store_release_u32(&tc->timer_ticks, 0U);
@@ -61,8 +59,8 @@ void kt_timer_start(void)
     }
 
     if (cpu->cpu_index == 0U) {
-        console_printf("timer: mode=%s\n",
-                       oneshot ? "tsc-deadline" : "periodic");
+        kt_host_log("timer: mode=%s\n",
+                       oneshot ? "one-shot" : "periodic");
     }
 }
 
@@ -131,7 +129,7 @@ void kt_timer_interrupt(void)
         }
 
         kt_atomic_fetch_add_u32(&tc->timer_ticks, 1U);
-        latency_tick(isr_now_ns);
+        kt_host_latency_tick(isr_now_ns);
         kt_sched_tick_event(); /* tick/timeout/调度类记账；不调度 */
     }
 

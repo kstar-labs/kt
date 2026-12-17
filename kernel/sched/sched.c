@@ -1,12 +1,11 @@
 #include "kt/sched.h"
+#include "kt/host.h"
 #include "sched_internal.h"
 
 #include "kt/atomic.h"
 #include "kt/hrtimer.h"
 #include "kt/kernel_cpu.h"
 #include "kt/kernel_port.h"
-#include "latency.h"
-#include "panic.h"
 #include "kt/sched_class.h"
 #include "kt/spinlock.h"
 #include "kt/task.h"
@@ -23,41 +22,41 @@ static const struct kt_sched_class *const sched_classes[] = {
 void kt_sched_class_enqueue_locked(struct kt_cpu *cpu, struct kt_task *task)
 {
     if (cpu == NULL || task == NULL)
-        panic("sched_class_enqueue: null cpu/task");
+        kt_host_panic("sched_class_enqueue: null cpu/task");
     if (task->sched.class == NULL)
-        panic("sched_class_enqueue: task %u has no class", task->id);
+        kt_host_panic("sched_class_enqueue: task %u has no class", task->id);
     if (task->cpu.affinity != cpu->cpu_index)
-        panic("sched_class_enqueue: task %u affinity %u, cpu %u", task->id, task->cpu.affinity, cpu->cpu_index);
+        kt_host_panic("sched_class_enqueue: task %u affinity %u, cpu %u", task->id, task->cpu.affinity, cpu->cpu_index);
     if (task == cpu->idle_task)
-        panic("sched_class_enqueue: idle task");
+        kt_host_panic("sched_class_enqueue: idle task");
     if (task->sched.on_rq)
-        panic("sched_class_enqueue: task %u is already on a run queue", task->id);
+        kt_host_panic("sched_class_enqueue: task %u is already on a run queue", task->id);
     if (task->state != KT_TASK_STATE_READY)
-        panic("sched_class_enqueue: task %u is not READY", task->id);
+        kt_host_panic("sched_class_enqueue: task %u is not READY", task->id);
 
     task->sched.class->enqueue(cpu, task);
     if (!task->sched.on_rq)
-        panic("sched_class_enqueue: class '%s' did not queue task %u", task->sched.class->name, task->id);
+        kt_host_panic("sched_class_enqueue: class '%s' did not queue task %u", task->sched.class->name, task->id);
 }
 
 void kt_sched_class_dequeue_locked(struct kt_cpu *cpu, struct kt_task *task)
 {
     if (cpu == NULL || task == NULL)
-        panic("sched_class_dequeue: null cpu/task");
+        kt_host_panic("sched_class_dequeue: null cpu/task");
     if (task->sched.class == NULL)
-        panic("sched_class_dequeue: task %u has no class", task->id);
+        kt_host_panic("sched_class_dequeue: task %u has no class", task->id);
     if (!task->sched.on_rq)
-        panic("sched_class_dequeue: task %u is not queued", task->id);
+        kt_host_panic("sched_class_dequeue: task %u is not queued", task->id);
 
     task->sched.class->dequeue(cpu, task);
     if (task->sched.on_rq)
-        panic("sched_class_dequeue: class '%s' did not dequeue task %u", task->sched.class->name, task->id);
+        kt_host_panic("sched_class_dequeue: class '%s' did not dequeue task %u", task->sched.class->name, task->id);
 }
 
 void kt_sched_lock_cpu_pair(struct kt_cpu *a, struct kt_cpu *b, struct sched_cpu_pair_lock *lock)
 {
     if (a == NULL || b == NULL)
-        panic("sched_lock_cpu_pair: null cpu");
+        kt_host_panic("sched_lock_cpu_pair: null cpu");
 
     if (a == b) {
         lock->first = a;
@@ -119,7 +118,7 @@ static struct kt_task *sched_pick_next_locked(struct kt_cpu *cpu)
         if (task != NULL)
             return task;
     }
-    panic("sched_pick_next: no scheduler class returned a task");
+    kt_host_panic("sched_pick_next: no scheduler class returned a task");
     return NULL;
 }
 
@@ -178,7 +177,7 @@ static void sched_detach_sleep_locked(struct kt_cpu *cpu, struct kt_task *task)
     if (!task->wait.timed)
         return;
     if (!kt_list_contains(&cpu->sleepq, &task->links.sleep))
-        panic("sched: task %u timeout not in cpu %u sleepq", task->id, cpu->cpu_index);
+        kt_host_panic("sched: task %u timeout not in cpu %u sleepq", task->id, cpu->cpu_index);
 
     kt_list_delete(&cpu->sleepq, &task->links.sleep);
     task->wait.timed = false;
@@ -190,20 +189,20 @@ void kt_sched_init(struct kt_task *idle_task)
     struct kt_cpu *cpu = kt_port_this_cpu();
 
     if (kt_port_irq_enabled())
-        panic("sched_init: interrupts must be disabled");
+        kt_host_panic("sched_init: interrupts must be disabled");
     if (idle_task == NULL)
-        panic("sched_init: null idle task");
+        kt_host_panic("sched_init: null idle task");
     if (cpu->current != NULL || cpu->idle_task != NULL)
-        panic("sched_init: scheduler already initialized on cpu %u", cpu->cpu_index);
+        kt_host_panic("sched_init: scheduler already initialized on cpu %u", cpu->cpu_index);
     if (idle_task->state != KT_TASK_STATE_RUNNING)
-        panic("sched_init: idle task %u is not RUNNING", idle_task->id);
+        kt_host_panic("sched_init: idle task %u is not RUNNING", idle_task->id);
     if (idle_task->cpu.affinity != cpu->cpu_index)
-        panic("sched_init: idle task affinity %u != cpu %u", idle_task->cpu.affinity, cpu->cpu_index);
+        kt_host_panic("sched_init: idle task affinity %u != cpu %u", idle_task->cpu.affinity, cpu->cpu_index);
     if (idle_task->sched.class != &kt_sched_class_idle)
-        panic("sched_init: idle task %u is not in the idle class", idle_task->id);
+        kt_host_panic("sched_init: idle task %u is not in the idle class", idle_task->id);
 
     if (cpu->finish_task != NULL || cpu->next_task != NULL)
-        panic("sched_init: stale switch state on cpu %u", cpu->cpu_index);
+        kt_host_panic("sched_init: stale switch state on cpu %u", cpu->cpu_index);
 
     kt_spinlock_init(&cpu->rq_lock);
     kt_list_init(&cpu->runq);
@@ -244,7 +243,7 @@ void kt_sched_finish_switch(void)
     flags = kt_port_irq_save();
     kt_spin_lock(&cpu->rq_lock);
     if (cpu->finish_task != prev || !prev->cpu.switching_out || prev->cpu.affinity != cpu->cpu_index)
-        panic("sched_finish_switch: corrupt switch state on cpu %u", cpu->cpu_index);
+        kt_host_panic("sched_finish_switch: corrupt switch state on cpu %u", cpu->cpu_index);
     dead = prev->state == KT_TASK_STATE_DEAD;
     prev->cpu.switching_out = false;
     cpu->finish_task = NULL;
@@ -272,15 +271,15 @@ void kt_sched_enqueue(struct kt_task *task)
     bool local_preempt = false;
 
     if (task == NULL)
-        panic("sched_enqueue: null task");
+        kt_host_panic("sched_enqueue: null task");
     if (task->cpu.affinity >= KT_CONFIG_SMP_CPUS)
-        panic("sched_enqueue: task %u invalid affinity %u", task->id, task->cpu.affinity);
+        kt_host_panic("sched_enqueue: task %u invalid affinity %u", task->id, task->cpu.affinity);
     if (task->cpu.on_cpu)
-        panic("sched_enqueue: task %u is still on_cpu", task->id);
+        kt_host_panic("sched_enqueue: task %u is still on_cpu", task->id);
     if (task->state != KT_TASK_STATE_READY)
-        panic("sched_enqueue: task %u is not READY", task->id);
+        kt_host_panic("sched_enqueue: task %u is not READY", task->id);
     if (task->sched.on_rq)
-        panic("sched_enqueue: task %u is already queued", task->id);
+        kt_host_panic("sched_enqueue: task %u is already queued", task->id);
 
     /*
      * 处于 READY 但尚未入队的任务，可能被并发的 kt_task_set_affinity()/
@@ -291,23 +290,23 @@ void kt_sched_enqueue(struct kt_task *task)
     for (;;) {
         source_cpu = task->cpu.affinity;
         if (source_cpu >= KT_CONFIG_SMP_CPUS)
-            panic("sched_enqueue: task %u invalid affinity %u", task->id, source_cpu);
+            kt_host_panic("sched_enqueue: task %u invalid affinity %u", task->id, source_cpu);
         source = &kt_cpus[source_cpu];
         if (source->idle_task == NULL)
-            panic("sched_enqueue: source cpu %u scheduler not initialized", source_cpu);
+            kt_host_panic("sched_enqueue: source cpu %u scheduler not initialized", source_cpu);
         if (!source->online)
-            panic("sched_enqueue: source cpu %u is offline", source_cpu);
+            kt_host_panic("sched_enqueue: source cpu %u is offline", source_cpu);
 
         target_cpu = task->cpu.pinned ? source_cpu : kt_sched_choose_cpu_unpinned();
         if (kt_task_sched_is_rt(task))
             target_cpu = task->cpu.affinity;
         if (target_cpu >= KT_CONFIG_SMP_CPUS)
-            panic("sched_enqueue: invalid target cpu %u", target_cpu);
+            kt_host_panic("sched_enqueue: invalid target cpu %u", target_cpu);
         target = &kt_cpus[target_cpu];
         if (target->idle_task == NULL)
-            panic("sched_enqueue: cpu %u scheduler not initialized", target->cpu_index);
+            kt_host_panic("sched_enqueue: cpu %u scheduler not initialized", target->cpu_index);
         if (!target->online)
-            panic("sched_enqueue: cpu %u is offline", target->cpu_index);
+            kt_host_panic("sched_enqueue: cpu %u is offline", target->cpu_index);
 
         kt_sched_lock_cpu_pair(source, target, &pair);
 
@@ -316,18 +315,18 @@ void kt_sched_enqueue(struct kt_task *task)
             continue;
         }
         if (task->cpu.on_cpu)
-            panic("sched_enqueue: task %u is still on_cpu", task->id);
+            kt_host_panic("sched_enqueue: task %u is still on_cpu", task->id);
         if (task->state != KT_TASK_STATE_READY)
-            panic("sched_enqueue: task %u is not READY", task->id);
+            kt_host_panic("sched_enqueue: task %u is not READY", task->id);
         if (task->sched.on_rq)
-            panic("sched_enqueue: task %u is already queued", task->id);
+            kt_host_panic("sched_enqueue: task %u is already queued", task->id);
 
         if ((task->cpu.pinned || kt_task_sched_is_rt(task)) && task->cpu.affinity != target_cpu) {
             kt_sched_unlock_cpu_pair(&pair);
             continue;
         }
         if (task == target->current)
-            panic("sched_enqueue: cannot queue current task %u", task->id);
+            kt_host_panic("sched_enqueue: cannot queue current task %u", task->id);
 
         task->cpu.affinity = target_cpu;
         kt_sched_class_enqueue_locked(target, task);
@@ -349,9 +348,9 @@ bool kt_sched_wake_locked(struct kt_cpu *cpu, struct kt_task *task)
     bool newly_woken = true;
 
     if (cpu == NULL || task == NULL)
-        panic("sched_wake_locked: null cpu/task");
+        kt_host_panic("sched_wake_locked: null cpu/task");
     if (task->cpu.affinity != cpu->cpu_index)
-        panic("sched_wake_locked: task %u affinity mismatch", task->id);
+        kt_host_panic("sched_wake_locked: task %u affinity mismatch", task->id);
     if (task->state != KT_TASK_STATE_BLOCKED)
         return false;
 
@@ -360,14 +359,14 @@ bool kt_sched_wake_locked(struct kt_cpu *cpu, struct kt_task *task)
 
     if (task->cpu.on_cpu) {
         if (task != cpu->current)
-            panic("sched_wake_locked: on_cpu task %u is not current", task->id);
+            kt_host_panic("sched_wake_locked: on_cpu task %u is not current", task->id);
         if (task->cpu.wake_pending)
             newly_woken = false;
         task->cpu.wake_pending = true;
     } else {
         task->cpu.wake_pending = false;
         task->state = KT_TASK_STATE_READY;
-        latency_mark_wake(task);
+        kt_host_latency_mark_wake(task);
         kt_sched_class_enqueue_locked(cpu, task);
     }
     kt_atomic_store_release_u32(&cpu->need_resched, 1U);
@@ -386,9 +385,9 @@ bool kt_sched_unblock(struct kt_task *task)
     bool local_preempt = false;
 
     if (task == NULL)
-        panic("sched_unblock: null task");
+        kt_host_panic("sched_unblock: null task");
     if (task->cpu.affinity >= KT_CONFIG_SMP_CPUS)
-        panic("sched_unblock: task %u invalid affinity %u", task->id, task->cpu.affinity);
+        kt_host_panic("sched_unblock: task %u invalid affinity %u", task->id, task->cpu.affinity);
 
     /*
      * 调用方已经从等待结构中移除了该等待者。如果在选择唤醒目标期间，
@@ -398,24 +397,24 @@ bool kt_sched_unblock(struct kt_task *task)
     for (;;) {
         source_cpu = task->cpu.affinity;
         if (source_cpu >= KT_CONFIG_SMP_CPUS)
-            panic("sched_unblock: task %u invalid affinity %u", task->id, source_cpu);
+            kt_host_panic("sched_unblock: task %u invalid affinity %u", task->id, source_cpu);
         source = &kt_cpus[source_cpu];
         if (source->idle_task == NULL)
-            panic("sched_unblock: cpu %u scheduler not initialized", source->cpu_index);
+            kt_host_panic("sched_unblock: cpu %u scheduler not initialized", source->cpu_index);
         if (!source->online)
-            panic("sched_unblock: cpu %u is offline", source->cpu_index);
+            kt_host_panic("sched_unblock: cpu %u is offline", source->cpu_index);
 
         target_cpu = source_cpu;
         if (!task->cpu.pinned && !kt_task_sched_is_rt(task) && task->state == KT_TASK_STATE_BLOCKED && !task->cpu.on_cpu &&
             !task->cpu.switching_out && task->timing.hrtimer_deadline_ns == 0U)
             target_cpu = kt_sched_choose_cpu_unpinned();
         if (target_cpu >= KT_CONFIG_SMP_CPUS)
-            panic("sched_unblock: invalid target cpu %u", target_cpu);
+            kt_host_panic("sched_unblock: invalid target cpu %u", target_cpu);
         target = &kt_cpus[target_cpu];
         if (target->idle_task == NULL)
-            panic("sched_unblock: cpu %u scheduler not initialized", target->cpu_index);
+            kt_host_panic("sched_unblock: cpu %u scheduler not initialized", target->cpu_index);
         if (!target->online)
-            panic("sched_unblock: cpu %u is offline", target->cpu_index);
+            kt_host_panic("sched_unblock: cpu %u is offline", target->cpu_index);
 
         kt_sched_lock_cpu_pair(source, target, &pair);
         if (task->cpu.affinity != source_cpu) {
@@ -447,7 +446,7 @@ bool kt_sched_unblock(struct kt_task *task)
         task->cpu.affinity = target_cpu;
         woke = kt_sched_wake_locked(target, task);
         if (!woke)
-            panic("sched_unblock: target wake failed for task %u", task->id);
+            kt_host_panic("sched_unblock: target wake failed for task %u", task->id);
     }
 
     if (woke) {
@@ -482,11 +481,11 @@ void kt_sched_set_pi_boost(struct kt_task *task, uint8_t priority)
     uint8_t new_prio;
 
     if (task == NULL)
-        panic("sched_set_pi_boost: null task");
+        kt_host_panic("sched_set_pi_boost: null task");
     if (priority > KT_SCHED_RT_PRIO_MAX)
-        panic("sched_set_pi_boost: invalid priority %u", priority);
+        kt_host_panic("sched_set_pi_boost: invalid priority %u", priority);
     if (task->sched.class == &kt_sched_class_idle)
-        panic("sched_set_pi_boost: idle task %u", task->id);
+        kt_host_panic("sched_set_pi_boost: idle task %u", task->id);
     if (task->pi.priority == priority)
         return;
 
@@ -495,8 +494,8 @@ void kt_sched_set_pi_boost(struct kt_task *task, uint8_t priority)
         uint32_t cpu_index = task->cpu.affinity;
 
         if (cpu_index >= KT_CONFIG_SMP_CPUS)
-            panic("sched_set_pi_boost: task %u invalid cpu %u", task->id, cpu_index);
-        panic("sched_set_pi_boost: cpu %u is not ready", cpu_index);
+            kt_host_panic("sched_set_pi_boost: task %u invalid cpu %u", task->id, cpu_index);
+        kt_host_panic("sched_set_pi_boost: cpu %u is not ready", cpu_index);
     }
 
     old_class = task->sched.class;
@@ -598,9 +597,9 @@ bool kt_task_set_weight(struct kt_task *task, uint32_t weight)
     uint64_t flags;
 
     if (task == NULL)
-        panic("task_set_weight: null task");
+        kt_host_panic("task_set_weight: null task");
     if (weight < KT_SCHED_WEIGHT_MIN || weight > KT_SCHED_WEIGHT_MAX)
-        panic("task_set_weight: invalid weight %u", weight);
+        kt_host_panic("task_set_weight: invalid weight %u", weight);
     if (task->state == KT_TASK_STATE_DEAD || task->state == KT_TASK_STATE_NEW)
         return false;
     if (task->sched.class != &kt_sched_class_fair)
@@ -641,32 +640,32 @@ void kt_sched_schedule(void)
     struct kt_task *next;
 
     if (kt_port_in_irq_context())
-        panic("sched_schedule: called from IRQ context");
+        kt_host_panic("sched_schedule: called from IRQ context");
     if (cpu->current == NULL || cpu->idle_task == NULL)
-        panic("sched_schedule: scheduler not initialized");
+        kt_host_panic("sched_schedule: scheduler not initialized");
     if (cpu->current->preempt_count != 0U)
-        panic("sched_schedule: task %u has preempt_count=%u", cpu->current->id, cpu->current->preempt_count);
+        kt_host_panic("sched_schedule: task %u has preempt_count=%u", cpu->current->id, cpu->current->preempt_count);
 
     kt_spin_lock(&cpu->rq_lock);
     if (cpu->finish_task != NULL)
-        panic("sched_schedule: previous switch not finished");
+        kt_host_panic("sched_schedule: previous switch not finished");
     kt_atomic_store_release_u32(&cpu->need_resched, 0U);
 
     prev = cpu->current;
     if (prev->cpu.switching_out)
-        panic("sched_schedule: current task %u is switching out", prev->id);
+        kt_host_panic("sched_schedule: current task %u is switching out", prev->id);
     if (!prev->cpu.on_cpu)
-        panic("sched_schedule: current task %u is not on_cpu", prev->id);
+        kt_host_panic("sched_schedule: current task %u is not on_cpu", prev->id);
     if (prev->cpu.affinity != cpu->cpu_index)
-        panic("sched_schedule: current task %u affinity %u, cpu %u", prev->id, prev->cpu.affinity, cpu->cpu_index);
+        kt_host_panic("sched_schedule: current task %u affinity %u, cpu %u", prev->id, prev->cpu.affinity, cpu->cpu_index);
     if (prev->sched.on_rq)
-        panic("sched_schedule: current task %u is on a run queue", prev->id);
+        kt_host_panic("sched_schedule: current task %u is on a run queue", prev->id);
 
     if (prev->state == KT_TASK_STATE_RUNNING) {
         bool yield = prev->sched.yield_requested;
 
         if (prev->cpu.wake_pending)
-            panic("sched_schedule: RUNNING task %u has wake_pending", prev->id);
+            kt_host_panic("sched_schedule: RUNNING task %u has wake_pending", prev->id);
         prev->sched.yield_requested = false;
         prev->sched.rt_requeue_head = false;
         if (prev != cpu->idle_task) {
@@ -704,13 +703,13 @@ void kt_sched_schedule(void)
         prev->sched.yield_requested = false;
         prev->sched.rt_requeue_head = false;
     } else {
-        panic("sched_schedule: current task %u in state %u", prev->id, (uint32_t)prev->state);
+        kt_host_panic("sched_schedule: current task %u in state %u", prev->id, (uint32_t)prev->state);
     }
 
     next = sched_pick_next_locked(cpu);
     if (next == prev) {
         if (prev->state == KT_TASK_STATE_DEAD)
-            panic("sched_schedule: DEAD task %u selected again", prev->id);
+            kt_host_panic("sched_schedule: DEAD task %u selected again", prev->id);
         next->state = KT_TASK_STATE_RUNNING;
         kt_spin_unlock(&cpu->rq_lock);
         kt_port_irq_restore(flags);
@@ -718,19 +717,19 @@ void kt_sched_schedule(void)
     }
 
     if (next->state != KT_TASK_STATE_READY)
-        panic("sched_schedule: next task %u is not READY", next->id);
+        kt_host_panic("sched_schedule: next task %u is not READY", next->id);
     if (next->sched.on_rq)
-        panic("sched_schedule: next task %u is still queued", next->id);
+        kt_host_panic("sched_schedule: next task %u is still queued", next->id);
     if (next->sp == 0U)
-        panic("sched_schedule: next task %u has no saved SP", next->id);
+        kt_host_panic("sched_schedule: next task %u has no saved SP", next->id);
     if (next->cpu.on_cpu || next->cpu.wake_pending)
-        panic("sched_schedule: next task %u is still on_cpu/pending", next->id);
+        kt_host_panic("sched_schedule: next task %u is still on_cpu/pending", next->id);
 
     if (prev == cpu->idle_task)
         prev->state = KT_TASK_STATE_READY;
 
-    latency_mark_run(next, kt_time_now_ns());
-    latency_switch();
+    kt_host_latency_mark_run(next, kt_time_now_ns());
+    kt_host_latency_switch();
 
     prev->cpu.switching_out = true;
     cpu->finish_task = prev;

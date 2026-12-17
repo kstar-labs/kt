@@ -206,7 +206,7 @@ owner requeue, timeout expiry after migration, and scheduler race stress.
   `task_exit()` reads `pi.held_locks` without the PI lock (benign because only
   the current owner mutates it).
 - The review fixes do not add new scheduler features; the pre-existing
-  limitations listed in `README.md` remain.
+  limitations listed in `DEVELOPMENT.md` remain.
 
 ## Review commits
 

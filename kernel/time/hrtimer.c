@@ -1,9 +1,8 @@
 #include "kt/hrtimer.h"
+#include "kt/host.h"
 
 #include "kt/kernel_cpu.h"
-#include "latency.h"
 #include "kt/list.h"
-#include "panic.h"
 #include "kt/sched.h"
 #include "kt/task.h"
 #include "kt/time.h"
@@ -28,7 +27,7 @@ uint64_t kt_hrtimer_next_deadline_ns_locked(struct kt_cpu *cpu)
         uint64_t deadline = task->timing.hrtimer_deadline_ns;
 
         if (deadline == 0U)
-            panic("hrtimer_next: task %u on queue without deadline",
+            kt_host_panic("hrtimer_next: task %u on queue without deadline",
                   task->id);
         if (best == 0U || deadline < best)
             best = deadline;
@@ -41,13 +40,13 @@ void kt_hrtimer_cancel_locked(struct kt_cpu *cpu, struct kt_task *task)
     struct time_cpu *tc;
 
     if (cpu == NULL || task == NULL)
-        panic("hrtimer_cancel_locked: null cpu/task");
+        kt_host_panic("hrtimer_cancel_locked: null cpu/task");
     if (task->timing.hrtimer_deadline_ns == 0U)
         return;
 
     tc = time_cpu_of(cpu->cpu_index);
     if (!kt_list_contains(&tc->hrtimerq, &task->links.hrtimer))
-        panic("hrtimer_cancel_locked: task %u not on cpu %u hrtimerq",
+        kt_host_panic("hrtimer_cancel_locked: task %u not on cpu %u hrtimerq",
               task->id, cpu->cpu_index);
 
     kt_list_delete(&tc->hrtimerq, &task->links.hrtimer);
@@ -60,15 +59,15 @@ void kt_hrtimer_start_locked(struct kt_cpu *cpu, struct kt_task *task,
     struct time_cpu *tc;
 
     if (cpu == NULL || task == NULL)
-        panic("hrtimer_start_locked: null cpu/task");
+        kt_host_panic("hrtimer_start_locked: null cpu/task");
     if (deadline_ns == 0U)
-        panic("hrtimer_start_locked: zero deadline");
+        kt_host_panic("hrtimer_start_locked: zero deadline");
     if (task->timing.hrtimer_deadline_ns != 0U)
-        panic("hrtimer_start_locked: task %u already has a deadline", task->id);
+        kt_host_panic("hrtimer_start_locked: task %u already has a deadline", task->id);
 
     tc = time_cpu_of(cpu->cpu_index);
     if (kt_list_contains(&tc->hrtimerq, &task->links.hrtimer))
-        panic("hrtimer_start_locked: task %u already queued", task->id);
+        kt_host_panic("hrtimer_start_locked: task %u already queued", task->id);
 
     task->timing.hrtimer_deadline_ns = deadline_ns;
     task->timing.timer_irq_latency_ns = 0U;
@@ -95,7 +94,7 @@ bool kt_hrtimer_expire_locked(struct kt_cpu *cpu, uint64_t isr_now_ns)
             if (task->state == KT_TASK_STATE_BLOCKED) {
                 task->timing.timer_irq_latency_ns =
                     isr_now_ns >= deadline ? isr_now_ns - deadline : 0U;
-                latency_timer_irq(task->timing.timer_irq_latency_ns);
+                kt_host_latency_timer_irq(task->timing.timer_irq_latency_ns);
                 if (kt_sched_wake_locked(cpu, task))
                     woke = true;
             }
@@ -108,11 +107,11 @@ bool kt_hrtimer_expire_locked(struct kt_cpu *cpu, uint64_t isr_now_ns)
 bool kt_hrtimer_queue_empty(struct kt_cpu *cpu)
 {
     if (cpu == NULL)
-        panic("hrtimer_queue_empty: null cpu");
+        kt_host_panic("hrtimer_queue_empty: null cpu");
     return kt_list_is_empty(&time_cpu_of(cpu->cpu_index)->hrtimerq);
 }
 
 bool kt_hrtimer_available(void)
 {
-    return kt_time_highres_available() && kt_time_tsc_deadline_supported();
+    return kt_time_highres_available() && kt_time_oneshot_supported();
 }

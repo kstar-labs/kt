@@ -1,5 +1,8 @@
 #include "kt/time_port.h"
 
+#define X86_TSC_MIN_HZ 50000000ULL
+#define X86_TSC_MAX_HZ 10000000000ULL
+
 #include "arch/x86_64/cpu.h"
 #include "arch/x86_64/io.h"
 #include "lapic.h"
@@ -70,7 +73,7 @@ static bool tsc_freq_from_cpuid(uint64_t *out_hz)
             uint64_t hz = (uint64_t)leaf.ecx * (uint64_t)leaf.ebx /
                           (uint64_t)leaf.eax;
 
-            if (hz >= KT_TIME_TSC_MIN_HZ && hz <= KT_TIME_TSC_MAX_HZ) {
+            if (hz >= X86_TSC_MIN_HZ && hz <= X86_TSC_MAX_HZ) {
                 *out_hz = hz;
                 return true;
             }
@@ -84,7 +87,7 @@ static bool tsc_freq_from_cpuid(uint64_t *out_hz)
         if (mhz != 0U) {
             uint64_t hz = mhz * 1000000ULL;
 
-            if (hz >= KT_TIME_TSC_MIN_HZ && hz <= KT_TIME_TSC_MAX_HZ) {
+            if (hz >= X86_TSC_MIN_HZ && hz <= X86_TSC_MAX_HZ) {
                 *out_hz = hz;
                 return true;
             }
@@ -116,7 +119,7 @@ static bool tsc_freq_from_pit(uint64_t *out_hz)
     {
         uint64_t hz = PIT_WAIT_TSC_TICKS * PIT_INPUT_HZ / elapsed;
 
-        if (hz < KT_TIME_TSC_MIN_HZ || hz > KT_TIME_TSC_MAX_HZ)
+        if (hz < X86_TSC_MIN_HZ || hz > X86_TSC_MAX_HZ)
             return false;
         *out_hz = hz;
     }
@@ -140,7 +143,7 @@ void kt_port_time_init_bsp(void)
         source = "none";
     }
 
-    if (hz < KT_TIME_TSC_MIN_HZ || hz > KT_TIME_TSC_MAX_HZ) {
+    if (hz < X86_TSC_MIN_HZ || hz > X86_TSC_MAX_HZ) {
         hz = 0U;
         source = "none";
     }
@@ -154,12 +157,12 @@ bool kt_port_time_highres_available(void)
     return time_tsc_hz != 0U;
 }
 
-uint64_t kt_port_time_now_tsc(void)
+uint64_t kt_port_time_now_counter(void)
 {
     return arch_read_tsc();
 }
 
-uint64_t kt_port_time_tsc_frequency(void)
+uint64_t kt_port_time_counter_frequency(void)
 {
     return time_tsc_hz;
 }
@@ -169,7 +172,7 @@ const char *kt_port_time_source(void)
     return time_tsc_source;
 }
 
-bool kt_port_time_tsc_deadline_supported(void)
+bool kt_port_time_oneshot_supported(void)
 {
     cpuid_result_t leaf = cpuid(1U);
 
@@ -178,7 +181,7 @@ bool kt_port_time_tsc_deadline_supported(void)
 
 void kt_port_timer_init_bsp(uint32_t tick_hz)
 {
-    if (!kt_port_time_highres_available() || !kt_port_time_tsc_deadline_supported())
+    if (!kt_port_time_highres_available() || !kt_port_time_oneshot_supported())
         lapic_timer_calibrate(tick_hz);
 }
 

@@ -172,20 +172,20 @@ static void rv_check_time_conversions(struct rv_ctx *ctx)
     };
     uint64_t prev_tsc = 0U;
     uint64_t prev_ns = 0U;
-    uint64_t hz = kt_time_tsc_frequency();
+    uint64_t hz = kt_time_counter_frequency();
 
     if (!kt_time_highres_available() || hz == 0U)
         panic("review-timebase: high-resolution TSC timebase unavailable");
-    if (kt_time_tsc_to_ns(0U) != 0U || kt_time_ns_to_tsc(0U) != 0U)
+    if (kt_time_counter_to_ns(0U) != 0U || kt_time_ns_to_counter(0U) != 0U)
         panic("review-timebase: zero conversion is not zero");
-    if (kt_time_tsc_to_ns(hz) != 1000000000ULL ||
-        kt_time_ns_to_tsc(1000000000ULL) != hz)
+    if (kt_time_counter_to_ns(hz) != 1000000000ULL ||
+        kt_time_ns_to_counter(1000000000ULL) != hz)
         panic("review-timebase: one-second conversion is wrong");
 
     for (uint32_t i = 0U; i < KT_ARRAY_SIZE(values); i++) {
         uint64_t ns = values[i];
-        uint64_t tsc = kt_time_ns_to_tsc(ns);
-        uint64_t back = kt_time_tsc_to_ns(tsc);
+        uint64_t tsc = kt_time_ns_to_counter(ns);
+        uint64_t back = kt_time_counter_to_ns(tsc);
 
         if (back > ns)
             panic("review-timebase: conversion rounded up %llu -> %llu",
@@ -214,8 +214,8 @@ static void rv_check_monotonic(struct rv_ctx *ctx)
     if (second == first)
         panic("review-timebase: time_now_ns did not advance");
     {
-        uint64_t tsc0 = kt_time_now_tsc();
-        uint64_t tsc1 = kt_time_now_tsc();
+        uint64_t tsc0 = kt_time_now_counter();
+        uint64_t tsc1 = kt_time_now_counter();
 
         if (tsc1 < tsc0)
             panic("review-timebase: TSC went backwards");
