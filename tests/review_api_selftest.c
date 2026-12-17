@@ -19,7 +19,8 @@
  *   - kt_task_storage_configure() 提供的 task/ext/stack 数组真正被使用；
  *   - 运行时开始后不能再次更换存储；
  *   - 外部池满时创建返回 NULL，join 后槽位恢复；
- *   - kt_task_create_with_ext() 挂接的 ext 会在退出/回收时收到 detach/release。
+ *   - kt_task_create_with_ext() 挂接的 ext 会在退出/回收时收到 detach/release；
+ *   - 任务槽位复用时 generation 递增，旧句柄不会作用到新任务。
  */
 #define API_TASK_SLOTS  2U
 #define API_TASK_STACK  16384U
@@ -114,8 +115,18 @@ static void api_controller_entry(void *arg)
         .rt_priority = 0U,
     };
     struct kt_task *park;
-    struct kt_task *task;
     struct kt_task *extra;
+    struct kt_task_handle park_handle;
+    struct kt_task_handle ext_handle;
+    struct kt_task_handle fair_handle;
+    struct kt_task_handle self_handle;
+    struct kt_task_attr fair_attr = {
+        .cpu = 0U,
+        .pinned = true,
+        .policy = KT_TASK_SCHED_NORMAL,
+        .rt_priority = 0U,
+    };
+    int handle_status = -1;
 
     (void)arg;
 
@@ -126,6 +137,13 @@ static void api_controller_entry(void *arg)
     park = api_create_kthread(api_park_entry, "api-park");
     if (park == NULL)
         panic("review-api: park allocation failed");
+    if (!kt_task_handle_from_task(park, &park_handle))
+        panic("review-api: park handle conversion failed");
+    if (!kt_task_handle_from_current(&self_handle) ||
+        !kt_task_handle_is_valid(self_handle))
+        panic("review-api: current task handle invalid");
+    if (kt_task_handle_join(self_handle, &handle_status))
+        panic("review-api: self handle join succeeded");
     kt_sched_enqueue(park);
 
     extra = kt_task_create_on(0U, api_mock_entry, NULL, "api-overflow");
@@ -134,6 +152,10 @@ static void api_controller_entry(void *arg)
 
     kt_wait_queue_signal_all(&api_wake_wq, api_set_go, NULL);
     api_join_ok(park, "park task");
+    if (kt_task_handle_is_valid(park_handle))
+        panic("review-api: stale park handle still valid after join");
+    if (kt_task_handle_join(park_handle, &handle_status))
+        panic("review-api: stale park handle joined after join");
 
     /* 槽位回收后，用同一个外部槽位挂接调用方提供的执行域扩展。 */
     api_mock.base.domain = KT_TASK_DOMAIN_KTHREAD;
@@ -142,12 +164,43 @@ static void api_controller_entry(void *arg)
     api_mock.detach_count = 0U;
     api_mock.release_count = 0U;
 
-    task = kt_task_create_with_ext(api_mock_entry, NULL, &attr,
-                                   &api_mock.base, "api-ext");
-    if (task == NULL)
-        panic("review-api: with_ext allocation failed");
-    kt_sched_enqueue(task);
-    api_join_ok(task, "custom-ext task");
+    if (!kt_task_create_handle(&attr, api_mock_entry, NULL, &api_mock.base,
+                               "api-ext", &ext_handle))
+        panic("review-api: handle with_ext allocation failed");
+    if (park_handle.slot != ext_handle.slot)
+        panic("review-api: external slot was not reused as expected");
+    if (park_handle.generation == ext_handle.generation)
+        panic("review-api: generation did not advance on slot reuse");
+    if (kt_task_handle_is_valid(park_handle))
+        panic("review-api: stale park handle valid after slot reuse");
+    if (kt_task_handle_join(park_handle, &handle_status))
+        panic("review-api: stale park handle joined after slot reuse");
+    if (kt_task_handle_set_affinity(park_handle, 0U) ||
+        kt_task_handle_enqueue(park_handle))
+        panic("review-api: stale handle operation succeeded");
+
+    if (!kt_task_handle_enqueue(ext_handle))
+        panic("review-api: handle enqueue failed");
+    if (!kt_task_handle_join(ext_handle, &handle_status) || handle_status != 0)
+        panic("review-api: handle join failed");
+    if (kt_task_handle_is_valid(ext_handle))
+        panic("review-api: joined handle still valid");
+
+    /* 有效句柄上的 weight/affinity/enqueue/join 也必须走通。 */
+    if (!kt_task_create_handle(&fair_attr, api_mock_entry, NULL, NULL,
+                               "api-handle-fair", &fair_handle))
+        panic("review-api: fair handle task creation failed");
+    if (!kt_task_handle_set_weight(fair_handle, 2048U))
+        panic("review-api: handle set_weight failed");
+    if (!kt_task_handle_set_affinity(fair_handle, 0U))
+        panic("review-api: handle set_affinity failed");
+    if (!kt_task_handle_enqueue(fair_handle))
+        panic("review-api: fair handle enqueue failed");
+    if (!kt_task_handle_join(fair_handle, &handle_status) ||
+        handle_status != 0)
+        panic("review-api: fair handle join failed");
+    if (kt_task_handle_is_valid(fair_handle))
+        panic("review-api: fair handle still valid after join");
 
     if (kt_atomic_load_acquire_u32(&api_mock.detach_count) != 1U ||
         kt_atomic_load_acquire_u32(&api_mock.release_count) != 1U)
@@ -156,6 +209,7 @@ static void api_controller_entry(void *arg)
               kt_atomic_load_acquire_u32(&api_mock.release_count));
 
     console_write("TEST PASS: review-api-storage\n");
+    console_write("TEST PASS: review-api-handles\n");
     console_write("TEST PASS: review-api-ext\n");
     console_write("TEST PASS: review-api\n");
     platform_exit(PLATFORM_EXIT_PASS);

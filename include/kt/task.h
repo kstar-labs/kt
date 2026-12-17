@@ -139,8 +139,24 @@ struct kt_task {
     void (*entry)(void *);   /* 任务入口；返回时以状态 0 退出 */
     void *arg;
     uint32_t id;
+    uint64_t generation;        /* 槽位每次分配递增；任务句柄的一部分 */
     const char *name;
     struct kt_task_ext *ext;    /* 执行域扩展；必须在入队前完成初始化 */
+};
+
+/*
+ * 任务句柄：任务池槽位号 + 该槽位当前任务实例的 generation。
+ *
+ * 槽位在 join 后可能被新的 kt_task_create*() 复用；每次 slot 分配任务时
+ * generation 递增。旧句柄因此会在槽位复用后失配，句柄 API 返回 false，而不是
+ * 作用到新任务。slot 越界或 generation==0 的句柄无效。
+ *
+ * 句柄不是引用计数：持有句柄不阻止任务退出或被回收；join 成功后句柄失效。
+ * boot 和 AP idle 任务不在普通任务池中，不能用这个句柄表示。
+ */
+struct kt_task_handle {
+    uint64_t generation;
+    uint32_t slot;
 };
 
 /* 调度器和 rt_mutex 使用的有效 RT 判定。 */
@@ -296,6 +312,46 @@ struct kt_task *kt_task_create_rt(enum kt_task_sched_policy policy, uint8_t prio
                             const char *name);
 
 /*
+ * 任务句柄 API。
+ *
+ * 普通 kt_task_create*() 返回的裸指针只适合“调用者确实仍持有这个活动任务”的
+ * 短期使用；一旦 join 成功回收，槽位可能被复用，旧裸指针无法与新任务区分。
+ * 跨越任务生命周期保存的引用应使用句柄（或者由宿主另行维护 pid/generation）。
+ * 句柄 API 对失效句柄返回 false；它们不会改变底层裸指针 API 的调用前提。
+ */
+/*
+ * 将调用者仍持有活动引用的 task 转为句柄。这不是“校验旧指针”的接口：如果
+ * task 指针已经因槽位复用而指向新任务，它会把新任务包装成一个合法句柄。调用
+ * 者必须保证这是当前有效的任务引用（典型用法：紧接着创建调用转换，或由确定
+ * 仍拥有该任务的层调用）。长期引用应直接保存 kt_task_handle。
+ */
+bool kt_task_handle_from_task(struct kt_task *task, struct kt_task_handle *out);
+bool kt_task_handle_from_current(struct kt_task_handle *out);
+bool kt_task_handle_is_valid(struct kt_task_handle handle);
+
+/*
+ * 用与 kt_task_create_with_ext() 相同的属性/扩展参数创建任务（ext 可以为 NULL，
+ * 表示默认 kernel-thread 扩展），但不自动入队。成功时 *out 是稳定句柄。
+ * 失败（池耗尽）时 *out 被置为无效句柄并返回 false。
+ */
+bool kt_task_create_handle(const struct kt_task_attr *attr,
+                           void (*entry)(void *), void *arg,
+                           struct kt_task_ext *ext, const char *name,
+                           struct kt_task_handle *out);
+
+/*
+ * 句柄版任务操作；句柄失效（任务已回收或槽位被复用）时返回 false。
+ * join 与 enqueue 等仍要求调用者满足对应的原 API 状态/上下文前提。
+ */
+bool kt_task_handle_join(struct kt_task_handle handle, int *status);
+bool kt_task_handle_enqueue(struct kt_task_handle handle);
+bool kt_task_handle_set_affinity(struct kt_task_handle handle, uint32_t cpu);
+bool kt_task_handle_set_weight(struct kt_task_handle handle, uint32_t weight);
+bool kt_task_handle_set_pi_boost(struct kt_task_handle handle, uint8_t priority);
+bool kt_task_handle_unblock(struct kt_task_handle handle);
+bool kt_task_handle_check_canary(struct kt_task_handle handle);
+
+/*
  * 初始化 AP（cpu >= 1）使用的静态 idle 任务。AP 在 kt_sched_init() 之前调用此
  * 函数；该 idle 任务使用传入的 AP 栈边界，且永远不会进入运行队列。CPU0 使用
  * kt_task_boot。
@@ -330,10 +386,11 @@ KT_NORETURN void kt_task_exit(int status);
  * 在归还槽位之前，回收者会在不持有 task_pool_lock 的上下文中调用
  * task->ext->ops->release()（若存在）。release 完成后槽位才会被复用。
  *
- * 重要限制：任务池按槽位地址识别任务，没有 generation/token。join 成功并回收
- * 槽位后，后续 kt_task_create() 可能返回同一槽位；此时再把这个旧指针传给
- * kt_task_join() 会与复用它的新任务无法区分，可能误认领甚至提前回收新任务。因此
- * 调用者必须在 join 成功后彻底丢弃该指针，不能依赖“旧指针返回 false”的保证。
+ * 重要限制：这是裸指针 API。任务池槽位可能被复用，裸指针本身不携带
+ * generation；join 成功后再次使用旧指针，或把它长期保存在进程表中，可能命中
+ * 复用该槽位的新任务，误认领甚至提前回收新任务。需要跨任务生命周期保存引用时
+ * 请使用 kt_task_handle_* API（或宿主自行维护 pid/generation）。调用者必须在
+ * 裸指针 join 成功后彻底丢弃该指针，不能依赖“旧指针返回 false”的保证。
  */
 bool kt_task_join(struct kt_task *task, int *status);
 

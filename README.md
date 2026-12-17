@@ -105,7 +105,7 @@ AP 使用 `kt_task_init_ap_idle()`、`kt_sched_init()`、`kt_timer_start()` 和
 
 ## 已提供的能力
 
-- **任务**：创建、退出、join、静态/外部存储池、执行域扩展；
+- **任务**：创建、退出、join、静态/外部存储池、执行域扩展、带 generation 的任务句柄；
 - **调度器**：RT FIFO/RR、fair 权重/vruntime、idle、SMP 每 CPU 队列、
   亲和性、迁移、idle pull、抢占和 reschedule IPI；
 - **同步**：irqsave spinlock、抢占控制、等待队列/超时、睡眠 mutex、
@@ -121,6 +121,11 @@ AP 使用 `kt_task_init_ap_idle()`、`kt_sched_init()`、`kt_timer_start()` 和
   task/kthread-ext/stack 数组，模块不负责分配或释放；默认仍使用静态池。
 - **执行域**：`kt_task_create_with_ext()` 把调用方的 `kt_task_ext` 挂到任务上；
   用户态和 vCPU 子系统应通过这个入口接入，而不是把状态塞进调度器。
+- **任务身份**：`kt_task_create*()` 返回的裸 `struct kt_task *` 只在调用者仍持有
+  活动任务时有效。任务池槽位会被 join 后复用；需要跨任务生命周期保存引用时，
+  使用 `kt_task_create_handle()`/`kt_task_handle_from_task()` 得到
+  `struct kt_task_handle`，后续通过 `kt_task_handle_*()` 操作。槽位每次分配
+  递增 generation，旧句柄不会作用到复用槽位的新任务。
 - 更详细的边界和建议见 [docs/extensions.md](docs/extensions.md)。
 
 当前 `kt_uthread_ext` / `kt_vcpu_ext` 只是骨架；用户态 trap/syscall、vCPU

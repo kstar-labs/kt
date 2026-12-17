@@ -133,8 +133,10 @@ bool kt_task_storage_configure(const struct kt_task_storage *storage)
     task_stacks = storage->stacks;
     task_pool_count = storage->task_count;
     task_stack_size = storage->stack_size;
-    for (uint32_t i = 0U; i < task_pool_count; i++)
+    for (uint32_t i = 0U; i < task_pool_count; i++) {
         task_pool[i].state = KT_TASK_STATE_NEW;
+        task_pool[i].generation = 0U;
+    }
 
     kt_spin_unlock(&task_pool_lock);
     kt_port_irq_restore(flags);
@@ -160,6 +162,7 @@ void kt_task_init_boot(void)
     kt_task_boot.entry = NULL;
     kt_task_boot.arg = NULL;
     kt_task_boot.id = 0U;
+    kt_task_boot.generation = 1U;
     kt_task_boot.name = "boot";
     task_init_state(&kt_task_boot, &kt_sched_class_idle, 0U, true, true, KT_TASK_STATE_RUNNING);
     kt_task_ext_init_kthread(&task_boot_ext);
@@ -225,6 +228,9 @@ static struct kt_task *task_create_common(const struct kt_task_attr *attr, void 
     task->entry = entry;
     task->arg = arg;
     task->id = next_task_id++;
+    task->generation++;
+    if (task->generation == 0U)
+        task->generation = 1U;
     task->name = name != NULL ? name : "task";
     task_init_state(task, &kt_sched_class_fair, attr->cpu, attr->pinned, false, KT_TASK_STATE_NEW);
     if (attr->policy == KT_TASK_SCHED_FIFO || attr->policy == KT_TASK_SCHED_RR) {
@@ -332,6 +338,7 @@ struct kt_task *kt_task_init_ap_idle(uint32_t cpu, uintptr_t stack_low, uintptr_
     task->entry = NULL;
     task->arg = NULL;
     task->id = 0x80000000U | cpu;
+    task->generation = 1U;
     task->name = "ap-idle";
     task_init_state(task, &kt_sched_class_idle, cpu, true, true, KT_TASK_STATE_RUNNING);
     kt_task_ext_init_kthread(&ap_idle_exts[cpu]);
@@ -458,6 +465,44 @@ static bool task_is_pool_member(const struct kt_task *task)
 }
 
 /*
+ * 句柄校验和锁定辅助。全部在 task_pool_lock 下调用；handle 的 slot 是池索引，
+ * 不会再解引用任何外部保存的 task 指针。调用方在持有 task_pool_lock 期间不得
+ * 等待或调度；句柄操作会在锁内调用不会睡眠的原始 task API。
+ *
+ * 锁序：task_pool_lock -> rq_lock。task_pool_lock 只在 task.c 使用，调度器不会
+ * 在持有 rq_lock 时反向获取它；句柄操作必须复制这个约束。
+ */
+static bool task_handle_resolve_locked(struct kt_task_handle handle,
+                                       struct kt_task **out)
+{
+    struct kt_task *task;
+
+    if (out == NULL || handle.generation == 0U ||
+        handle.slot >= task_pool_count)
+        return false;
+    task = &task_pool[handle.slot];
+    if (task->state == KT_TASK_STATE_NEW ||
+        task->generation != handle.generation)
+        return false;
+    *out = task;
+    return true;
+}
+
+/*
+ * 获取 task_pool_lock 并解析句柄。成功时返回 true 且锁仍由调用者持有，
+ * flags 用于 kt_spin_unlock_irqrestore()；失败时已在内部释放锁。
+ */
+static bool task_handle_lock(struct kt_task_handle handle,
+                             struct kt_task **out, uint64_t *flags)
+{
+    kt_spin_lock_irqsave(&task_pool_lock, flags);
+    if (task_handle_resolve_locked(handle, out))
+        return true;
+    kt_spin_unlock_irqrestore(&task_pool_lock, *flags);
+    return false;
+}
+
+/*
  * join 等待队列的条件。exit.done 由下方的更新回调在同一把等待队列锁下
  * 写入，因此等待者不会错过该事件。
  */
@@ -504,6 +549,7 @@ static void task_release_slot_locked(struct kt_task *task)
     task->arg = NULL;
     task->id = 0U;
     task->name = NULL;
+    /* generation 有意保留；下一次分配同一槽位时递增，旧句柄因此失配。 */
 }
 
 KT_NORETURN void kt_task_exit(int status)
@@ -545,36 +591,11 @@ KT_NORETURN void kt_task_exit(int status)
     kt_host_panic("task_exit: task %u returned after switch", cur->id);
 }
 
-bool kt_task_join(struct kt_task *target, int *status)
+static void task_join_claimed(struct kt_task *target, int *status)
 {
-    struct kt_task *cur;
     struct kt_task_ext *ext;
     uint64_t flags;
     int exit_status;
-
-    if (target == NULL)
-        kt_host_panic("task_join: null task");
-    kt_task_assert_can_block("task_join");
-    cur = kt_sched_current();
-    if (target == cur)
-        return false;
-    if (!task_is_pool_member(target))
-        return false;
-
-    /*
-     * 在阻塞之前先认领目标，避免第二个 join 等待者与回收操作竞争。空闲
-     * 槽位无效；仍存活的任务可以在退出前被 join。任务池按槽位地址识别任务
-     * 且没有 generation：如果旧指针的槽位已被新任务复用，调用者无法与合法
-     * 指针区分，因此 join 成功后必须丢弃旧指针。在 exit.done 发布之前，
-     * 目标不会被回收。
-     */
-    kt_spin_lock_irqsave(&task_pool_lock, &flags);
-    if (target->state == KT_TASK_STATE_NEW || target->exit.claimed) {
-        kt_spin_unlock_irqrestore(&task_pool_lock, flags);
-        return false;
-    }
-    target->exit.claimed = true;
-    kt_spin_unlock_irqrestore(&task_pool_lock, flags);
 
     if (!kt_wait_queue_wait(&task_join_wq, task_exit_done, target, 0U))
         kt_host_panic("task_join: wait returned without exit for task %u", target->id);
@@ -585,8 +606,8 @@ bool kt_task_join(struct kt_task *target, int *status)
     kt_spin_lock_irqsave(&task_pool_lock, &flags);
     if (target->state != KT_TASK_STATE_DEAD || !target->exit.done || target->cpu.on_cpu || target->cpu.switching_out) {
         kt_host_panic("task_join: task %u not fully dead (state=%u done=%u on_cpu=%u sw=%u)", target->id,
-              (uint32_t)target->state, target->exit.done ? 1U : 0U, target->cpu.on_cpu ? 1U : 0U,
-              target->cpu.switching_out ? 1U : 0U);
+              (uint32_t)target->state, target->exit.done ? 1U : 0U,
+              target->cpu.on_cpu ? 1U : 0U, target->cpu.switching_out ? 1U : 0U);
     }
     exit_status = target->exit.status;
     ext = target->ext;
@@ -612,7 +633,193 @@ bool kt_task_join(struct kt_task *target, int *status)
 
     if (status != NULL)
         *status = exit_status;
+}
+
+bool kt_task_join(struct kt_task *target, int *status)
+{
+    struct kt_task *cur;
+    uint64_t flags;
+
+    if (target == NULL)
+        kt_host_panic("task_join: null task");
+    kt_task_assert_can_block("task_join");
+    cur = kt_sched_current();
+    if (target == cur)
+        return false;
+    if (!task_is_pool_member(target))
+        return false;
+
+    /*
+     * 在阻塞之前先认领目标，避免第二个 join 等待者与回收操作竞争。空闲
+     * 槽位无效；仍存活的任务可以在退出前被 join。这个裸指针 API 不校验
+     * generation；跨生命周期引用应使用 kt_task_handle_join()。
+     */
+    kt_spin_lock_irqsave(&task_pool_lock, &flags);
+    if (target->state == KT_TASK_STATE_NEW || target->exit.claimed) {
+        kt_spin_unlock_irqrestore(&task_pool_lock, flags);
+        return false;
+    }
+    target->exit.claimed = true;
+    kt_spin_unlock_irqrestore(&task_pool_lock, flags);
+
+    task_join_claimed(target, status);
     return true;
+}
+
+bool kt_task_handle_join(struct kt_task_handle handle, int *status)
+{
+    struct kt_task *cur;
+    struct kt_task *target;
+    uint64_t flags;
+
+    kt_task_assert_can_block("task_handle_join");
+    cur = kt_sched_current();
+    if (!task_handle_lock(handle, &target, &flags))
+        return false;
+    if (target == cur || target->exit.claimed) {
+        kt_spin_unlock_irqrestore(&task_pool_lock, flags);
+        return false;
+    }
+    target->exit.claimed = true;
+    kt_spin_unlock_irqrestore(&task_pool_lock, flags);
+
+    task_join_claimed(target, status);
+    return true;
+}
+
+bool kt_task_handle_from_task(struct kt_task *task, struct kt_task_handle *out)
+{
+    uint64_t flags;
+    bool ok = false;
+
+    if (out == NULL)
+        return false;
+    out->generation = 0U;
+    out->slot = 0U;
+    if (task == NULL)
+        return false;
+
+    kt_spin_lock_irqsave(&task_pool_lock, &flags);
+    if (task_is_pool_member(task) && task->state != KT_TASK_STATE_NEW) {
+        out->generation = task->generation;
+        out->slot = (uint32_t)(task - task_pool);
+        ok = true;
+    }
+    kt_spin_unlock_irqrestore(&task_pool_lock, flags);
+    return ok;
+}
+
+bool kt_task_handle_from_current(struct kt_task_handle *out)
+{
+    return kt_task_handle_from_task(kt_sched_current(), out);
+}
+
+bool kt_task_handle_is_valid(struct kt_task_handle handle)
+{
+    struct kt_task *task;
+    uint64_t flags;
+
+    if (!task_handle_lock(handle, &task, &flags))
+        return false;
+    (void)task;
+    kt_spin_unlock_irqrestore(&task_pool_lock, flags);
+    return true;
+}
+
+bool kt_task_create_handle(const struct kt_task_attr *attr,
+                           void (*entry)(void *), void *arg,
+                           struct kt_task_ext *ext, const char *name,
+                           struct kt_task_handle *out)
+{
+    struct kt_task *task;
+
+    if (out == NULL)
+        return false;
+    out->generation = 0U;
+    out->slot = 0U;
+
+    task = task_create_common(attr, entry, arg, ext, name);
+    if (task == NULL)
+        return false;
+    if (!kt_task_handle_from_task(task, out))
+        kt_host_panic("task_create_handle: created task has no handle");
+    return true;
+}
+
+bool kt_task_handle_enqueue(struct kt_task_handle handle)
+{
+    struct kt_task *task;
+    uint64_t flags;
+
+    if (!task_handle_lock(handle, &task, &flags))
+        return false;
+    kt_sched_enqueue(task);
+    kt_spin_unlock_irqrestore(&task_pool_lock, flags);
+    return true;
+}
+
+bool kt_task_handle_set_affinity(struct kt_task_handle handle, uint32_t cpu)
+{
+    struct kt_task *task;
+    uint64_t flags;
+    bool result;
+
+    if (!task_handle_lock(handle, &task, &flags))
+        return false;
+    result = kt_task_set_affinity(task, cpu);
+    kt_spin_unlock_irqrestore(&task_pool_lock, flags);
+    return result;
+}
+
+bool kt_task_handle_set_weight(struct kt_task_handle handle, uint32_t weight)
+{
+    struct kt_task *task;
+    uint64_t flags;
+    bool result;
+
+    if (!task_handle_lock(handle, &task, &flags))
+        return false;
+    result = kt_task_set_weight(task, weight);
+    kt_spin_unlock_irqrestore(&task_pool_lock, flags);
+    return result;
+}
+
+bool kt_task_handle_set_pi_boost(struct kt_task_handle handle, uint8_t priority)
+{
+    struct kt_task *task;
+    uint64_t flags;
+
+    if (!task_handle_lock(handle, &task, &flags))
+        return false;
+    kt_sched_set_pi_boost(task, priority);
+    kt_spin_unlock_irqrestore(&task_pool_lock, flags);
+    return true;
+}
+
+bool kt_task_handle_unblock(struct kt_task_handle handle)
+{
+    struct kt_task *task;
+    uint64_t flags;
+    bool result;
+
+    if (!task_handle_lock(handle, &task, &flags))
+        return false;
+    result = kt_task_unblock(task);
+    kt_spin_unlock_irqrestore(&task_pool_lock, flags);
+    return result;
+}
+
+bool kt_task_handle_check_canary(struct kt_task_handle handle)
+{
+    struct kt_task *task;
+    uint64_t flags;
+    bool result;
+
+    if (!task_handle_lock(handle, &task, &flags))
+        return false;
+    result = kt_task_check_canary(task);
+    kt_spin_unlock_irqrestore(&task_pool_lock, flags);
+    return result;
 }
 
 void kt_task_prepare_block(kt_list_t *wait_list, struct kt_wait_queue *wq, bool timed, uint32_t deadline)

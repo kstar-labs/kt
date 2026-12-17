@@ -654,6 +654,7 @@ test-review-api: $(KERNEL_BIN)
 		--log "$(BUILD_DIR)/test-review-api.log" \
 		--expect "boot: BSP reached C" \
 		--expect "TEST PASS: review-api-storage" \
+		--expect "TEST PASS: review-api-handles" \
 		--expect "TEST PASS: review-api-ext" \
 		--expect "TEST PASS: review-api" \
 		--expect-cpu-lines
