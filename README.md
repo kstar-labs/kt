@@ -129,6 +129,7 @@ VM-exit、地址空间、FPU 上下文以及 CPU 热插拔尚未实现。`kt_sch
 
 ## 文档
 
+- [docs/introduction.md](docs/introduction.md)：一页简介、定位与适合人群；
 - [docs/porting.md](docs/porting.md)：宿主服务、port API、启动事件和发布边界；
 - [docs/porting_template.md](docs/porting_template.md)：最小 port 实现模板；
 - [docs/extensions.md](docs/extensions.md)：存储、执行域、用户态、vCPU 和 CPU 扩展；
