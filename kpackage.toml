@@ -1,0 +1,19 @@
+[package]
+name = "kt"
+version = "0.1.0"
+license = "MIT"
+contract = "kt-host-1"
+repository = "https://github.com/pengzechen/task-lab"
+include = ["include"]
+
+[generate]
+argv = ["make", "single-header"]
+version = "0.1.0"
+
+[support]
+arch = ["any"]
+platform = ["any"]
+
+[[artifact]]
+from = "build/single-header/kt.h"
+to = "include/kt.h"
