@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compile the portable release with only include/kt + kernel present.
+"""Compile the portable release with its own headers and ktypes.
 
 The test stages the public headers in a temporary include directory so the
 normal host include tree is never visible. It also builds each public header
@@ -16,6 +16,8 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parent.parent
 CC = os.environ.get("CC", "gcc")
+
+from release_lib import ktypes_include
 
 BASE_FLAGS = [
     "-std=gnu11",
@@ -65,7 +67,7 @@ def main() -> int:
         staged_include = tmp_path / "include"
         shutil.copytree(ROOT / "include" / "kt", staged_include / "kt")
 
-        include = [f"-I{staged_include}"]
+        include = [f"-I{staged_include}", f"-I{ktypes_include()}"]
 
         for source in sources:
             run([CC, *BASE_FLAGS, *MINIMAL_CONFIG, *include, str(source)])

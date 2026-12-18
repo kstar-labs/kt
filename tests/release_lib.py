@@ -4,7 +4,9 @@
 Only include/kt is staged as an include root. Every kernel source is compiled
 with -c against that staged tree, then the objects are archived into
 build/release/libkt.a. The staged public headers are kept beside the library so
-the result can be inspected or consumed as a pair.
+the result can be inspected or consumed as a pair. The public headers require
+the separate ktypes header, so its include directory is also on the compile
+search path.
 """
 
 from pathlib import Path
@@ -21,6 +23,14 @@ OBJ_DIR = OUT_DIR / "obj"
 LIB_PATH = OUT_DIR / "libkt.a"
 MANIFEST_PATH = OUT_DIR / "manifest.txt"
 
+def ktypes_include() -> Path:
+    raw = os.environ.get("KTYPES_INCLUDE")
+    path = Path(raw) if raw else ROOT.parent / "ktypes" / "include"
+    if not path.is_absolute():
+        path = ROOT / path
+    return path.resolve()
+
+
 COMPILE_FLAGS = [
     "-std=gnu11",
     "-O2",
@@ -34,6 +44,7 @@ COMPILE_FLAGS = [
     "-fno-pic",
     "-fno-pie",
     "-nostdinc",
+    f"-I{ktypes_include()}",
 ]
 
 MINIMAL_CONFIG = [
@@ -115,6 +126,7 @@ def build_library() -> tuple[list[Path], list[str]]:
         f"objects: {len(objects)}\n"
         "archive: libkt.a\n"
         "headers: include/kt\n"
+        "dependency: ktypes.h\n"
     )
 
     return sources, defines

@@ -1,8 +1,8 @@
 # 架构无关运行时：porting contract
 
 本文件记录 `kt` 的发布边界、宿主服务、port API 和集成顺序。最终运行时源码由
-`include/kt/` 与 `kernel/` 两个目录组成；`docs/porting_template.md` 提供最小
-实现模板。
+`include/kt/` 与 `kernel/` 两个目录组成，并依赖共享的 `ktypes` 头；
+`docs/porting_template.md` 提供最小实现模板。
 
 ## 目录边界
 
@@ -55,8 +55,9 @@ make check-single-header
 
 - `check-core-portability` 扫描 `kernel/` 和模块公共头，禁止直接依赖架构、trap、
   LAPIC 或宿主 panic/console/latency 头。
-- `check-release` 只把 `include/kt/` 暂存为 include 根目录，编译所有
-  `kernel/**/*.c` 并逐个独立编译公共头；日志/延迟观测关闭，验证最小宿主依赖。
+- `check-release` 把 `include/kt/` 暂存为 include 根目录，并配合 `ktypes` 的
+  include 目录编译所有 `kernel/**/*.c` 和公共头；日志/延迟观测关闭，验证最小
+  宿主依赖。
 - `release-lib` 用 `-c` 把上述源码编译为 `build/release/obj/` 下的对象文件，
   再用 `ar` 打包为 `build/release/libkt.a`，同时保留
   `build/release/include/kt/` 和 `build/release/manifest.txt`。默认使用最小
@@ -66,8 +67,8 @@ make check-single-header
   必须的 port/host 符号都能被一个最小宿主 stub 满足。该 stub 只用于链接检查，
   不是可启动的调度器宿主。
 - `single-header` 调用 `tools/amalgamate.py`，把公共头、私有头和核心源码合并成
-  `build/single-header/kt.h`。单头仍以 `include/kt + kernel` 为源码，使用
-  `KT_IMPLEMENTATION` 在恰好一个 TU 中实例化。
+  `build/single-header/kt.h`，并保留对 `ktypes.h` 的 include。单头仍以
+  `include/kt + kernel` 为源码，使用 `KT_IMPLEMENTATION` 在恰好一个 TU 中实例化。
 - `check-single-header` 编译一个实现 TU、一个重复包含两次的声明 TU、最小 host
   stub，并在 `-nostdlib` 下链接；同时检查最小配置、开启日志/延迟/多 CPU 的配置，
   以及内置 CPU port 配置。细节见 [docs/single-header.md](single-header.md)。

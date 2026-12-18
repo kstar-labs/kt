@@ -17,3 +17,7 @@ platform = ["any"]
 [[artifact]]
 from = "build/single-header/kt.h"
 to = "include/kt.h"
+
+[[dependency]]
+name = "ktypes"
+version = "^0.1"

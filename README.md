@@ -2,7 +2,8 @@
 
 `kt` 是一个面向裸机内核和教学项目的可移植运行时模块。它不绑定页面表、中断
 控制器、CPU 启动方式或用户态 ABI；这些由宿主提供。运行时核心使用
-`include/kt/` 下的公共接口，实现位于 `kernel/`，当前版本为 **0.1.0**。
+`include/kt/` 下的公共接口，实现位于 `kernel/`，基础类型来自独立的
+`ktypes` 包，当前版本为 **0.1.0**。
 
 设计目标：
 
@@ -13,16 +14,18 @@
 
 ## 发布范围
 
-运行时源码由两个目录组成：
+运行时源码由两个目录加一个外部基础类型依赖组成：
 
 ```text
-include/kt/     公共头（task、sched、locking、time、port、host、config...）
-kernel/         核心实现（含 kernel/time/）
+include/kt/    公共头（task、sched、locking、time、port、host、config...）
+kernel/        核心实现（含 kernel/time/）
+ktypes         ../../ktypes/include/ktypes.h（kpm 依赖，非本仓库源码）
 ```
 
-这两个目录自洽编译，不需要仓库的 `arch/`、`port/`、`driver/` 或测试目录。
-`make check-release` 会把 `include/kt/` 暂存成唯一 include 根，逐个编译公共头和
-`kernel/` 全部源码，验证发布边界。
+这两个目录加 `ktypes.h` 构成发布面，不需要仓库的 `arch/`、`port/`、`driver/`
+或测试目录。`make check-release` 会用暂存的 `include/kt/` 和 `ktypes` 的头逐个
+编译公共头和 `kernel/` 全部源码；可以用 `KTYPES_INCLUDE` 指定 `ktypes.h` 所在
+的 include 目录（默认 `../ktypes/include`）。
 
 其余目录属于参考宿主、测试、文档和开发历史，不随核心发布：
 
@@ -51,13 +54,15 @@ make check-single-header  # 编译/链接生成的单头
 #include "kt.h"
 ```
 
-单头仍需要宿主实现 `kt_port_*`、`kt_port_time_*`、`kt_host_panic()` 以及按配置
-启用的可选服务；它的源码仍是 `include/kt/` + `kernel/`，`kt.h` 是可重复生成的
-产物。详细约束见 [docs/single-header.md](docs/single-header.md)。
+单头依赖 `ktypes.h`（编译时必须能找到它），并仍需要宿主实现 `kt_port_*`、
+`kt_port_time_*`、`kt_host_panic()` 以及按配置启用的可选服务；它的源码仍是
+`include/kt/` + `kernel/`，`kt.h` 是可重复生成的产物。详细约束见
+[docs/single-header.md](docs/single-header.md)。
 
 ## 最小接入
 
-1. 把 `include/kt/` 和 `kernel/` 加入工程。
+1. 把 `include/kt/` 和 `kernel/` 加入工程，并把 `ktypes/include` 加入
+   include 搜索路径；若使用 kpm workspace，依赖 `ktypes` 包的 vendor include。
 2. 实现 `include/kt/kernel_port.h`、`include/kt/time_port.h` 中的 port。
 3. 实现 `include/kt/host.h` 的 `kt_host_panic()`；日志和延迟观测可选。
 4. 按宿主架构完成 CPU/异常/定时器初始化，然后按顺序调用运行时初始化。
@@ -146,7 +151,7 @@ VM-exit、地址空间、FPU 上下文以及 CPU 热插拔尚未实现。`kt_sch
 
 ```sh
 make check-core-portability   # 禁止核心直接依赖架构/宿主头
-make check-release           # 只用 include/kt + kernel 编译
+make check-release           # 用 include/kt + kernel + ktypes 编译
 make release-lib              # -c 编译对象并打包 build/release/libkt.a
 make check-link               # 用最小 host stub 链接静态库
 make single-header            # 生成 build/single-header/kt.h
@@ -157,8 +162,9 @@ make test-review             # 更大范围的调度/锁/时间/生命周期审�
 
 `make release-lib` 把 `include/kt/` 暂存到 `build/release/include/kt/`，把
 `kernel/**/*.c` 编译为 `build/release/obj/` 下的对象文件，再打包成
-`build/release/libkt.a`，并写入构建信息 `build/release/manifest.txt`。默认是最小
-host 配置（当前 `SMP`、关闭日志和延迟观测）；可通过 `KT_RELEASE_DEFINES` 覆盖：
+`build/release/libkt.a`，并写入构建信息 `build/release/manifest.txt`。编译时会
+额外使用 `ktypes` 的头；默认是最小 host 配置（当前 `SMP`、关闭日志和延迟观测）；
+可通过 `KT_RELEASE_DEFINES` 覆盖：
 
 ```sh
 make check-link KT_RELEASE_DEFINES='-DKT_CONFIG_SMP_CPUS=4 -DKT_CONFIG_ENABLE_LOG=1 -DKT_CONFIG_ENABLE_LATENCY=1'

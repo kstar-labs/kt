@@ -13,8 +13,9 @@ kt 用 freestanding C11 实现内核线程所需的任务、调度、同步和�
 - **移植边界**：架构 port、板级/宿主服务与调度核心分离。x86_64、AArch64、
   RISC-V64 可选择使用 kt 内置的本地 IRQ/relax 原语。
 
-源码以 `include/kt/` + `kernel/` 组织；可以直接编译成静态库，也可以生成
-STB 风格的单个 `kt.h`。单头是分发方式，不改变“源码模块化”的开发方式。
+源码以 `include/kt/` + `kernel/` 组织，基础类型由 `ktypes` 提供；可以直接编译
+成静态库，也可以生成 STB 风格的单个 `kt.h` 和一个外部 `ktypes.h` 依赖。单头是
+分发方式，不改变“源码模块化”的开发方式。
 
 kt 不是完整操作系统：它不提供启动流程、页表管理、trap/syscall ABI、中断控制器
 驱动、文件系统或用户态进程。它也不处理任务上下文切换的机器细节之外的启动/板级
@@ -52,7 +53,7 @@ kt 不是完整操作系统：它不提供启动流程、页表管理、trap/sys
 - 版本：`0.1.0`；
 - 执行域：kernel thread 已实现，user thread/vCPU 仅有结构占位；
 - 平台验证：x86_64 KVM 与 AArch64 QEMU 示例，测试覆盖 SMP 1/2/4/8；
-- 分发：`include/kt + kernel`、静态库 `libkt.a`、生成的 `kt.h`；
+- 分发：`include/kt + kernel` + `ktypes`、静态库 `libkt.a`、生成的 `kt.h`；
 - 内置 CPU port：默认关闭，可由宿主覆盖；RISC-V64 需显式选择 S/M mode。
 
 进一步阅读：[README](../README.md)、[porting](porting.md)、

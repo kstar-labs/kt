@@ -63,15 +63,17 @@ TEST_SMP_MATRIX  ?= 1 2 4
 
 AR      := ar
 CC      := gcc
+KTYPES_INCLUDE ?= ../ktypes/include
 CFLAGS  := -std=gnu11 -O2 -g -Wall -Wextra -Werror
 CFLAGS  += -ffreestanding -fno-builtin -fno-tree-loop-distribute-patterns
 CFLAGS  += -fno-stack-protector -fno-stack-clash-protection -fno-common
 CFLAGS  += -fno-pic -fno-pie -mcmodel=small -mno-red-zone
 CFLAGS  += -mno-mmx -mno-sse -mno-sse2 -mno-80387
 CFLAGS  += -fno-asynchronous-unwind-tables -fno-unwind-tables
-CFLAGS  += -U_FORTIFY_SOURCE -nostdinc -Iinclude
+CFLAGS  += -U_FORTIFY_SOURCE -nostdinc -Iinclude -I$(KTYPES_INCLUDE)
 CFLAGS  += -DKT_CONFIG_SMP_CPUS=$(SMP)
 CFLAGS  += -MMD -MP
+export KTYPES_INCLUDE
 
 LDFLAGS := -nostdlib -nostartfiles -nodefaultlibs -no-pie
 LDFLAGS += -Wl,-T,arch/x86_64/link.ld

@@ -180,7 +180,7 @@ if (kt_sched_balance_idle()) {
 
 ## 7. 验收清单
 
-- [ ] `make check-release` 在“只有 include/kt + kernel”的 include 根下编译通过
+- [ ] `make check-release` 在包含 `include/kt`、`kernel` 和 `ktypes.h` 的 include 路径下编译通过
 - [ ] `make check-core-portability` 通过
 - [ ] `make release-lib` 生成对象文件和 `build/release/libkt.a`
 - [ ] `make check-link` 用最小 host stub 链接 `libkt.a` 成功

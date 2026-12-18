@@ -1,6 +1,7 @@
 # 单头发布（STB 风格）
 
-运行时源码仍然是 `include/kt/` + `kernel/`。单头 `kt.h` 是生成产物：
+运行时源码仍然是 `include/kt/` + `kernel/`，并依赖共享的 `ktypes.h`。单头
+`kt.h` 是生成产物：
 
 ```sh
 make single-header        # 生成 build/single-header/kt.h
@@ -9,9 +10,10 @@ make check-single-header  # 编译/链接生成的单头
 
 生成器是 [tools/amalgamate.py](../tools/amalgamate.py)。它按公共头的 include
 依赖做拓扑排序，合并公共声明，把私有头文件和 `kernel/**/*.c` 放到
-`#ifdef KT_IMPLEMENTATION` 中，并去掉所有模块内部的 `#include`。生成器遇到
-不在 `include/kt + kernel` 内的 include、公共头依赖私有头、或 include 环会直接失败，
-避免静默生成一个不自洽的文件。
+`#ifdef KT_IMPLEMENTATION` 中，并去掉所有模块内部的 `#include`。`ktypes.h`
+是允许的显式外部依赖，生成器会保留它的 `#include`；其他不在
+`include/kt + kernel` 内的 include、公共头依赖私有头、或 include 环会直接失败，
+避免静默生成一个依赖不明的文件。
 
 生成文件顶部带有版本号和 LICENSE 文本，同时包含如下说明（实际使用方式）：
 
@@ -32,6 +34,8 @@ make check-single-header  # 编译/链接生成的单头
   是全局共享的一份；每个 TU 各有一份副本会破坏 SMP 调度。
 - **所有 TU 使用相同的 `KT_CONFIG_*`。** 配置会影响结构体、容量、每 CPU 数组和
   可选宿主服务。`-D` 覆盖必须在所有包含 `kt.h` 的 TU 中保持一致。
+- **需要 ktypes.h 在 include 搜索路径中。** 生成单头时 `ktypes.h` 的 include
+  会被保留，`kt/types.h` 只把历史 `KT_*` 宏映射到 ktypes 宏。
 - **host/port 仍然由宿主实现。** 单头包含 `kt_port_*`、`kt_port_time_*` 和
   `kt_host_*` 的声明；宿主仍需实现这些函数。日志/延迟观测按
   `KT_CONFIG_ENABLE_LOG` / `KT_CONFIG_ENABLE_LATENCY` 决定是否必需。
