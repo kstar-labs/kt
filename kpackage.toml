@@ -3,7 +3,7 @@ name = "kt"
 version = "0.1.0"
 license = "MIT"
 contract = "kt-host-1"
-repository = "https://github.com/pengzechen/task-lab"
+repository = "https://github.com/kstar-labs/kt"
 include = ["include"]
 
 [generate]
