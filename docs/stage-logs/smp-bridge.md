@@ -107,10 +107,10 @@ TEST PASS: smp
 
 串口快照：
 
-- `logs/smp-bridge-smp2.log`
-- `logs/smp-bridge-smp4.log`
-- `logs/smp-bridge-smp8.log`
-- `logs/smp-bridge-idle-smp{1,4,8}.log`（normal 启动）
+- `docs/logs/smp-bridge-smp2.log`
+- `docs/logs/smp-bridge-smp4.log`
+- `docs/logs/smp-bridge-smp8.log`
+- `docs/logs/smp-bridge-idle-smp{1,4,8}.log`（normal 启动）
 
 ## 失败、修复与负向注入
 

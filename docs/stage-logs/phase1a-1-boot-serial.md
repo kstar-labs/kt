@@ -78,7 +78,7 @@ RESULT: PASS
 ```
 
 SMP=2、SMP=4 输出形式相同，均 PASS。原始串口日志：
-`logs/phase1a-1-smp1.log`、`logs/phase1a-1-smp2.log`、`logs/phase1a-1-smp4.log`。
+`docs/logs/phase1a-1-smp1.log`、`docs/logs/phase1a-1-smp2.log`、`docs/logs/phase1a-1-smp4.log`。
 
 交互运行 smoke test：
 

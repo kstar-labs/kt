@@ -105,8 +105,8 @@ timer IRQ 的尾部和总延迟尾部基本一致，说明在这个“单个 fai
 
 串口快照：
 
-- `logs/phase8a-perf-fair-smp1.log`
-- `logs/phase8a-perf-fair-smp4.log`
+- `docs/logs/phase8a-perf-fair-smp1.log`
+- `docs/logs/phase8a-perf-fair-smp4.log`
 
 ## 失败、修复与自查
 

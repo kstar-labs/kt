@@ -77,7 +77,7 @@ TEST PASS: preempt-enable-sched
 TEST PASS: phase5
 ```
 
-原始日志：`logs/phase5-locks-smp1.log`。
+原始日志：`docs/logs/phase5-locks-smp1.log`。
 
 验收含义：
 

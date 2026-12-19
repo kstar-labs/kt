@@ -90,7 +90,7 @@ TEST PASS: mutex
 TEST PASS: phase6
 ```
 
-原始日志：`logs/phase6-block-smp1.log`。
+原始日志：`docs/logs/phase6-block-smp1.log`。
 
 - `wait-timeout`/`sleep-tick` 用 `timer_ticks` 验证超时至少经过 8 个 tick；
 - wait 队列生产/消费每轮由 `wait_queue_signal_all()` + `sched_yield()` 交替；
@@ -141,7 +141,7 @@ TEST PASS: phase6
 - 最终日志数据：`block: waits=128 consumed=128 mutex=128 mutex_done=2
   ticks=16 trap_sched=16`。
 
-最终串口快照：`logs/phase6-block-smp1.log`。
+最终串口快照：`docs/logs/phase6-block-smp1.log`。
 
 ## 请重点审查
 

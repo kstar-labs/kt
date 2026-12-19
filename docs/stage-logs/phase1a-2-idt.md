@@ -50,7 +50,7 @@ RESULT: PASS
 测试期望新增了 `trap: breakpoint`（证明 handler 打印过）和
 `TEST PASS: interrupts`（证明 INT3 经 IDT 进入并返回），原有
 `boot: BSP reached C`、`TEST PASS: boot-serial` 保持不变。原始日志：
-`logs/phase1a-2-idt-smp1.log`。
+`docs/logs/phase1a-2-idt-smp1.log`。
 
 ## 下一步
 

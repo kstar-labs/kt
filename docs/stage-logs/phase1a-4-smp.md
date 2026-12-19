@@ -105,7 +105,7 @@ TEST PASS: boot-serial
 RESULT: PASS
 ```
 
-所有测试的原始串口日志：`logs/phase1a-4-smp{1,2,4}.log`。
+所有测试的原始串口日志：`docs/logs/phase1a-4-smp{1,2,4}.log`。
 AP trampoline 当前大小 230 字节；链接脚本的 `ASSERT(ap_trampoline_end -
 ap_trampoline_start <= 4096)` 通过。
 
@@ -117,7 +117,7 @@ qemu-system-x86_64 ... -smp 4 -qmp unix:/tmp/qmp.sock,server=on,wait=off \
 # QMP: human-monitor-command {"command-line":"info registers -a"}
 ```
 
-结果（证据在 `logs/phase1a-4-idle-smp4-qmp.txt`）：
+结果（证据在 `docs/logs/phase1a-4-idle-smp4-qmp.txt`）：
 
 ```text
 CPU#0 RIP=0000000000200938 RFL=00000202 HLT=1 CS=0010 CR0=80000033 CR3=0000000000206000

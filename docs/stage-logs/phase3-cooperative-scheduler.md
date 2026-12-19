@@ -95,7 +95,7 @@ TEST PASS: sched
 ```
 
 同一测试在最终代码上连续运行 5 次，全部 PASS。原始串口日志：
-`logs/phase3-sched-smp1.log`。
+`docs/logs/phase3-sched-smp1.log`。
 
 回归：
 

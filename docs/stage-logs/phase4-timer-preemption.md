@@ -89,7 +89,7 @@ TEST PASS: console-lock
 TEST PASS: phase4
 ```
 
-原始日志：`logs/phase4-preempt-smp1.log`（长行较长，按原始串口快照保留）。
+原始日志：`docs/logs/phase4-preempt-smp1.log`（长行较长，按原始串口快照保留）。
 
 回归：
 

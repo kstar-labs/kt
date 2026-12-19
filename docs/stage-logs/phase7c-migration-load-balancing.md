@@ -111,9 +111,9 @@ rq/timer/跨核唤醒之上，让 fair 任务可以自动移动：
 - 正常启动（不带 selftest）SMP=1/4/8 各运行到 `smp: online=N/N` 后进入 idle，
   2 秒超时退出前串口无 `PANIC:`。
 - 串口快照：
-  - `logs/phase7c-balance-smp4.log`
-  - `logs/phase7c-stress-smp4.log`
-  - `logs/phase7c-stress-smp8.log`
+  - `docs/logs/phase7c-balance-smp4.log`
+  - `docs/logs/phase7c-stress-smp4.log`
+  - `docs/logs/phase7c-stress-smp8.log`
 
 ## 失败、修复与自查
 

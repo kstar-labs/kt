@@ -121,12 +121,12 @@ p999/max 明显受 QEMU/KVM 宿主抖动影响。RT 在这次比较里并不保�
 
 串口快照：
 
-- `logs/phase8-rt-order.log`
-- `logs/phase8-rt-wake.log`
-- `logs/phase8-rt-mutex.log`
-- `logs/phase8-rt-mutex-smp4.log`
-- `logs/phase8-rt-perf-smp1.log`、`logs/phase8-rt-perf-smp4.log`
-- `logs/phase8-perf-fair-smp1.log`、`logs/phase8-perf-fair-smp4.log`
+- `docs/logs/phase8-rt-order.log`
+- `docs/logs/phase8-rt-wake.log`
+- `docs/logs/phase8-rt-mutex.log`
+- `docs/logs/phase8-rt-mutex-smp4.log`
+- `docs/logs/phase8-rt-perf-smp1.log`、`docs/logs/phase8-rt-perf-smp4.log`
+- `docs/logs/phase8-perf-fair-smp1.log`、`docs/logs/phase8-perf-fair-smp4.log`
 
 ## 失败、修复与自查
 

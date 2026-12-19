@@ -67,7 +67,7 @@ timeout 3s make run
 # 输出 "idle: no selftest requested; entering idle loop" 后停在 idle，命令 124 超时
 ```
 
-原始日志：`logs/phase1a-3-lapic-smp1.log`。
+原始日志：`docs/logs/phase1a-3-lapic-smp1.log`。
 
 ## 下一步
 

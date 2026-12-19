@@ -96,10 +96,10 @@ TEST PASS: affinity
 
 SMP=4/8 的 affinity 行对应为 `cpus=4`/`cpus=8`。串口快照：
 
-- `logs/phase7a-fair-smp1.log`
-- `logs/phase7a-affinity-smp2.log`
-- `logs/phase7a-affinity-smp4.log`
-- `logs/phase7a-affinity-smp8.log`
+- `docs/logs/phase7a-fair-smp1.log`
+- `docs/logs/phase7a-affinity-smp2.log`
+- `docs/logs/phase7a-affinity-smp4.log`
+- `docs/logs/phase7a-affinity-smp8.log`
 
 ## 失败、修复与自查
 

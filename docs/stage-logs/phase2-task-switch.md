@@ -6,7 +6,7 @@
   canary 与 callee-saved 验收
 
 > 协作说明：用户于 2026-12-15 明确选择“AI 写实现、用户审查”。本阶段按此执行，
-> 放宽了 `TASK_LEARNING_PLAN.md` §6.2 中 switch/调度器/锁由用户先写的默认分工；
+> 放宽了 `docs/TASK_LEARNING_PLAN.md` §6.2 中 switch/调度器/锁由用户先写的默认分工；
 > 下面的审查问题和契约供用户逐项检查。
 
 ## 实现
@@ -87,7 +87,7 @@ TEST PASS: stack-canary
 TEST PASS: task-switch
 ```
 
-原始串口日志：`logs/phase2-task-switch-smp1.log`。
+原始串口日志：`docs/logs/phase2-task-switch-smp1.log`。
 
 阶段 1a 回归：
 

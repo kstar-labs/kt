@@ -1,8 +1,8 @@
 # task-lab 开发记录
 
 > 这是 task-lab 发展过程的记录和学习日志，保留阶段实现细节和历史路径。
-> 当前 `kt` 库的入口、发布边界和宿主接入方式见 [README.md](README.md)、
-> [docs/porting.md](docs/porting.md) 和 [docs/extensions.md](docs/extensions.md)。
+> 当前 `kt` 库的入口、发布边界和宿主接入方式见 [README.md](../README.md)、
+> [docs/porting.md](porting.md) 和 [docs/extensions.md](extensions.md)。
 > 下文出现的“当前状态/当前约定”是各阶段完成时的快照，不代表最新接口。
 
 Avatar OS task 专项学习项目：用 **x86_64 + QEMU/KVM** 做一个 kernel-only（只有内核线程）的小内核，逐阶段学习任务切换、调度、中断、锁与 RT。
@@ -459,7 +459,7 @@ CPU hotplug 和运行中任务迁移等后续内容尚未开始。任务退出/j
   和 hrtimer 队列由独立 `kernel/time/` 模块拥有，硬件时钟读取、one-shot 编程和定时器
   中断入口在 `port/x86_64/time_port.c`。任务/栈/ext 暂保留静态池。公共 API 已
   统一到 `include/kt/`、`kt_`/`KT_` 命名空间；porting contract 见
-  [docs/porting.md](docs/porting.md)。
+  [docs/porting.md](porting.md)。
 - 低地址 `0x7000..0x7FFF` 被 AP trampoline/mailbox 占用；未来分配器必须避开。
 - GDT/页表/IDT 目前是共享的全局结构；没有每 CPU 的 TSS 或页表。
 - 调度器当前有 RT、fair 与 idle 三个类；fair 是简化的 weight+vruntime，RT
@@ -649,7 +649,7 @@ normal 模式下每个 AP 也会初始化 scheduler/idle/timer，随后所有核
 - 每个 CPU（`SMP=1`）的 online 行；QEMU 退出码为 1；不能有 `PANIC:`。
 
 `test-phase5` 同样显式拒绝 `SMP!=1`；测试文件用编译期断言要求
-`kt_spinlock_t` 只包含 lock word。原始日志：`logs/phase5-locks-smp1.log`。
+`kt_spinlock_t` 只包含 lock word。原始日志：`docs/logs/phase5-locks-smp1.log`。
 
 `make test-phase6` 通过 cmdline 中的 `selftest=block` 触发阶段 6 验收，
 要求：
@@ -665,7 +665,7 @@ normal 模式下每个 AP 也会初始化 scheduler/idle/timer，随后所有核
 - 每个 CPU（`SMP=1`）的 online 行；QEMU 退出码为 1；不能有 `PANIC:`。
 
 `test-phase6` 同样显式拒绝 `SMP!=1`。原始日志：
-`logs/phase6-block-smp1.log`。
+`docs/logs/phase6-block-smp1.log`。
 
 `make test-smp` 通过 cmdline 中的 `selftest=smp` 触发 SMP bridge 验收，Makefile
 要求 `SMP>=2`；`test-smp-matrix` 默认依次跑 SMP=2 和 SMP=4，SMP=8 可手动跑
@@ -933,7 +933,7 @@ main 上带回归验证）：
   工具宏使用 `KT_` 前缀。宿主兼容头、宿主服务和参考 port 保持宿主命名。
 
 完整的 port API、宿主必须交付的 tick/trap/IPI/idle 事件、当前时间/内存依赖和
-后续拆分计划见 [docs/porting.md](docs/porting.md)。
+后续拆分计划见 [docs/porting.md](porting.md)。
 
 ## 任务执行域扩展（kt_task_ext）
 
@@ -967,7 +967,7 @@ main 上带回归验证）：
 `docs/stage-logs/` 与 `docs/adr/` 是历史记录，保留当时的文件路径；当前源码布局：
 
 ```text
-TASK_LEARNING_PLAN.md    学习计划
+docs/TASK_LEARNING_PLAN.md    学习计划
 include/                 宿主兼容头（cpu/latency/trap/lapic/console/...）与 arch/x86_64/ 架构原语
 include/kt/              可移植模块公共头（config/host/version/kt/kernel_cpu/kernel_port/time_port/sched/sched_class/sched_prio/rt_mutex/task/task_ext/time/timer/hrtimer/list/preempt/spinlock/...）
 arch/x86_64/             启动、异常入口、AP trampoline、LAPIC、TSC/PIT 与忙等延迟、task switch、链接脚本、CPU bring-up
@@ -984,7 +984,7 @@ docs/adr/                设计决策（0001 启动；0002 SMP；0003 console �
 docs/review/             commit 审查账本（commit-audit.md）
 docs/stage-logs/         阶段日志（实现、失败、修复、观察）
 docs/porting.md          架构 port API、宿主事件和当前模块化边界
-logs/                    里程碑原始测试日志快照
+docs/logs/                    里程碑原始测试日志快照
 ```
 
 ## 当前约定
