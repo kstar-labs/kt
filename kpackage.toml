@@ -6,6 +6,9 @@ contract = "kt-host-1"
 repository = "https://github.com/kstar-labs/kt"
 include = ["include"]
 
+[build]
+sources = ["kpm/kt_impl.c"]
+
 [generate]
 argv = ["make", "single-header"]
 version = "0.1.0"
