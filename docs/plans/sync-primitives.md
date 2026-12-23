@@ -1,0 +1,210 @@
+# kt 同步原语实施计划：completion、semaphore、sleeping rwlock
+
+状态：进行中（分支 `sync-primitives`）。  
+目标：在不新增 host port、不改变调度器核心的前提下，为 kt 增加三个可复用同步原语，并使用测试先行的方式推进。
+
+## 1. 范围与约束
+
+### 目标
+
+- `kt_completion`：一次性完成事件，支持单次完成、全部完成、超时和 `try_wait`；
+- `kt_sem`：计数信号量，支持阻塞获取、非阻塞获取、超时获取和 IRQ 安全释放；
+- `kt_rwlock`：可睡眠读写锁，多 reader 并发、单 writer 独占、writer 优先；
+- 为三者提供语义测试和性能测试；
+- 对 rwlock 先使用 mutex 作为基线测量性能，再实现 rwlock 并比较；
+- 更新 kt 文档和版本，保持现有回归通过。
+
+### 非目标
+
+- PI semaphore / PI rwlock；
+- spin rwlock；
+- lockdep；
+- rwlock 递归读、读锁升级、写锁降级；
+- 动态内存分配；
+- NMI 支持；
+- 通用 timer callback；
+- CPU 热插拔。
+
+### 硬性约束
+
+- 不新增 `kt_host_*` 或 `kt_port_*` 接口；
+- host contract 保持 `kt-host-1`；
+- 所有对象由调用者提供，kt 不做动态分配；
+- 阻塞操作只能在普通任务上下文、`preempt_count == 0`、本地中断使能时调用；
+- 唤醒操作只做记账和唤醒，永不调度，可在 IRQ 上下文调用；
+- 原语内部锁顺序固定为：**原语内部 spinlock → CPU rq_lock**；
+- 不新增调度器特性，不改变现有 fair/RT/idle 行为。
+
+## 2. 公共 API 和语义
+
+### 2.1 completion
+
+```c
+typedef struct kt_completion { ... } kt_completion_t;
+
+void kt_completion_init(kt_completion_t *c);
+void kt_completion_wait(kt_completion_t *c);
+bool kt_completion_wait_timeout(kt_completion_t *c, uint32_t timeout_ticks);
+bool kt_completion_try_wait(kt_completion_t *c);
+void kt_completion_complete(kt_completion_t *c);
+void kt_completion_complete_all(kt_completion_t *c);
+bool kt_completion_done(const kt_completion_t *c);
+```
+
+- `complete()` 递增完成计数并唤醒一个等待者；
+- `wait()` 消费一个完成计数；没有完成时阻塞；
+- `complete_all()` 设置持久完成状态并唤醒所有等待者；
+- `wait_timeout()` 超时返回 false；
+- `try_wait()` 不阻塞地消费；
+- `done()` 只查询不消费；
+- 只有确认没有等待者后才能重新 `init()`；
+- `complete()`/`complete_all()` 可在 IRQ 上下文调用。
+
+### 2.2 semaphore
+
+```c
+typedef struct kt_sem { ... } kt_sem_t;
+
+void kt_sem_init(kt_sem_t *sem, uint32_t initial_count);
+void kt_sem_down(kt_sem_t *sem);
+bool kt_sem_trydown(kt_sem_t *sem);
+bool kt_sem_down_timeout(kt_sem_t *sem, uint32_t timeout_ticks);
+void kt_sem_up(kt_sem_t *sem);
+```
+
+- `count` 是权威状态；
+- `down()` 在计数大于 0 时减一并返回，否则阻塞；
+- `up()` 增加计数并唤醒一个有效等待者；
+- 计数溢出视为编程错误，直接 panic；
+- 等待者被唤醒后重新检查计数，不假设自己已经获得一个计数；
+- 不保证严格 FIFO；需要所有权公平的场景使用 mutex/rt_mutex；
+- `down()`/`down_timeout()` 只能在任务上下文调用，`up()` 可在 IRQ 上下文调用。
+
+### 2.3 sleeping rwlock
+
+```c
+typedef struct kt_rwlock { ... } kt_rwlock_t;
+
+void kt_rwlock_init(kt_rwlock_t *rw);
+void kt_rwlock_read_lock(kt_rwlock_t *rw);
+void kt_rwlock_read_unlock(kt_rwlock_t *rw);
+void kt_rwlock_write_lock(kt_rwlock_t *rw);
+void kt_rwlock_write_unlock(kt_rwlock_t *rw);
+bool kt_rwlock_read_trylock(kt_rwlock_t *rw);
+bool kt_rwlock_write_trylock(kt_rwlock_t *rw);
+```
+
+- 多 reader 可并发持有；
+- writer 独占；
+- 有 writer 正在等待时，新 reader 阻塞（writer 优先）；
+- 最后一个 reader 释放后若存在等待 writer，唤醒一个 writer；
+- writer 释放后优先唤醒等待 writer，否则唤醒等待 reader；
+- 不保证严格 FIFO；之后如需严格公平可另做 phase-fair 设计；
+- 不支持递归读、读锁升级、写锁降级；
+- 不支持 PI；
+- 第一版不支持超时；
+- 阻塞操作只能在任务上下文调用。
+
+## 3. 测试先行策略
+
+先提交测试，再提交实现。测试分三类：
+
+1. **语义测试**：每个原语的行为、上下文约束和竞争条件；
+2. **SMP 压力测试**：多任务、多 CPU 下的唤醒、超时和竞争；
+3. **性能测试**：rwlock 的 mutex 基线和 rwlock 对比。
+
+测试不会只验证“能编译”，还必须检查：
+
+- 等待者确实阻塞并在正确条件下被唤醒；
+- 超时和信号竞争不会丢失计数/唤醒；
+- IRQ 中 `up()`/`complete()` 不调度但能唤醒任务；
+- 释放路径只唤醒一个 writer 或一批 reader；
+- SMP 下没有重复计数、丢失唤醒或错误互斥；
+- 所有新增路径保持现有 kt selftest 通过。
+
+### 3.1 rwlock mutex 基线性能测试
+
+在实现 rwlock 之前，先使用现有 `kt_mutex` 实现相同临界区的基线：
+
+- 4 个 reader 任务固定到 4 个 CPU；
+- 每个任务执行相同次数的 read-only 临界区访问；
+- 临界区内读取共享值、更新本地校验和，并调用 `kt_sched_yield()` 放大持有时间；
+- 统计：
+
+  - 总时间（ns）；
+  - 每操作时间（ns/op）；
+  - 总操作数（ops）；
+  - 每个任务的校验和。
+
+该测试作为 `mutex` 基线先运行并记录结果。实现 `kt_rwlock` 后添加相同负载的 rwlock 版本，使用相同任务数、CPU 数和迭代次数比较：
+
+- read-only 负载应体现 reader 并行度差异；
+- 混合负载另外测试 writer 进入后的互斥和唤醒行为。
+
+不对性能结果做硬编码断言；性能对比用于观测和文档记录，功能正确性才通过/失败判定。QEMU/KVM 的噪声需要在比较时说明。
+
+## 4. 推进步骤
+
+### Phase 0：计划和测试骨架
+
+- 保存本计划文档；
+- 创建本分支；
+- 添加测试头文件/测试文件骨架和测试命令；
+- 先用 mutex 跑通 rwlock 基线性能测试并记录结果。
+
+### Phase 1：completion
+
+- 先写 completion 语义测试；
+- 实现 `include/kt/completion.h` 和 `kernel/locking/completion.c`；
+- 检查单核语义、超时、IRQ 完成和 SMP 竞争；
+- 更新文档。
+
+### Phase 2：semaphore
+
+- 先写 semaphore 语义测试；
+- 实现 `include/kt/sem.h` 和 `kernel/locking/sem.c`；
+- 检查初始计数、阻塞/唤醒、超时、计数溢出和 SMP 竞争；
+- 更新文档。
+
+### Phase 3：rwlock
+
+- 先写 rwlock 语义测试；
+- 实现 `include/kt/rwlock.h` 和 `kernel/locking/rwlock.c`；
+- 跑读者并发、writer 独占、writer 优先、最后 reader 唤醒 writer 等测试；
+- 跑与 mutex 基线相同参数的 rwlock 性能测试并记录对比；
+- 更新文档。
+
+### Phase 4：集成、回归和发布
+
+- 把新头文件加入 `include/kt/kt.h`；
+- 把新实现加入单头生成和 `kpm/kt_impl.c` 的源列表；
+- 添加 Makefile 测试入口和 selftest 分发；
+- 运行：
+  - 现有 kt 全量测试；
+  - SMP 1 / 4 / 8 矩阵；
+  - `check-release`；
+  - `check-single-header`；
+  - `check-core-portability`；
+- 更新 README 能力表；
+- 版本从 `0.1.0` 升到 `0.2.0`，host contract 保持 `kt-host-1`；
+- 通过评审后更新标签/分支，再决定是否更新 mykernel 的 kt pin。
+
+## 5. 验收标准
+
+- 三个原语 API 和语义与本文一致；
+- 新增测试全部通过；
+- 现有 kt selftest 全部通过；
+- SMP 压力测试通过；
+- completion/semaphore 的 IRQ 唤醒路径通过；
+- rwlock 的读写互斥、reader 并发和 writer 优先测试通过；
+- mutex 基线数据和 rwlock 对比数据已记录；
+- 单头、release、portability 检查通过；
+- 没有新增 host port，没有改变 `kt-host-1`。
+
+## 6. 当前状态记录
+
+- 计划已创建；
+- 尚未开始原语实现；
+- 等待 mutex 基线测试测量和记录。
+
+后续每完成一个阶段，在此追加测量结果、提交和剩余风险。
