@@ -1,6 +1,6 @@
 # CBMC harness
 
-当前有十一个可运行的 bounded harness，均通过 CBMC 5.95.1：
+当前有十五个可运行的 bounded harness，均通过 CBMC 5.95.1：
 
 - `sem_harness.c`：semaphore 非阻塞 `trydown`/`up` 路径；
 - `completion_harness.c`：completion 非阻塞 `complete`/`complete_all`/`try_wait` 路径；
@@ -15,7 +15,11 @@
 - `sched_class_harness.c`：真实 fair/RT/idle class 的 enqueue/pick_next/tick，
   fair 权重与 vruntime、RT 优先级和 RR slice；
 - `sched_balance_harness.c`：unpinned placement、idle pull、READY 迁移和 BLOCKED
-  tick deadline 重基。
+  tick deadline 重基；
+- `spinlock_harness.c`：真实 spinlock 的 lock/unlock、preempt 计数、IRQ save/restore；
+- `waitqueue_harness.c`：真实 waitqueue 的 cond 重查、signal one/all、stale node 和阻塞等待；
+- `mutex_harness.c`：真实 mutex 的空闲获取、FIFO wake-one 和阻塞获取循环；
+- `rt_mutex_harness.c`：真实 rt_mutex 的 trylock/unlock、一级 PI 和二级 H→M→L PI 链。
 
 ## 运行
 
@@ -53,6 +57,10 @@ task_exit_harness   : VERIFICATION SUCCESSFUL
 scheduler_harness   : VERIFICATION SUCCESSFUL
 sched_class_harness : VERIFICATION SUCCESSFUL
 sched_balance_harness: VERIFICATION SUCCESSFUL
+spinlock_harness    : VERIFICATION SUCCESSFUL
+waitqueue_harness   : VERIFICATION SUCCESSFUL
+mutex_harness       : VERIFICATION SUCCESSFUL
+rt_mutex_harness    : VERIFICATION SUCCESSFUL
 ```
 
 ## 覆盖限制
@@ -69,6 +77,13 @@ sched_balance_harness: VERIFICATION SUCCESSFUL
 - sched_balance_harness 关闭 `--conversion-check`：`kt_timer_tick_reached()` 使用
   `(int32_t)(now - deadline)` 的有符号回绕惯用法，这是项目已有的实现假设，建议另行
   做可移植性审查；其余 signed-overflow/pointer-overflow 和不变量断言保留；
+- spinlock harness 只覆盖无竞争的单线程 lock/unlock 和 preempt/IRQ 状态；并发自旋由
+  Spinlock.tla 覆盖；
+- waitqueue/mutex/rt_mutex harness 使用调度器/任务 block/unblock stub 和 peer-wakeup
+  hooks；RTMutex 的二级链由手工构造的 H/M/L 状态加 PI 传播检查覆盖，不是完整调度器
+  交错；
+- 锁栈的 TLA+/C 映射和未完成 simulation obligations 见
+  [lock-c-refinement.md](../../docs/verification/lock-c-refinement.md)；
 - spinlock 用 stub 替代，没有建模并发获取；
 - blocking、wakeup、timeout、PI、IRQ 交错和迁移依赖 TLA+ 模型和后续 CBMC 工作；
 - 端口/汇编和 C11 原子语义仍是 refinement 计划中的 TCB。

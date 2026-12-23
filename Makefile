@@ -1117,10 +1117,18 @@ verify-cbmc:
 	$(CBMC) $(CBMC_BALANCE_FLAGS) $(CBMC_DEFS) -DKT_CONFIG_SMP_CPUS=2 -I include -I kernel/sched -I $(KTYPES_INCLUDE) \
 		verification/cbmc/sched_balance_harness.c verification/cbmc/balance_stubs.c \
 		kernel/sched/sched_balance.c kernel/sched/sched_fair.c kernel/sched/sched_idle.c
+	$(CBMC) $(CBMC_FLAGS) $(CBMC_DEFS) -I include -I $(KTYPES_INCLUDE) \
+		verification/cbmc/spinlock_harness.c verification/cbmc/spinlock_stubs.c kernel/locking/spinlock.c
+	$(CBMC) $(CBMC_FLAGS) $(CBMC_DEFS) -I include -I $(KTYPES_INCLUDE) \
+		verification/cbmc/waitqueue_harness.c verification/cbmc/waitqueue_stubs.c kernel/locking/waitqueue.c
+	$(CBMC) $(CBMC_FLAGS) $(CBMC_DEFS) -I include -I $(KTYPES_INCLUDE) \
+		verification/cbmc/mutex_harness.c verification/cbmc/waitqueue_stubs.c kernel/locking/mutex.c
+	$(CBMC) $(CBMC_FLAGS) $(CBMC_DEFS) -I include -I $(KTYPES_INCLUDE) \
+		verification/cbmc/rt_mutex_harness.c verification/cbmc/rt_mutex_stubs.c kernel/locking/mutex_rt.c
 
 verify-tla:
 	@test -f "$(TLA2TOOLS_JAR)" || { echo "missing TLA2 tools: $(TLA2TOOLS_JAR)"; exit 1; }
-	cd verification/tla && for m in Semaphore Completion RWLock SchedulerIRQ SchedulerLocks SchedulerCombined TaskLifecycle SchedulerClasses LoadBalance Timers TimerMigration; do \
+	cd verification/tla && for m in Semaphore Completion RWLock SchedulerIRQ SchedulerLocks SchedulerCombined TaskLifecycle SchedulerClasses LoadBalance Spinlock WaitQueue Mutex RTMutex Timers TimerMigration; do \
 		java -XX:+UseParallelGC -cp "$(TLA2TOOLS_JAR)" \
 			tlc2.TLC -config "$$m.cfg" -metadir "/tmp/kt-tlc-$$m" "$$m.tla" || exit 1; \
 	done

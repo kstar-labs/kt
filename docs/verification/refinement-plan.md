@@ -1,6 +1,6 @@
 # kt TLA+ → C → 汇编/端口 refinement 计划
 
-状态：**计划，不是已完成的证明**。当前仓库有十一个 TLA+ 模型和十一个 CBMC harness，
+状态：**计划，不是已完成的证明**。当前仓库有十五个 TLA+ 模型和十五个 CBMC harness，
 但它们还不是 TLA+ 规范到 C 实现的 refinement 证明，也没有从 C 到汇编/端口的
 machine-checked refinement。
 
@@ -32,6 +32,10 @@ C 实现（kernel/ include/）
 | `TaskLifecycle.tla` | `task.c` 的 create/enqueue/exit/join/slot 回收 | bit 槽/generation、DEAD/exit.done、join claim/release；不建模真实栈/调度切换 |
 | `SchedulerClasses.tla` | `sched_fair.c`、`sched_rt.c`、`sched_idle.c` | RT/fair/idle 选择、vruntime 权重、RR slice；单 CPU |
 | `LoadBalance.tla` | `sched_balance.c` 的 placement/migration | unpinned fair 放置、idle pull、RT/pinned/hrtimer 不迁移；2 CPU |
+| `Spinlock.tla` | `spinlock.c` | lock word、spin/holding、plain/irq 模式、preempt/IRQ；C 级 bounded harness |
+| `WaitQueue.tla` | `waitqueue.c` | cond、waiters、stale timeout node、signal one/all；C 级 bounded harness |
+| `Mutex.tla` | `mutex.c` | owner、FIFO waiters、block/unlock；C 级 bounded harness |
+| `RTMutex.tla` | `mutex_rt.c` | owner/waiters/blocked_on、PI 继承、直接交接；C 级二级 PI 链 harness |
 | `Timers.tla` | `kernel/time/timer.c`、`hrtimer.c` 及 `kt_task_sleep_*` | tick/nextTick/armed/hrtimer deadline；单 CPU、无迁移重基、无 liveness |
 | `TimerMigration.tla` | `kt_task_set_affinity()` 的 tick deadline 重基 | 每 CPU tick 域偏移、absolute/local deadline、hrtimer 不可迁移 |
 
@@ -96,8 +100,8 @@ CBMC harness 当前只检查非阻塞或初始化/句柄/基本调度路径，�
 
 ## 4. 工具路线
 
-- **CBMC**：继续扩展 task create、timeout/PI/rt_mutex 和调度器 class 路径的 bounded
-  harness；join/block/exit 和 scheduler enqueue/schedule 已有 bounded harness；
+- **CBMC**：继续扩展 timeout/PI/rt_mutex 的深路径和更多调度器 class 语义；
+  lock、task lifecycle、join/block/exit、scheduler enqueue/schedule 已有 bounded harness；
 - **Frama-C/ACSL**：对顺序 C 模块写函数契约，验证局部状态机和边界；
 - **GenMC/herd7**：核查 C11 atomics、发布/获取和弱内存；
 - **TLA+ / TLAPS（如可用）** 或人工 refinement mapping：证明 C 动作到 TLA+ action
@@ -107,8 +111,8 @@ CBMC harness 当前只检查非阻塞或初始化/句柄/基本调度路径，�
 
 ## 5. 下一步优先级
 
-1. 增加 scheduler 的远端 rq_lock、IRQ handler 取锁、迁移和锁序模型；
-2. 给 CBMC 增加 timeout/PI/rt_mutex 和调度器 class 路径的 bounded harness；
+1. 增加 idle、完整 scheduler combined 策略/扫描和真实 class/context-switch 语义；
+2. 在锁栈选择一个最小模块做 Frama-C/ACSL 或人工 simulation proof 试点；
 3. 在 CBMC 中建立可观测的抽象状态断言，逐步接近 refinement obligation；
 4. 把 C11 atomics 和端口/汇编合同单列出来；
 5. 再评估是否值得对部分模块做 Frama-C 证明和完整 refinement。

@@ -1,6 +1,6 @@
 # kt core 形式化验证计划
 
-状态：进行中。semaphore、completion、rwlock、scheduler/IRQ、scheduler locks、scheduler combined、task lifecycle、scheduler classes、load balance、timers 和 timer migration 的 TLA+ 模型已完成并通过 TLC；十一个 CBMC harness 已完成并通过。idle、完整调度器策略/扫描、timeout/PI、弱内存和 C/asm refinement 尚未完成。
+状态：进行中。semaphore、completion、rwlock、scheduler/IRQ、scheduler locks、scheduler combined、task lifecycle、scheduler classes、load balance、spinlock、waitqueue、mutex、rt_mutex、timers 和 timer migration 的 TLA+ 模型已完成并通过 TLC；十五个 CBMC harness 已完成并通过。idle、完整调度器策略/扫描、timeout/PI 的完整 boundary、弱内存和最终 C/asm refinement 尚未完成。
 
 ## 1. 边界
 
@@ -17,7 +17,7 @@
 - 中断控制器、LAPIC/GIC、硬件定时器；
 - 编译器、C11 原子语义和宿主提供的 `kt_host_*`。
 
-完整 refinement（抽象规范 → C → 二进制）不在当前阶段范围内。
+完整的 C/asm refinement 仍是后续目标；当前已建立 TLA+/C 映射和 bounded C harness（见 `lock-c-refinement.md`）。
 
 ## 2. 工具
 
@@ -92,6 +92,23 @@
 这些模型都没有 timeout/signal 的确定性同 tick 竞争、严格公平性或 liveness 证明；
 semaphore/completion 的 timer 事件是过度近似。rwlock 模型不含超时、递归、升级/降级
 和 trylock。
+
+### WP1c：锁栈与 C refinement 起点
+
+新增四个 TLA+ 模型：
+
+- `Spinlock.tla`：锁 word owner、spin/holding、plain/irq 获取、preempt/IRQ save-restore；
+  TLC：37 states generated，17 distinct，无错误。
+- `WaitQueue.tla`：条件重查、signal-one/all、timeout stale node、queue/state 不变量；
+  TLC：344 states generated，55 distinct，无错误。
+- `Mutex.tla`：owner、FIFO waiters、block/unlock/wake、非递归约束；
+  TLC：37 states generated，19 distinct，无错误。
+- `RTMutex.tla`：owner/waiter/blocked_on、优先级继承、最高优先级直接交接、无等待环假设；
+  TLC：373 states generated，106 distinct，无错误。
+
+C 级新增四个 harness，直接编译 `spinlock.c`、`waitqueue.c`、`mutex.c`、`mutex_rt.c`，
+详见 `verification/cbmc/README.md`。`lock-c-refinement.md` 给出了状态映射、动作对应、
+TCB/假设和仍然缺少的 simulation/refinement obligations。
 
 ### WP1b：task 完整生命周期
 
@@ -168,7 +185,7 @@ RT/fair、`preempt_count` 和 liveness。
 - 断言状态不变量和内存安全；
 - 对自定义上下文切换和任意 IRQ 交错使用 TLA+ 抽象，不能指望 CBMC 完整模拟。
 
-当前已完成十一个 bounded harness：
+当前已完成十五个 bounded harness：
 
 - `verification/cbmc/sem_harness.c`
 - `verification/cbmc/completion_harness.c`
@@ -181,9 +198,13 @@ RT/fair、`preempt_count` 和 liveness。
 - `verification/cbmc/scheduler_harness.c`
 - `verification/cbmc/sched_class_harness.c`
 - `verification/cbmc/sched_balance_harness.c`
-- stubs：`stubs.c`、`task_stubs.c`、`sched_stubs.c`、`class_stubs.c`、`balance_stubs.c`
+- `verification/cbmc/spinlock_harness.c`
+- `verification/cbmc/waitqueue_harness.c`
+- `verification/cbmc/mutex_harness.c`
+- `verification/cbmc/rt_mutex_harness.c`
+- stubs 与 hooks 位于 `verification/cbmc/`
 - 运行：`make verify-cbmc`，CBMC 5.95.1；
-- 十一个 harness 均 `VERIFICATION SUCCESSFUL`；
+- 十五个 harness 均 `VERIFICATION SUCCESSFUL`；
 - 所有 harness 启用 unwinding assertions；scheduler harness 使用 `--unwind 128`
   覆盖 `kt_sched_init()` 的 100 个 RT 优先级循环；
 - semaphore/completion 只验证无 waiter 的非阻塞路径；rwlock 增加 waiter 唤醒、
@@ -201,6 +222,9 @@ RT/fair、`preempt_count` 和 liveness。
   placement、idle pull、READY 迁移和 BLOCKED tick deadline 重基；该 harness 关闭
   `--conversion-check`，因为 `kt_timer_tick_reached()` 的 `(int32_t)(now - deadline)`
   是项目已有的有符号回绕惯用法，仍需单独做可移植性审查；
+- 锁 harness 直接编译真实 spinlock/waitqueue/mutex/rt_mutex 实现，验证锁字、preempt/IRQ
+  flags、waiter 链表、阻塞/唤醒、FIFO mutex 和两级 PI 继承；调度器/任务上下文仍由
+  stub/hook 提供；
 - timeout/PI、rt_mutex、完整调度器的 block/wake 语义和弱内存仍由 TLA+ 或后续
   CBMC 工作覆盖。
 
@@ -244,10 +268,10 @@ RT/fair、`preempt_count` 和 liveness。
 
 ## 5. 当前结论
 
-semaphore/completion/rwlock/scheduler-IRQ/scheduler-locks/scheduler-combined/timers/
-timer-migration 的协议模型都已通过 TLC；十一个 CBMC harness 也通过。验证仍停留在
-协议层和小范围 C 状态逻辑，没有 task create、完整的任务/调度器阻塞语义、弱内存
-或 C/asm refinement。TLC 首次运行发现并纠正了 semaphore 的错误安全性质假设
-（`MaxCount` 不限制并发 permit holder 数）。下一步应补 task create 和其余 C 路径、
-scheduler combined 的迁移/策略模型，并执行 refinement plan 中的状态映射和端口
-合同工作。
+semaphore/completion/rwlock/scheduler-IRQ/scheduler-locks/scheduler-combined/
+task-lifecycle/scheduler-classes/load-balance/spinlock/waitqueue/mutex/rt_mutex/timers/
+timer-migration 的协议模型都已通过 TLC；十五个 CBMC harness 也通过。验证仍停留在
+协议层和小范围 C 状态逻辑，没有 idle、完整任务/调度器阻塞语义、timeout/PI 的完整
+边界、弱内存或 C/asm refinement。TLC 首次运行发现并纠正了 semaphore 的错误安全性质
+假设（`MaxCount` 不限制并发 permit holder 数）。下一步应补 idle/完整调度器语义和
+timeout/PI 等 C 路径，并在锁栈试点 simulation/refinement proof。

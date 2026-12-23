@@ -19,6 +19,10 @@ verification/
 - `verification/tla/TaskLifecycle.tla` / `TaskLifecycle.cfg`
 - `verification/tla/SchedulerClasses.tla` / `SchedulerClasses.cfg`
 - `verification/tla/LoadBalance.tla` / `LoadBalance.cfg`
+- `verification/tla/Spinlock.tla` / `Spinlock.cfg`
+- `verification/tla/WaitQueue.tla` / `WaitQueue.cfg`
+- `verification/tla/Mutex.tla` / `Mutex.cfg`
+- `verification/tla/RTMutex.tla` / `RTMutex.cfg`
 - `verification/tla/Timers.tla` / `Timers.cfg`
 - `verification/tla/TimerMigration.tla` / `TimerMigration.cfg`
 
@@ -65,7 +69,11 @@ java -cp ~/.local/share/formal-verification/tla2tools.jar \
 - timers：硬件 timer 始终 arm 到最早事件、不提前完成 hrtimer、等待 hrtimer
   的 deadline 有效且 `armed <= deadline`；
 - timer migration：tick deadline 按 CPU tick 域重基时保持绝对唤醒 tick，
-  hrtimer 任务在等待期间不被迁移。
+  hrtimer 任务在等待期间不被迁移；
+- spinlock：plain/irq 获取、spin/holding、preempt/IRQ save-restore、互斥；
+- waitqueue：条件重查、signal-one/all、timeout stale node 清理；
+- mutex：owner/FIFO waiters、非递归、block/unlock/wake；
+- rt_mutex：等待队列、优先级继承、最高优先级直接交接、无环等待图假设。
 
 semaphore/completion 的 timer 事件可以对任意 waiting/ready 任务发生，是过度近似；
 安全属性在该近似下成立。rwlock 模型不含超时、递归、升级/降级或 trylock。
@@ -77,23 +85,25 @@ timers 模型是单 CPU；`TimerMigration` 单独建模两个 CPU 的 tick 域�
 
 ## CBMC
 
-十一个 harness：
+十五个 harness：
 
 ```sh
 make verify-cbmc
 ```
 
-当前十一个 harness 均为 `VERIFICATION SUCCESSFUL`，启用 unwinding assertions。
+当前十五个 harness 均为 `VERIFICATION SUCCESSFUL`，启用 unwinding assertions。
 说明和限制见 [cbmc/README.md](cbmc/README.md)。
 
 ## Refinement
 
-TLA+ → C → 汇编/端口的 refinement 目前只有计划，不是证明。见
-[refinement-plan.md](../docs/verification/refinement-plan.md)。
+TLA+ → C → 汇编/端口的 refinement 目前只有计划、映射和 bounded C 证据，不是证明。见
+[refinement-plan.md](../docs/verification/refinement-plan.md) 和
+[lock-c-refinement.md](../docs/verification/lock-c-refinement.md)。
 
 ## 下一步
 
-- CBMC 的 timeout/PI/rt_mutex 和更多弱内存路径
+- CBMC 的 timeout/PI/rt_mutex 深路径和更多弱内存路径
 - idle、完整 scheduler combined 策略/扫描与真实 class/context-switch 语义
 - hrtimer 队列、硬件 timer 和 timer/migration 的联合模型
-- 弱内存、端口/汇编合同和 refinement 的状态映射
+- 锁栈的 Frama-C/ACSL 或 simulation proof 试点
+- 端口/汇编合同和 C/asm refinement
