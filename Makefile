@@ -143,7 +143,8 @@ C_SRCS   := \
 	tests/review_races_selftest.c \
 	tests/review_core_selftest.c \
 	tests/review_units_selftest.c \
-	tests/review_api_selftest.c
+	tests/review_api_selftest.c \
+	tests/rwlock_bench_selftest.c
 
 ASM_SRCS := arch/x86_64/boot.S arch/x86_64/exception.S \
             arch/x86_64/ap_trampoline.S arch/x86_64/switch.S \
@@ -160,7 +161,7 @@ QEMU_BASE := -machine q35 -enable-kvm -cpu host -smp $(SMP) -m 256M \
              -display none -no-reboot
 QEMU_RUN  := $(QEMU_BASE) -serial mon:stdio -kernel $(KERNEL_BIN)
 
-.PHONY: all kernel run test test-phase2 test-phase3 test-phase4 test-phase5 test-phase6 test-smp test-smp-matrix test-class-coexist test-fair test-affinity test-phase7a test-balance test-balance-stress test-phase7c test-phase7 test-perf test-rt-order test-rt-wake test-rt-mutex test-rt-mutex-smp test-rt-perf test-rt test-task-exit test-task-exit-matrix test-review-timeout test-review-affinity test-review-wait test-review-timebase test-review-lifecycle test-review-fair test-review-rt test-review-races test-review-core test-review-units test-review-api check-core-portability check-release release-lib check-link single-header check-single-header test-review test-matrix clean
+.PHONY: all kernel run test test-phase2 test-phase3 test-phase4 test-phase5 test-phase6 test-smp test-smp-matrix test-class-coexist test-fair test-affinity test-phase7a test-balance test-balance-stress test-phase7c test-phase7 test-perf test-rt-order test-rt-wake test-rt-mutex test-rt-mutex-smp test-rt-perf test-rt test-task-exit test-task-exit-matrix test-review-timeout test-review-affinity test-review-wait test-review-timebase test-review-lifecycle test-review-fair test-review-rt test-review-races test-review-core test-review-units test-review-api test-rwlock-bench check-core-portability check-release release-lib check-link single-header check-single-header test-review test-matrix clean
 
 all: kernel
 
@@ -402,6 +403,25 @@ test-phase7c:
 	$(MAKE) --no-print-directory test-balance SMP=4
 	$(MAKE) --no-print-directory test-balance-stress SMP=4
 	$(MAKE) --no-print-directory test-balance-stress SMP=8
+
+# rwlock mutex baseline: four pinned readers execute the same read-only
+# critical section through a mutex. The rwlock backend will be added later
+# and compared with these measurements.
+test-rwlock-bench: $(KERNEL_BIN)
+	@test "$(SMP)" = "4" || { echo "test-rwlock-bench requires SMP=4"; exit 1; }
+	python3 tests/qemu_harness.py \
+		--qemu "$(QEMU)" \
+		--kernel "$(KERNEL_BIN)" \
+		--smp $(SMP) \
+		--timeout 60 \
+		--append "selftest=rwlock-bench" \
+		--log "$(BUILD_DIR)/test-rwlock-bench.log" \
+		--expect "boot: BSP reached C" \
+		--expect "smp: online=$(SMP)/$(SMP)" \
+		--expect "TEST PASS: rwlock-bench-mutex" \
+		--expect "TEST PASS: rwlock-bench" \
+		--expect-regex '^bench: lock=mutex mode=read-only smp=4 readers=4 iters=5000 total_ops=20000 elapsed_ns=[1-9][0-9]* ns_per_op=[0-9]+ ops_per_sec=[1-9][0-9]*' \
+		--expect-cpu-lines
 
 test-perf: $(KERNEL_BIN)
 	python3 tests/qemu_harness.py \
