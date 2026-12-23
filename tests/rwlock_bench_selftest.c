@@ -7,6 +7,7 @@
 #include "kt/mutex.h"
 #include "panic.h"
 #include "platform.h"
+#include "kt/rwlock.h"
 #include "kt/sched.h"
 #include "kt/task.h"
 #include "kt/time.h"
@@ -15,21 +16,33 @@
 #include "kt/types.h"
 
 /*
- * rwlock 性能基线与后续 rwlock 对比的固定工作负载。
+ * rwlock 性能对比：同一 read-only 临界区分别由 mutex 和 kt_rwlock 保护。
  *
- * 当前版本只实现 mutex 基线：四个 pinned reader 在同一把 mutex 下执行
- * read-only 临界区，临界区内主动 yield 以放大持有时间。实现 kt_rwlock
- * 后，同一文件会增加 rwlock backend，并使用完全相同的任务数、CPU 数、
- * 迭代次数和临界区比较。
- *
- * 性能结果只记录观测值，不作为硬编码的通过/失败阈值；功能正确性和
- * 校验和才是测试判定条件。
+ * 固定参数：4 个 pinned reader、4 个 CPU、每个 reader 5000 次、临界区内
+ * 一次 kt_sched_yield()。先运行 mutex 基线，再运行 rwlock，最后记录两者
+ * 的 elapsed_ns 和比值。性能数据是观测值，不作为硬编码的通过/失败阈值。
  */
 #define RW_BENCH_CPUS       4U
 #define RW_BENCH_READERS    4U
 #define RW_BENCH_ITERS      5000U
 #define RW_BENCH_VALUE      0x12345678ULL
 #define RW_BENCH_YIELDS     1U
+#define RW_BENCH_TIMEOUT    2000U
+
+enum rw_bench_kind {
+    RW_BENCH_MUTEX = 0,
+    RW_BENCH_RWLOCK = 1,
+};
+
+struct rw_bench_ctx;
+
+struct rw_bench_reader_arg {
+    struct rw_bench_ctx *ctx;
+    enum rw_bench_kind kind;
+    uint32_t cpu;
+    uint32_t index;
+    volatile uint64_t checksum;
+};
 
 struct rw_bench_ctx {
     kt_wait_queue_t ready_wq;
@@ -42,32 +55,20 @@ struct rw_bench_ctx {
     volatile uint32_t done;
     volatile uint64_t shared;
 
-    kt_mutex_t lock;
+    kt_mutex_t mutex;
+    kt_rwlock_t rwlock;
     struct kt_task *readers[RW_BENCH_READERS];
 };
 
-struct rw_bench_reader_arg {
-    struct rw_bench_ctx *ctx;
-    uint32_t cpu;
-    uint32_t index;
-    volatile uint64_t checksum;
-};
-
 static struct rw_bench_ctx rw_bench_ctx;
-static struct rw_bench_reader_arg rw_bench_args[RW_BENCH_READERS];
+static struct rw_bench_reader_arg
+    rw_bench_args[2][RW_BENCH_READERS];
 
 static bool ready_ready(void *arg)
 {
     struct rw_bench_ctx *ctx = arg;
 
     return ctx->ready == RW_BENCH_READERS;
-}
-
-static void mark_ready(void *arg)
-{
-    struct rw_bench_ctx *ctx = arg;
-
-    ctx->ready++;
 }
 
 static bool go_ready(void *arg)
@@ -77,18 +78,25 @@ static bool go_ready(void *arg)
     return ctx->go != 0U;
 }
 
-static void set_go(void *arg)
-{
-    struct rw_bench_ctx *ctx = arg;
-
-    ctx->go = 1U;
-}
-
 static bool done_ready(void *arg)
 {
     struct rw_bench_ctx *ctx = arg;
 
     return ctx->done == RW_BENCH_READERS;
+}
+
+static void mark_ready(void *arg)
+{
+    struct rw_bench_ctx *ctx = arg;
+
+    ctx->ready++;
+}
+
+static void set_go(void *arg)
+{
+    struct rw_bench_ctx *ctx = arg;
+
+    ctx->go = 1U;
 }
 
 static void mark_done(void *arg)
@@ -111,6 +119,38 @@ static void park_forever(struct rw_bench_ctx *ctx)
     panic("rwbench: parked task returned");
 }
 
+static void rw_bench_read_lock(struct rw_bench_ctx *ctx,
+                               enum rw_bench_kind kind)
+{
+    if (kind == RW_BENCH_MUTEX)
+        kt_mutex_lock(&ctx->mutex);
+    else
+        kt_rwlock_read_lock(&ctx->rwlock);
+}
+
+static void rw_bench_read_unlock(struct rw_bench_ctx *ctx,
+                                 enum rw_bench_kind kind)
+{
+    if (kind == RW_BENCH_MUTEX)
+        kt_mutex_unlock(&ctx->mutex);
+    else
+        kt_rwlock_read_unlock(&ctx->rwlock);
+}
+
+static bool rw_bench_lock_clean(struct rw_bench_ctx *ctx,
+                                enum rw_bench_kind kind)
+{
+    if (kind == RW_BENCH_MUTEX)
+        return ctx->mutex.owner == NULL &&
+               kt_list_is_empty(&ctx->mutex.waiters) &&
+               ctx->mutex.lock.lock == 0U;
+    return ctx->rwlock.readers == 0U && ctx->rwlock.writer == NULL &&
+           !ctx->rwlock.writer_handoff &&
+           kt_list_is_empty(&ctx->rwlock.reader_waiters) &&
+           kt_list_is_empty(&ctx->rwlock.writer_waiters) &&
+           ctx->rwlock.lock.lock == 0U;
+}
+
 static void rw_bench_reader_entry(void *arg)
 {
     struct rw_bench_reader_arg *reader = arg;
@@ -127,11 +167,11 @@ static void rw_bench_reader_entry(void *arg)
         panic("rwbench: go wait timed out");
 
     for (uint32_t i = 0U; i < RW_BENCH_ITERS; i++) {
-        kt_mutex_lock(&ctx->lock);
+        rw_bench_read_lock(ctx, reader->kind);
         sum += ctx->shared;
         for (uint32_t y = 0U; y < RW_BENCH_YIELDS; y++)
             kt_sched_yield();
-        kt_mutex_unlock(&ctx->lock);
+        rw_bench_read_unlock(ctx, reader->kind);
     }
 
     reader->checksum = sum;
@@ -139,25 +179,48 @@ static void rw_bench_reader_entry(void *arg)
     park_forever(ctx);
 }
 
-static void rw_bench_controller_entry(void *arg)
+static uint64_t rw_bench_run_one(struct rw_bench_ctx *ctx, enum rw_bench_kind kind)
 {
-    struct rw_bench_ctx *ctx = arg;
+    const char *label = kind == RW_BENCH_MUTEX ? "mutex" : "rwlock";
+    struct rw_bench_reader_arg *args =
+        rw_bench_args[kind == RW_BENCH_MUTEX ? 0U : 1U];
     uint64_t start_ns;
     uint64_t end_ns;
     uint64_t elapsed;
     uint64_t total_ops = (uint64_t)RW_BENCH_READERS * RW_BENCH_ITERS;
 
-    if (this_cpu()->cpu_index != 0U)
-        panic("rwbench: controller is not on cpu 0");
-    if (ctx->go != 0U || ctx->done != 0U)
-        panic("rwbench: controller state is not clean");
+    ctx->ready = 0U;
+    ctx->go = 0U;
+    ctx->done = 0U;
+    ctx->shared = RW_BENCH_VALUE;
 
-    if (!kt_wait_queue_wait(&ctx->ready_wq, ready_ready, ctx, 0U))
+    if (kind == RW_BENCH_MUTEX)
+        kt_mutex_init(&ctx->mutex);
+    else
+        kt_rwlock_init(&ctx->rwlock);
+
+    for (uint32_t i = 0U; i < RW_BENCH_READERS; i++) {
+        args[i].ctx = ctx;
+        args[i].kind = kind;
+        args[i].cpu = i;
+        args[i].index = i;
+        args[i].checksum = 0U;
+        ctx->readers[i] = kt_task_create_on(i, rw_bench_reader_entry,
+                                            &args[i], "rwbench-reader");
+        if (ctx->readers[i] == NULL)
+            panic("rwbench: reader %u task creation failed", i);
+    }
+    for (uint32_t i = 0U; i < RW_BENCH_READERS; i++)
+        kt_sched_enqueue(ctx->readers[i]);
+
+    if (!kt_wait_queue_wait(&ctx->ready_wq, ready_ready, ctx,
+                            RW_BENCH_TIMEOUT))
         panic("rwbench: ready wait timed out");
 
     start_ns = kt_time_now_ns();
     kt_wait_queue_signal_all(&ctx->go_wq, set_go, ctx);
-    if (!kt_wait_queue_wait(&ctx->done_wq, done_ready, ctx, 0U))
+    if (!kt_wait_queue_wait(&ctx->done_wq, done_ready, ctx,
+                            RW_BENCH_TIMEOUT))
         panic("rwbench: done wait timed out");
     end_ns = kt_time_now_ns();
 
@@ -168,25 +231,46 @@ static void rw_bench_controller_entry(void *arg)
     elapsed = end_ns - start_ns;
 
     for (uint32_t i = 0U; i < RW_BENCH_READERS; i++) {
-        if (rw_bench_args[i].checksum !=
+        if (args[i].checksum !=
             (uint64_t)RW_BENCH_ITERS * RW_BENCH_VALUE)
             panic("rwbench: reader %u checksum=%llu", i,
-                  (unsigned long long)rw_bench_args[i].checksum);
+                  (unsigned long long)args[i].checksum);
     }
-    if (ctx->lock.owner != NULL || !kt_list_is_empty(&ctx->lock.waiters) ||
-        ctx->lock.lock.lock != 0U)
-        panic("rwbench: mutex left inconsistent");
+    if (!rw_bench_lock_clean(ctx, kind))
+        panic("rwbench: %s left inconsistent", label);
 
-    console_printf("bench: lock=mutex mode=read-only smp=%u readers=%u "
+    console_printf("bench: lock=%s mode=read-only smp=%u readers=%u "
                    "iters=%u total_ops=%llu elapsed_ns=%llu ns_per_op=%llu "
                    "ops_per_sec=%llu\n",
-                   RW_BENCH_CPUS, RW_BENCH_READERS, RW_BENCH_ITERS,
+                   label, RW_BENCH_CPUS, RW_BENCH_READERS, RW_BENCH_ITERS,
                    (unsigned long long)total_ops,
                    (unsigned long long)elapsed,
                    (unsigned long long)(elapsed / total_ops),
                    (unsigned long long)((total_ops * 1000000000ULL) / elapsed));
-    console_write("TEST PASS: rwlock-bench-mutex\n");
-    console_write("TEST PASS: rwlock-bench\n");
+    console_printf("TEST PASS: rwlock-bench-%s\n", label);
+    return elapsed;
+}
+
+static void rw_bench_controller_entry(void *arg)
+{
+    struct rw_bench_ctx *ctx = arg;
+    uint64_t mutex_ns;
+    uint64_t rwlock_ns;
+
+    if (this_cpu()->cpu_index != 0U)
+        panic("rwbench: controller is not on cpu 0");
+    if (ctx->go != 0U || ctx->done != 0U)
+        panic("rwbench: controller state is not clean");
+
+    mutex_ns = rw_bench_run_one(ctx, RW_BENCH_MUTEX);
+    rwlock_ns = rw_bench_run_one(ctx, RW_BENCH_RWLOCK);
+
+    console_printf("bench: compare read-only mutex_ns=%llu rwlock_ns=%llu "
+                   "speedup_x100=%llu\n",
+                   (unsigned long long)mutex_ns,
+                   (unsigned long long)rwlock_ns,
+                   (unsigned long long)((mutex_ns * 100ULL) / rwlock_ns));
+    console_printf("TEST PASS: rwlock-bench\n");
     platform_exit(PLATFORM_EXIT_PASS);
 }
 
@@ -212,33 +296,17 @@ KT_NORETURN void selftest_rwlock_bench(void)
     kt_wait_queue_init(&rw_bench_ctx.go_wq);
     kt_wait_queue_init(&rw_bench_ctx.done_wq);
     kt_wait_queue_init(&rw_bench_ctx.park_wq);
-    kt_mutex_init(&rw_bench_ctx.lock);
-
     rw_bench_ctx.ready = 0U;
     rw_bench_ctx.go = 0U;
     rw_bench_ctx.done = 0U;
     rw_bench_ctx.shared = RW_BENCH_VALUE;
 
-    controller = kt_task_create_on(0U, rw_bench_controller_entry, &rw_bench_ctx,
-                                   "rwbench-main");
+    controller = kt_task_create_on(0U, rw_bench_controller_entry,
+                                   &rw_bench_ctx, "rwbench-main");
     if (controller == NULL)
         panic("rwbench: controller task creation failed");
 
-    for (uint32_t i = 0U; i < RW_BENCH_READERS; i++) {
-        rw_bench_args[i].ctx = &rw_bench_ctx;
-        rw_bench_args[i].cpu = i;
-        rw_bench_args[i].index = i;
-        rw_bench_args[i].checksum = 0U;
-        rw_bench_ctx.readers[i] = kt_task_create_on(
-            i, rw_bench_reader_entry, &rw_bench_args[i], "rwbench-reader");
-        if (rw_bench_ctx.readers[i] == NULL)
-            panic("rwbench: reader %u task creation failed", i);
-    }
-
     kt_sched_enqueue(controller);
-    for (uint32_t i = 0U; i < RW_BENCH_READERS; i++)
-        kt_sched_enqueue(rw_bench_ctx.readers[i]);
-
     kt_sched_schedule();
     cpu_idle_loop();
 }

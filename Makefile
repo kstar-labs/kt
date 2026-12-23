@@ -482,8 +482,11 @@ test-rwlock-bench: $(KERNEL_BIN)
 		--expect "boot: BSP reached C" \
 		--expect "smp: online=$(SMP)/$(SMP)" \
 		--expect "TEST PASS: rwlock-bench-mutex" \
+		--expect "TEST PASS: rwlock-bench-rwlock" \
 		--expect "TEST PASS: rwlock-bench" \
 		--expect-regex '^bench: lock=mutex mode=read-only smp=4 readers=4 iters=5000 total_ops=20000 elapsed_ns=[1-9][0-9]* ns_per_op=[0-9]+ ops_per_sec=[1-9][0-9]*' \
+		--expect-regex '^bench: lock=rwlock mode=read-only smp=4 readers=4 iters=5000 total_ops=20000 elapsed_ns=[1-9][0-9]* ns_per_op=[0-9]+ ops_per_sec=[1-9][0-9]*' \
+		--expect-regex '^bench: compare read-only mutex_ns=[1-9][0-9]* rwlock_ns=[1-9][0-9]* speedup_x100=[0-9]+' \
 		--expect-cpu-lines
 
 test-perf: $(KERNEL_BIN)
