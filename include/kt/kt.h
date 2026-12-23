@@ -19,6 +19,7 @@
 #include "kt/waitqueue.h"
 #include "kt/completion.h"
 #include "kt/sem.h"
+#include "kt/rwlock.h"
 #include "kt/kernel_cpu.h"
 #include "kt/cpu_port.h"
 #include "kt/kernel_port.h"

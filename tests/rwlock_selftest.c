@@ -64,8 +64,8 @@ struct rw_test_ctx {
 
     volatile uint32_t readers_go;
     volatile uint32_t release_readers;
-    volatile uint32_t active_readers;
-    volatile uint32_t readers_done;
+    uint32_t active_readers;
+    uint32_t readers_done;
 
     volatile uint32_t holder_go;
     volatile uint32_t holder_locked;
@@ -121,14 +121,14 @@ static bool active_ready(void *arg)
 {
     struct rw_test_ctx *ctx = arg;
 
-    return ctx->active_readers == RW_READERS;
+    return kt_atomic_load_acquire_u32(&ctx->active_readers) == RW_READERS;
 }
 
 static bool readers_done_ready(void *arg)
 {
     struct rw_test_ctx *ctx = arg;
 
-    return ctx->readers_done == RW_READERS;
+    return kt_atomic_load_acquire_u32(&ctx->readers_done) == RW_READERS;
 }
 
 static bool rwlock_is_clean(struct rw_test_ctx *ctx)

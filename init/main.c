@@ -96,6 +96,8 @@ KT_NORETURN void kernel_main(uint32_t magic, uint32_t info_phys)
         str_contains(cmdline, "selftest=completion");
     bool sem_selftest =
         str_contains(cmdline, "selftest=sem");
+    bool rwlock_selftest =
+        str_contains(cmdline, "selftest=rwlock");
     bool balance_stress_selftest =
         str_contains(cmdline, "selftest=balance-stress");
     bool balance_selftest =
@@ -152,6 +154,8 @@ KT_NORETURN void kernel_main(uint32_t magic, uint32_t info_phys)
         panic("completion selftest requires SMP>=4");
     if (sem_selftest && KT_CONFIG_SMP_CPUS < 4U)
         panic("sem selftest requires SMP>=4");
+    if (rwlock_selftest && KT_CONFIG_SMP_CPUS < 4U)
+        panic("rwlock selftest requires SMP>=4");
     if (balance_selftest && KT_CONFIG_SMP_CPUS != 4U)
         panic("balance selftest requires SMP=4");
     if (balance_stress_selftest && KT_CONFIG_SMP_CPUS < 4U)
@@ -251,6 +255,9 @@ KT_NORETURN void kernel_main(uint32_t magic, uint32_t info_phys)
 
     if (sem_selftest)
         selftest_sem();
+
+    if (rwlock_selftest)
+        selftest_rwlock();
 
     if (fair_selftest)
         selftest_fair();
