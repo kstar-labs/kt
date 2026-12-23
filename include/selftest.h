@@ -45,5 +45,6 @@ KT_NORETURN void selftest_sync_multi(void);
 KT_NORETURN void selftest_sync_irq(void);
 KT_NORETURN void selftest_sync_migration(void);
 KT_NORETURN void selftest_rwlock_stress(void);
+KT_NORETURN void selftest_rwlock_mixed_bench(void);
 
 #endif /* TASK_LAB_SELFTEST_H */

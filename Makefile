@@ -153,6 +153,7 @@ C_SRCS   := \
 	tests/sync_irq_selftest.c \
 	tests/sync_migration_selftest.c \
 	tests/rwlock_stress_selftest.c \
+	tests/rwlock_mixed_bench_selftest.c \
 	tests/sem_selftest.c \
 	tests/rwlock_selftest.c
 
@@ -171,7 +172,7 @@ QEMU_BASE := -machine q35 -enable-kvm -cpu host -smp $(SMP) -m 256M \
              -display none -no-reboot
 QEMU_RUN  := $(QEMU_BASE) -serial mon:stdio -kernel $(KERNEL_BIN)
 
-.PHONY: all kernel run test test-phase2 test-phase3 test-phase4 test-phase5 test-phase6 test-smp test-smp-matrix test-class-coexist test-completion test-sem test-rwlock test-sync-multi test-sync-irq test-sync-migration test-rwlock-stress test-fair test-affinity test-phase7a test-balance test-balance-stress test-phase7c test-phase7 test-perf test-rt-order test-rt-wake test-rt-mutex test-rt-mutex-smp test-rt-perf test-rt test-task-exit test-task-exit-matrix test-review-timeout test-review-affinity test-review-wait test-review-timebase test-review-lifecycle test-review-fair test-review-rt test-review-races test-review-core test-review-units test-review-api test-rwlock-bench check-core-portability check-release release-lib check-link single-header check-single-header test-review test-matrix clean
+.PHONY: all kernel run test test-phase2 test-phase3 test-phase4 test-phase5 test-phase6 test-smp test-smp-matrix test-class-coexist test-completion test-sem test-rwlock test-sync-multi test-sync-irq test-sync-migration test-rwlock-stress test-rwlock-mixed-bench test-fair test-affinity test-phase7a test-balance test-balance-stress test-phase7c test-phase7 test-perf test-rt-order test-rt-wake test-rt-mutex test-rt-mutex-smp test-rt-perf test-rt test-task-exit test-task-exit-matrix test-review-timeout test-review-affinity test-review-wait test-review-timebase test-review-lifecycle test-review-fair test-review-rt test-review-races test-review-core test-review-units test-review-api test-rwlock-bench check-core-portability check-release release-lib check-link single-header check-single-header test-review test-matrix clean
 
 all: kernel
 
@@ -540,6 +541,26 @@ test-rwlock-stress: $(KERNEL_BIN)
 		--expect "TEST PASS: rwlock-stress-readers" \
 		--expect "TEST PASS: rwlock-stress-writers" \
 		--expect "TEST PASS: rwlock-stress" \
+		--expect-cpu-lines
+
+# rwlock 混合读写性能：3 reader + 1 writer，mutex 与 rwlock 对比。
+test-rwlock-mixed-bench: $(KERNEL_BIN)
+	@test "$(SMP)" = "4" || { echo "test-rwlock-mixed-bench requires SMP=4"; exit 1; }
+	python3 tests/qemu_harness.py \
+		--qemu "$(QEMU)" \
+		--kernel "$(KERNEL_BIN)" \
+		--smp $(SMP) \
+		--timeout 90 \
+		--append "selftest=rwlock-mixed-bench" \
+		--log "$(BUILD_DIR)/test-rwlock-mixed-bench.log" \
+		--expect "boot: BSP reached C" \
+		--expect "smp: online=$(SMP)/$(SMP)" \
+		--expect "TEST PASS: rwlock-mixed-bench-mutex" \
+		--expect "TEST PASS: rwlock-mixed-bench-rwlock" \
+		--expect "TEST PASS: rwlock-mixed-bench" \
+		--expect-regex '^bench-mixed: lock=mutex readers=3 writer=1 reader_iters=5000 writer_iters=1000 total_ops=16000 elapsed_ns=[1-9][0-9]* ns_per_op=[0-9]+ ops_per_sec=[1-9][0-9]*' \
+		--expect-regex '^bench-mixed: lock=rwlock readers=3 writer=1 reader_iters=5000 writer_iters=1000 total_ops=16000 elapsed_ns=[1-9][0-9]* ns_per_op=[0-9]+ ops_per_sec=[1-9][0-9]*' \
+		--expect-regex '^bench-mixed: compare mutex_ns=[1-9][0-9]* rwlock_ns=[1-9][0-9]* speedup_x100=[0-9]+' \
 		--expect-cpu-lines
 
 # rwlock mutex baseline: four pinned readers execute the same read-only
