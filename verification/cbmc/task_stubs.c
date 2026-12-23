@@ -112,3 +112,15 @@ bool kt_wait_queue_wait(kt_wait_queue_t *wq, kt_wait_condition_fn cond,
     (void)timeout_ticks;
     return true;
 }
+
+void (*cbmc_schedule_hook)(void);
+
+void kt_sched_schedule(void)
+{
+    void (*hook)(void) = cbmc_schedule_hook;
+
+    if (hook != NULL)
+        hook();
+    /* kt_task_exit() must never resume after scheduling away. */
+    __CPROVER_assume(0);
+}

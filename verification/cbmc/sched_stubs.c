@@ -15,7 +15,6 @@
  * initialization, tick, current and kick paths.
  */
 
-struct kt_cpu cbmc_cpu;
 struct kt_cpu kt_cpus[KT_MAX_CPUS];
 uint32_t cbmc_ipi_count;
 uint32_t cbmc_sleep_tick_count;
@@ -34,6 +33,18 @@ static struct kt_task *cbmc_fair_pick_next(struct kt_cpu *cpu)
     return &cbmc_ready_task;
 }
 
+static void cbmc_fair_enqueue(struct kt_cpu *cpu, struct kt_task *task)
+{
+    (void)cpu;
+    task->sched.on_rq = true;
+}
+
+static void cbmc_fair_dequeue(struct kt_cpu *cpu, struct kt_task *task)
+{
+    (void)cpu;
+    task->sched.on_rq = false;
+}
+
 static struct kt_task *cbmc_idle_pick_next(struct kt_cpu *cpu)
 {
     (void)cpu;
@@ -44,7 +55,10 @@ const struct kt_sched_class kt_sched_class_idle = {
     .name = "idle", .pick_next = cbmc_idle_pick_next,
 };
 const struct kt_sched_class kt_sched_class_fair = {
-    .name = "fair", .pick_next = cbmc_fair_pick_next,
+    .name = "fair",
+    .enqueue = cbmc_fair_enqueue,
+    .dequeue = cbmc_fair_dequeue,
+    .pick_next = cbmc_fair_pick_next,
 };
 const struct kt_sched_class kt_sched_class_rt = {
     .name = "rt", .pick_next = cbmc_rt_pick_next,
@@ -107,7 +121,7 @@ bool kt_port_in_irq_context(void)
 
 struct kt_cpu *kt_port_this_cpu(void)
 {
-    return &cbmc_cpu;
+    return &kt_cpus[0];
 }
 
 void kt_port_send_resched_ipi(uint32_t cpu_index)

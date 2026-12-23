@@ -18,8 +18,10 @@
 
 struct kt_cpu cbmc_cpu;
 struct kt_task cbmc_current_task;
+struct kt_task *cbmc_current = &cbmc_current_task;
 static struct kt_task cbmc_idle_task;
 uint32_t cbmc_unblock_count;
+void (*cbmc_block_hook)(void);
 
 KT_NORETURN void kt_host_panic(const char *fmt, ...)
 {
@@ -88,20 +90,32 @@ void kt_task_assert_can_block(const char *who)
 
 struct kt_task *kt_sched_current(void)
 {
-    return &cbmc_current_task;
+    return cbmc_current;
 }
 
 void kt_task_prepare_block(kt_list_t *wait_list, struct kt_wait_queue *wq,
                            bool timed, uint32_t deadline)
 {
-    (void)wait_list;
-    (void)wq;
-    (void)timed;
-    (void)deadline;
+    struct kt_task *cur = cbmc_current;
+
+    cur->state = KT_TASK_STATE_BLOCKED;
+    cur->wait.queue = wq;
+    cur->wait.timed = timed;
+    cur->wait.deadline_ticks = timed ? deadline : 0U;
+    kt_list_node_init(&cur->links.wait);
+    kt_list_insert_last(wait_list, &cur->links.wait);
 }
 
 void kt_task_block(void)
 {
+    void (*hook)(void) = cbmc_block_hook;
+
+    /* A harness hook simulates the peer wakeup that makes the blocking
+       operation runnable again. Real scheduler behavior is covered by the
+       TLA+ models and other CBMC harnesses. */
+    cbmc_block_hook = NULL;
+    if (hook != NULL)
+        hook();
 }
 
 bool kt_task_unblock(struct kt_task *task)

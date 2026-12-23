@@ -1102,6 +1102,8 @@ verify-cbmc:
 		verification/cbmc/task_join_harness.c verification/cbmc/task_stubs.c kernel/task.c
 	$(CBMC) $(CBMC_FLAGS) $(CBMC_DROP_FLAGS) $(CBMC_DEFS) -I include -I $(KTYPES_INCLUDE) \
 		verification/cbmc/task_block_harness.c verification/cbmc/task_stubs.c kernel/task.c
+	$(CBMC) $(CBMC_FLAGS) $(CBMC_DROP_FLAGS) $(CBMC_DEFS) -I include -I $(KTYPES_INCLUDE) \
+		verification/cbmc/task_exit_harness.c verification/cbmc/task_stubs.c kernel/task.c
 	$(CBMC) $(CBMC_SCHED_FLAGS) $(CBMC_DEFS) -I include -I kernel/sched -I $(KTYPES_INCLUDE) \
 		verification/cbmc/scheduler_harness.c verification/cbmc/sched_stubs.c kernel/sched/sched.c
 

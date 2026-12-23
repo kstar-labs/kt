@@ -1,6 +1,6 @@
 # kt TLA+ → C → 汇编/端口 refinement 计划
 
-状态：**计划，不是已完成的证明**。当前仓库有七个 TLA+ 模型和七个 CBMC harness，
+状态：**计划，不是已完成的证明**。当前仓库有七个 TLA+ 模型和八个 CBMC harness，
 但它们还不是 TLA+ 规范到 C 实现的 refinement 证明，也没有从 C 到汇编/端口的
 machine-checked refinement。
 
@@ -92,8 +92,8 @@ CBMC harness 当前只检查非阻塞或初始化/句柄/基本调度路径，�
 
 ## 4. 工具路线
 
-- **CBMC**：继续扩展 blocking/wake/timeout、task create/join、scheduler enqueue/schedule
-  的 bounded harness，并启用 unwinding assertions；
+- **CBMC**：继续扩展 task create、timeout/PI/rt_mutex 和调度器 class 路径的 bounded
+  harness；join/block/exit 和 scheduler enqueue/schedule 已有 bounded harness；
 - **Frama-C/ACSL**：对顺序 C 模块写函数契约，验证局部状态机和边界；
 - **GenMC/herd7**：核查 C11 atomics、发布/获取和弱内存；
 - **TLA+ / TLAPS（如可用）** 或人工 refinement mapping：证明 C 动作到 TLA+ action
@@ -104,7 +104,7 @@ CBMC harness 当前只检查非阻塞或初始化/句柄/基本调度路径，�
 ## 5. 下一步优先级
 
 1. 增加 scheduler 的远端 rq_lock、IRQ handler 取锁、迁移和锁序模型；
-2. 给 CBMC 增加 blocking/wakeup/timeout 和 task create/join/exit 的 bounded harness；
+2. 给 CBMC 增加 task create、timeout/PI/rt_mutex 和调度器 class 路径的 bounded harness；
 3. 在 CBMC 中建立可观测的抽象状态断言，逐步接近 refinement obligation；
 4. 把 C11 atomics 和端口/汇编合同单列出来；
 5. 再评估是否值得对部分模块做 Frama-C 证明和完整 refinement。

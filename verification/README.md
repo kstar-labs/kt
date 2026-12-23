@@ -65,13 +65,13 @@ timers 模型是单 CPU；`TimerMigration` 单独建模两个 CPU 的 tick 域�
 
 ## CBMC
 
-七个 harness：
+八个 harness：
 
 ```sh
 make verify-cbmc
 ```
 
-当前七个 harness 均为 `VERIFICATION SUCCESSFUL`，启用 unwinding assertions。
+当前八个 harness 均为 `VERIFICATION SUCCESSFUL`，启用 unwinding assertions。
 说明和限制见 [cbmc/README.md](cbmc/README.md)。
 
 ## Refinement
@@ -82,6 +82,6 @@ TLA+ → C → 汇编/端口的 refinement 目前只有计划，不是证明。�
 ## 下一步
 
 - 把 `SchedulerLocks` 与完整任务状态/调度器模型合并，加入迁移、idle、RT/fair
-- CBMC 的 rwlock 阻塞获取循环、task create/exit 和 scheduler enqueue/unblock
+- CBMC 的 task create 和更多 timeout/PI/弱内存路径
 - hrtimer 队列、硬件 timer 和 timer/migration 的联合模型
 - 弱内存、端口/汇编合同和 refinement 的状态映射

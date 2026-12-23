@@ -4,12 +4,34 @@
 #include "kt/types.h"
 
 extern uint32_t cbmc_unblock_count;
+extern struct kt_task cbmc_current_task;
+extern struct kt_task *cbmc_current;
+extern void (*cbmc_block_hook)(void);
+
+static kt_rwlock_t *block_test_rw;
+static struct kt_task *block_test_writer;
+static struct kt_task *block_test_reader;
+
+static void wake_reader_from_writer(void)
+{
+    struct kt_task *saved = cbmc_current;
+
+    cbmc_current = block_test_writer;
+    kt_rwlock_write_unlock(block_test_rw);
+    cbmc_current = saved;
+}
+
+static void wake_writer_from_reader(void)
+{
+    kt_rwlock_read_unlock(block_test_rw);
+}
 
 /*
- * CBMC harness for the non-blocking rwlock paths.
+ * CBMC harness for the rwlock paths.
  *
- * Waiters are not created here; blocking paths are covered by RWLock.tla.
- * The harness checks the public invariant of the no-waiter state:
+ * The first section checks the public invariant of the no-waiter state.
+ * The later sections exercise waiters, direct handoff, and the blocking
+ * acquisition loops with a harness hook that simulates the peer wakeup:
  *   - read_trylock succeeds iff no writer;
  *   - write_trylock succeeds iff no writer and no readers;
  *   - reader count matches the model;
@@ -141,6 +163,66 @@ int main(void)
                          "writer-priority read_unlock keeps reader waiting");
         __CPROVER_assert(cbmc_unblock_count == 1U,
                          "writer-priority read_unlock wakes one writer");
+    }
+
+    /* Blocking read acquisition: writer holds, reader sleeps, writer releases
+       and wakes this reader; read_lock() then returns with the reader count. */
+    {
+        static struct kt_task blocking_reader;
+        static struct kt_task blocking_writer;
+
+        kt_list_node_init(&blocking_reader.links.wait);
+        blocking_reader.state = KT_TASK_STATE_RUNNING;
+        blocking_writer.state = KT_TASK_STATE_RUNNING;
+
+        kt_rwlock_init(&rw);
+        rw.writer = &blocking_writer;
+        cbmc_current = &blocking_reader;
+        block_test_rw = &rw;
+        block_test_writer = &blocking_writer;
+        block_test_reader = &blocking_reader;
+        cbmc_block_hook = wake_reader_from_writer;
+        cbmc_unblock_count = 0U;
+
+        kt_rwlock_read_lock(&rw);
+        __CPROVER_assert(rw.readers == 1U,
+                         "blocked reader acquires after wakeup");
+        __CPROVER_assert(rw.writer == NULL,
+                         "reader acquisition leaves writer empty");
+        __CPROVER_assert(rw.reader_waiters.count == 0,
+                         "woken reader is removed from reader waiters");
+        __CPROVER_assert(cbmc_unblock_count == 1U,
+                         "writer release wakes blocked reader");
+        cbmc_current = &cbmc_current_task;
+    }
+
+    /* Blocking write acquisition: reader holds, writer sleeps, last reader
+       releases and directly hands the lock to the waiting writer. */
+    {
+        static struct kt_task blocking_writer2;
+
+        kt_list_node_init(&blocking_writer2.links.wait);
+        blocking_writer2.state = KT_TASK_STATE_RUNNING;
+
+        kt_rwlock_init(&rw);
+        rw.readers = 1U;
+        cbmc_current = &blocking_writer2;
+        block_test_rw = &rw;
+        cbmc_block_hook = wake_writer_from_reader;
+        cbmc_unblock_count = 0U;
+
+        kt_rwlock_write_lock(&rw);
+        __CPROVER_assert(rw.writer == &blocking_writer2,
+                         "blocked writer receives direct handoff");
+        __CPROVER_assert(!rw.writer_handoff,
+                         "write_lock consumes the handoff flag");
+        __CPROVER_assert(rw.readers == 0U,
+                         "write acquisition has no readers");
+        __CPROVER_assert(rw.writer_waiters.count == 0,
+                         "woken writer is removed from writer waiters");
+        __CPROVER_assert(cbmc_unblock_count == 1U,
+                         "last reader release wakes blocked writer");
+        cbmc_current = &cbmc_current_task;
     }
 
     return 0;

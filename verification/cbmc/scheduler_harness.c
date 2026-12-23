@@ -5,7 +5,8 @@
 #include "kt/types.h"
 #include "sched_internal.h"
 
-extern struct kt_cpu cbmc_cpu;
+extern struct kt_cpu kt_cpus[KT_MAX_CPUS];
+#define cbmc_cpu (kt_cpus[0])
 extern uint32_t cbmc_ipi_count;
 extern uint32_t cbmc_sleep_tick_count;
 extern struct kt_task cbmc_ready_task;
@@ -130,6 +131,81 @@ int main(void)
     ipi_before = cbmc_ipi_count;
     kt_sched_kick_cpu(&other);
     __CPROVER_assert(cbmc_ipi_count == ipi_before, "kick offline peer sends no IPI");
+
+    /* Enqueue/unblock paths: use the real sched.c paths with a fair class
+       enqueue stub that only maintains task->sched.on_rq. */
+    {
+        static struct kt_task enqueue_task;
+        static struct kt_task unblock_task;
+        uint32_t ipi_before;
+
+        idle.sched.class = &kt_sched_class_idle;
+        idle.sched.on_rq = false;
+        idle.sched.yield_requested = false;
+        idle.state = KT_TASK_STATE_RUNNING;
+        idle.preempt_count = 0U;
+        idle.cpu.on_cpu = true;
+        idle.cpu.affinity = 0U;
+        idle.cpu.wake_pending = false;
+        idle.cpu.switching_out = false;
+        cbmc_cpu.current = &idle;
+        cbmc_cpu.idle_task = &idle;
+        cbmc_cpu.finish_task = NULL;
+        cbmc_cpu.next_task = NULL;
+        cbmc_cpu.need_resched = 0U;
+        cbmc_cpu.online = 1U;
+        cbmc_cpu.rq_lock.lock = 0U;
+
+        enqueue_task.id = 3U;
+        enqueue_task.state = KT_TASK_STATE_READY;
+        enqueue_task.sched.class = &kt_sched_class_fair;
+        enqueue_task.sched.on_rq = false;
+        enqueue_task.sched.policy = KT_TASK_SCHED_NORMAL;
+        enqueue_task.sched.rt_priority = 0U;
+        enqueue_task.sched.yield_requested = false;
+        enqueue_task.sched.rt_requeue_head = false;
+        enqueue_task.cpu.affinity = 0U;
+        enqueue_task.cpu.pinned = true;
+        enqueue_task.cpu.on_cpu = false;
+        enqueue_task.cpu.wake_pending = false;
+        enqueue_task.cpu.switching_out = false;
+        ipi_before = cbmc_ipi_count;
+        kt_sched_enqueue(&enqueue_task);
+        __CPROVER_assert(enqueue_task.sched.on_rq,
+                         "enqueue marks fair task on_rq");
+        __CPROVER_assert(cbmc_cpu.need_resched != 0U,
+                         "enqueue requests resched on local CPU");
+        __CPROVER_assert(cbmc_ipi_count == ipi_before + 1U,
+                         "enqueue local preemption kicks local CPU");
+
+        unblock_task.id = 4U;
+        unblock_task.state = KT_TASK_STATE_BLOCKED;
+        unblock_task.sched.class = &kt_sched_class_fair;
+        unblock_task.sched.on_rq = false;
+        unblock_task.sched.policy = KT_TASK_SCHED_NORMAL;
+        unblock_task.sched.rt_priority = 0U;
+        unblock_task.sched.yield_requested = false;
+        unblock_task.sched.rt_requeue_head = false;
+        unblock_task.cpu.affinity = 0U;
+        unblock_task.cpu.pinned = true;
+        unblock_task.cpu.on_cpu = false;
+        unblock_task.cpu.wake_pending = false;
+        unblock_task.cpu.switching_out = false;
+        unblock_task.wait.timed = false;
+        unblock_task.timing.hrtimer_deadline_ns = 0U;
+        cbmc_cpu.need_resched = 0U;
+        ipi_before = cbmc_ipi_count;
+        __CPROVER_assert(kt_sched_unblock(&unblock_task),
+                         "unblock wakes blocked task");
+        __CPROVER_assert(unblock_task.state == KT_TASK_STATE_READY,
+                         "unblocked task becomes READY");
+        __CPROVER_assert(unblock_task.sched.on_rq,
+                         "unblocked task is queued");
+        __CPROVER_assert(cbmc_cpu.need_resched != 0U,
+                         "unblock requests resched on local CPU");
+        __CPROVER_assert(cbmc_ipi_count == ipi_before + 1U,
+                         "unblock local preemption kicks local CPU");
+    }
 
     /* Schedule path: idle current and one fair-class ready task. The class
        pick_next is a harness stub, but the real sched.c state transition,
