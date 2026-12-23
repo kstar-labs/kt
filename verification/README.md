@@ -5,6 +5,7 @@
 ```text
 verification/
   tla/      TLA+ models and TLC configurations
+  cbmc/     CBMC harnesses and stubs
 ```
 
 当前模型：
@@ -44,8 +45,20 @@ java -cp ~/.local/share/formal-verification/tla2tools.jar \
 semaphore/completion 的 timer 事件可以对任意 waiting/ready 任务发生，是过度近似；
 安全属性在该近似下成立。rwlock 模型不含超时、递归、升级/降级或 trylock。
 
+## CBMC
+
+semaphore/completion 的非阻塞路径已有 CBMC harness：
+
+```sh
+make verify-cbmc
+```
+
+说明和限制见 [cbmc/README.md](cbmc/README.md)。当前两个 harness 均为
+`VERIFICATION SUCCESSFUL`。
+
 ## 下一步
 
-- scheduler / runqueue / rq_lock / IRQ 状态机
-- CBMC harness（目录和计划见 [cbmc/README.md](cbmc/README.md)）
+- scheduler / runqueue / rq_lock / IRQ 状态机（结构见
+  [tla/scheduler/README.md](tla/scheduler/README.md)）
+- rwlock CBMC harness
 - timed/timer model

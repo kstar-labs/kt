@@ -1,6 +1,6 @@
-# CBMC harness（下一阶段）
+# CBMC harness
 
-当前仅建立目录和约束，还未提交可运行的 harness。
+当前已为 semaphore 和 completion 的非阻塞路径建立可运行 harness。
 
 ## 计划覆盖
 
@@ -24,4 +24,21 @@ Ubuntu 上可安装：
 sudo apt-get install -y cbmc
 ```
 
-当前尚未把 CBMC harness 接入 `make verify`。
+## 运行
+
+```sh
+make verify-cbmc
+```
+
+当前使用 CBMC 5.95.1，配置为 `--function main --unwind 8`，并启用
+signed-overflow、conversion 和 pointer-overflow 检查。当前结果：
+
+- `sem_harness.c`：`VERIFICATION SUCCESSFUL`；
+- `completion_harness.c`：`VERIFICATION SUCCESSFUL`。
+
+## 当前限制
+
+- 只覆盖无 waiter 的 non-blocking 路径；
+- spinlock 用 stub 替代，没有建模并发获取；
+- blocking、wakeup、timeout、PI 和 rwlock 的并发协议依赖 TLA+ 模型；
+- `kernel/task.c` 和调度器关键路径尚未加入 CBMC。

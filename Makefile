@@ -173,7 +173,7 @@ QEMU_BASE := -machine q35 -enable-kvm -cpu host -smp $(SMP) -m 256M \
              -display none -no-reboot
 QEMU_RUN  := $(QEMU_BASE) -serial mon:stdio -kernel $(KERNEL_BIN)
 
-.PHONY: all kernel run test test-phase2 test-phase3 test-phase4 test-phase5 test-phase6 test-smp test-smp-matrix test-class-coexist test-completion test-sem test-rwlock test-sync-multi test-sync-irq test-sync-migration test-sync-timeout-race test-rwlock-stress test-rwlock-mixed-bench test-sync-primitives test-fair verify-tla test-affinity test-phase7a test-balance test-balance-stress test-phase7c test-phase7 test-perf test-rt-order test-rt-wake test-rt-mutex test-rt-mutex-smp test-rt-perf test-rt test-task-exit test-task-exit-matrix test-review-timeout test-review-affinity test-review-wait test-review-timebase test-review-lifecycle test-review-fair test-review-rt test-review-races test-review-core test-review-units test-review-api test-rwlock-bench check-core-portability check-release release-lib check-link single-header check-single-header test-review test-matrix clean
+.PHONY: all kernel run test test-phase2 test-phase3 test-phase4 test-phase5 test-phase6 test-smp test-smp-matrix test-class-coexist test-completion test-sem test-rwlock test-sync-multi test-sync-irq test-sync-migration test-sync-timeout-race test-rwlock-stress test-rwlock-mixed-bench test-sync-primitives test-fair verify-tla verify-cbmc test-affinity test-phase7a test-balance test-balance-stress test-phase7c test-phase7 test-perf test-rt-order test-rt-wake test-rt-mutex test-rt-mutex-smp test-rt-perf test-rt test-task-exit test-task-exit-matrix test-review-timeout test-review-affinity test-review-wait test-review-timebase test-review-lifecycle test-review-fair test-review-rt test-review-races test-review-core test-review-units test-review-api test-rwlock-bench check-core-portability check-release release-lib check-link single-header check-single-header test-review test-matrix clean
 
 all: kernel
 
@@ -1082,6 +1082,16 @@ test-matrix: $(KERNEL_BIN)
 	done
 
 TLA2TOOLS_JAR ?= $(HOME)/.local/share/formal-verification/tla2tools.jar
+CBMC ?= cbmc
+CBMC_FLAGS ?= --function main --unwind 8 --conversion-check --signed-overflow-check --pointer-overflow-check
+CBMC_DEFS ?= -DKT_CONFIG_ENABLE_BUILTIN_CPU_PORT=0 -DKT_CONFIG_ENABLE_LOG=0 -DKT_CONFIG_ENABLE_LATENCY=0
+
+verify-cbmc:
+	@command -v "$(CBMC)" >/dev/null || { echo "missing CBMC: $(CBMC)"; exit 1; }
+	$(CBMC) $(CBMC_FLAGS) $(CBMC_DEFS) -I include -I $(KTYPES_INCLUDE) \
+		verification/cbmc/sem_harness.c verification/cbmc/stubs.c kernel/locking/sem.c
+	$(CBMC) $(CBMC_FLAGS) $(CBMC_DEFS) -I include -I $(KTYPES_INCLUDE) \
+		verification/cbmc/completion_harness.c verification/cbmc/stubs.c kernel/locking/completion.c
 
 verify-tla:
 	@test -f "$(TLA2TOOLS_JAR)" || { echo "missing TLA2 tools: $(TLA2TOOLS_JAR)"; exit 1; }

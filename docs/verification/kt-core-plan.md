@@ -1,6 +1,6 @@
 # kt core 形式化验证计划
 
-状态：进行中。semaphore、completion、rwlock 的初版 TLA+ 模型已经完成并通过 TLC；调度器/IRQ、C 级验证和时间模型尚未完成。
+状态：进行中。semaphore、completion、rwlock 的初版 TLA+ 模型已经完成并通过 TLC；semaphore/completion 的非阻塞 C 路径已有 CBMC harness 并通过。调度器/IRQ 和时间模型尚未完成。
 
 ## 1. 边界
 
@@ -106,6 +106,16 @@ semaphore/completion 的 timer 事件是过度近似。rwlock 模型不含超时
 - 断言状态不变量和内存安全；
 - 对自定义上下文切换和任意 IRQ 交错使用 TLA+ 抽象，不能指望 CBMC 完整模拟。
 
+当前已完成 semaphore 和 completion 的非阻塞路径 harness：
+
+- `verification/cbmc/sem_harness.c`
+- `verification/cbmc/completion_harness.c`
+- 公共 stubs：`verification/cbmc/stubs.c`
+- 运行：`make verify-cbmc`，CBMC 5.95.1；
+- 两个 harness 均 `VERIFICATION SUCCESSFUL`；
+- 只验证无 waiter 的 try/up/complete/complete_all/try_wait 路径，不验证 blocking/wakeup
+  （这些由 TLA+ 模型覆盖），也没有覆盖 rwlock、task.c 和调度器。
+
 ### WP4：弱内存与端口
 
 用 GenMC/herd7 检查 atomic acquire/release、任务发布和 `need_resched` 的可见性；为端口/汇编定义明确的合同和 refinement 假设。
@@ -116,7 +126,8 @@ semaphore/completion 的 timer 事件是过度近似。rwlock 模型不含超时
 
 ## 5. 当前结论
 
-semaphore/completion/rwlock 的初版协议模型都已通过 TLC；验证的是**协议层设计**，
-不是 C 代码本身。TLC 首次运行发现并纠正了 semaphore 的错误安全性质假设
-（`MaxCount` 不限制并发 permit holder 数）。下一步进入调度器/IRQ 状态机，并为
-CBMC harness 建立实际可运行的 C 级入口；CBMC 目录和约束已建好，但 harness 尚未实现。
+semaphore/completion/rwlock 的初版协议模型都已通过 TLC；semaphore/completion 的
+非阻塞 C 路径也已通过 CBMC。验证仍停留在协议层和小范围 C 状态逻辑，尚无完整
+C/asm refinement。TLC 首次运行发现并纠正了 semaphore 的错误安全性质假设
+（`MaxCount` 不限制并发 permit holder 数）。下一步进入调度器/IRQ 状态机，扩展
+rwlock 与调度器的 CBMC harness，并建立 timed/timer 模型。
