@@ -44,6 +44,8 @@ KT_STATIC_ASSERT(sizeof(struct trap_frame) == 176,
 
 static struct idt_gate idt[256] KT_ALIGNED(16);
 static struct idtr idtr;
+static trap_test_irq_fn trap_test_callback;
+static void *trap_test_arg;
 
 extern const uintptr_t isr_stub_table[256];
 
@@ -163,6 +165,13 @@ static void trap_handle(struct trap_frame *frame)
         return; /* 伪中断不得应答 */
     }
 
+    if (vector == TRAP_VECTOR_TEST_IRQ) {
+        if (trap_test_callback == NULL)
+            panic("test IRQ vector without a callback");
+        trap_test_callback(trap_test_arg);
+        return;
+    }
+
     if (vector < 32U) {
         if (vector == TRAP_VECTOR_BREAKPOINT) {
             hme = host_this_cpu();
@@ -208,4 +217,15 @@ void trap_return_check(void)
 void trap_breakpoint_test(void)
 {
     arch_breakpoint();
+}
+
+void trap_test_irq_install(trap_test_irq_fn fn, void *arg)
+{
+    trap_test_callback = fn;
+    trap_test_arg = arg;
+}
+
+void trap_test_irq_trigger(void)
+{
+    __asm__ volatile("int $0x81" ::: "memory");
 }

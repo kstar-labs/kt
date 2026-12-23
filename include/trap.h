@@ -43,6 +43,7 @@ struct trap_frame {
 #define TRAP_VECTOR_IPI        0xF0U
 #define TRAP_VECTOR_RESCHED    0xF1U
 #define TRAP_VECTOR_SPURIOUS   0xFFU
+#define TRAP_VECTOR_TEST_IRQ   0x81U /* test-only software interrupt */
 
 void idt_init(void);
 void idt_load(void);
@@ -62,5 +63,13 @@ bool in_irq_context(void);
 /* 通过 IDT 执行 INT3。断点处理程序会返回，因此调用者可以验证 trap frame 是否
  * 被正确保存和恢复。 */
 void trap_breakpoint_test(void);
+
+/*
+ * 测试专用的软件中断入口。回调在 trap_dispatch() 内运行，即
+ * kt_port_in_irq_context() 为 true 的 IRQ 上下文；不得在此回调中阻塞。
+ */
+typedef void (*trap_test_irq_fn)(void *arg);
+void trap_test_irq_install(trap_test_irq_fn fn, void *arg);
+void trap_test_irq_trigger(void);
 
 #endif /* TASK_LAB_TRAP_H */

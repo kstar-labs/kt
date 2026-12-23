@@ -149,6 +149,8 @@ C_SRCS   := \
 	tests/review_api_selftest.c \
 	tests/rwlock_bench_selftest.c \
 	tests/completion_selftest.c \
+	tests/sync_multi_selftest.c \
+	tests/sync_irq_selftest.c \
 	tests/sem_selftest.c \
 	tests/rwlock_selftest.c
 
@@ -167,7 +169,7 @@ QEMU_BASE := -machine q35 -enable-kvm -cpu host -smp $(SMP) -m 256M \
              -display none -no-reboot
 QEMU_RUN  := $(QEMU_BASE) -serial mon:stdio -kernel $(KERNEL_BIN)
 
-.PHONY: all kernel run test test-phase2 test-phase3 test-phase4 test-phase5 test-phase6 test-smp test-smp-matrix test-class-coexist test-completion test-sem test-rwlock test-fair test-affinity test-phase7a test-balance test-balance-stress test-phase7c test-phase7 test-perf test-rt-order test-rt-wake test-rt-mutex test-rt-mutex-smp test-rt-perf test-rt test-task-exit test-task-exit-matrix test-review-timeout test-review-affinity test-review-wait test-review-timebase test-review-lifecycle test-review-fair test-review-rt test-review-races test-review-core test-review-units test-review-api test-rwlock-bench check-core-portability check-release release-lib check-link single-header check-single-header test-review test-matrix clean
+.PHONY: all kernel run test test-phase2 test-phase3 test-phase4 test-phase5 test-phase6 test-smp test-smp-matrix test-class-coexist test-completion test-sem test-rwlock test-sync-multi test-sync-irq test-fair test-affinity test-phase7a test-balance test-balance-stress test-phase7c test-phase7 test-perf test-rt-order test-rt-wake test-rt-mutex test-rt-mutex-smp test-rt-perf test-rt test-task-exit test-task-exit-matrix test-review-timeout test-review-affinity test-review-wait test-review-timebase test-review-lifecycle test-review-fair test-review-rt test-review-races test-review-core test-review-units test-review-api test-rwlock-bench check-core-portability check-release release-lib check-link single-header check-single-header test-review test-matrix clean
 
 all: kernel
 
@@ -465,6 +467,43 @@ test-rwlock: $(KERNEL_BIN)
 		--expect "TEST PASS: rwlock-reader-concurrency" \
 		--expect "TEST PASS: rwlock-writer-preference" \
 		--expect "TEST PASS: rwlock" \
+		--expect-cpu-lines
+
+# completion/semaphore 多等待者计数语义。
+test-sync-multi: $(KERNEL_BIN)
+	@test "$(SMP)" -ge 4 || { echo "test-sync-multi requires SMP>=4"; exit 1; }
+	python3 tests/qemu_harness.py \
+		--qemu "$(QEMU)" \
+		--kernel "$(KERNEL_BIN)" \
+		--smp $(SMP) \
+		--timeout 60 \
+		--append "selftest=sync-multi" \
+		--log "$(BUILD_DIR)/test-sync-multi.log" \
+		--expect "boot: BSP reached C" \
+		--expect "smp: online=$(SMP)/$(SMP)" \
+		--expect "TEST PASS: sync-multi-completion" \
+		--expect "TEST PASS: sync-multi-sem" \
+		--expect "TEST PASS: sync-multi" \
+		--expect-cpu-lines
+
+# 真实 IRQ 上下文中的 completion / semaphore 唤醒与 try 操作。
+test-sync-irq: $(KERNEL_BIN)
+	@test "$(SMP)" -ge 4 || { echo "test-sync-irq requires SMP>=4"; exit 1; }
+	python3 tests/qemu_harness.py \
+		--qemu "$(QEMU)" \
+		--kernel "$(KERNEL_BIN)" \
+		--smp $(SMP) \
+		--timeout 60 \
+		--append "selftest=sync-irq" \
+		--log "$(BUILD_DIR)/test-sync-irq.log" \
+		--expect "boot: BSP reached C" \
+		--expect "smp: online=$(SMP)/$(SMP)" \
+		--expect "TEST PASS: sync-irq-context" \
+		--expect "TEST PASS: sync-irq-completion" \
+		--expect "TEST PASS: sync-irq-complete-all" \
+		--expect "TEST PASS: sync-irq-sem-up" \
+		--expect "TEST PASS: sync-irq-try" \
+		--expect "TEST PASS: sync-irq" \
 		--expect-cpu-lines
 
 # rwlock mutex baseline: four pinned readers execute the same read-only
