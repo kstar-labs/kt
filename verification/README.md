@@ -14,7 +14,9 @@ verification/
 - `verification/tla/Completion.tla` / `Completion.cfg`
 - `verification/tla/RWLock.tla` / `RWLock.cfg`
 - `verification/tla/SchedulerIRQ.tla` / `SchedulerIRQ.cfg`
+- `verification/tla/SchedulerLocks.tla` / `SchedulerLocks.cfg`
 - `verification/tla/Timers.tla` / `Timers.cfg`
+- `verification/tla/TimerMigration.tla` / `TimerMigration.cfg`
 
 ## 运行
 
@@ -46,24 +48,30 @@ java -cp ~/.local/share/formal-verification/tla2tools.jar \
 - scheduler/IRQ：current 为 RUNNING、READY 在 runqueue、current 不在 runqueue、
   不重复排队、固定亲和性、`rq_lock` 持有 implies 本地 IRQ 关闭、IRQ 只设置
   `need_resched`、抢占和 block/wake 状态转换；
+- scheduler locks：远端 CPU 持有本地 `rq_lock`、IRQ handler 等待取锁、CPU-pair
+  锁按编号升序、waiting/held 锁顺序和两 CPU 等待环不存在；
 - timers：硬件 timer 始终 arm 到最早事件、不提前完成 hrtimer、等待 hrtimer
-  的 deadline 有效且 `armed <= deadline`。
+  的 deadline 有效且 `armed <= deadline`；
+- timer migration：tick deadline 按 CPU tick 域重基时保持绝对唤醒 tick，
+  hrtimer 任务在等待期间不被迁移。
 
 semaphore/completion 的 timer 事件可以对任意 waiting/ready 任务发生，是过度近似；
 安全属性在该近似下成立。rwlock 模型不含超时、递归、升级/降级或 trylock。
-scheduler/IRQ 模型包含本 CPU 的 `rq_lock` 和本地关中断，但没有建模远端 CPU
-持有本地锁、IRQ handler 取锁等待、迁移、idle、RT/fair、`preempt_count` 和
-liveness；timer 模型是单 CPU，且没有迁移后的 deadline 重基和 liveness。
+scheduler/IRQ 模型包含本 CPU 的 `rq_lock` 和本地关中断；`SchedulerLocks`
+单独建模远端锁/IRQ handler 竞争和锁序，但仍是 2 CPU 抽象模型，没有和完整任务
+调度状态耦合。scheduler 模型不含迁移、idle、RT/fair、`preempt_count` 和 liveness。
+timers 模型是单 CPU；`TimerMigration` 单独建模两个 CPU 的 tick 域和重基，但
+不含 hrtimer 链表、硬件 timer 和 liveness。
 
 ## CBMC
 
-五个 harness：
+七个 harness：
 
 ```sh
 make verify-cbmc
 ```
 
-当前五个 harness 均为 `VERIFICATION SUCCESSFUL`，启用 unwinding assertions。
+当前七个 harness 均为 `VERIFICATION SUCCESSFUL`，启用 unwinding assertions。
 说明和限制见 [cbmc/README.md](cbmc/README.md)。
 
 ## Refinement
@@ -73,7 +81,7 @@ TLA+ → C → 汇编/端口的 refinement 目前只有计划，不是证明。�
 
 ## 下一步
 
-- scheduler 远端 `rq_lock`、IRQ handler 取锁等待、迁移、idle、RT/fair
-- CBMC 的 blocking/wakeup/timeout、task create/join/exit 和 schedule 路径
-- timer 多 CPU、迁移重基和与调度器锁的联合模型
-- refinement 的状态映射、端口/汇编合同和工具路线
+- 把 `SchedulerLocks` 与完整任务状态/调度器模型合并，加入迁移、idle、RT/fair
+- CBMC 的 rwlock 阻塞获取循环、task create/exit 和 scheduler enqueue/unblock
+- hrtimer 队列、硬件 timer 和 timer/migration 的联合模型
+- 弱内存、端口/汇编合同和 refinement 的状态映射

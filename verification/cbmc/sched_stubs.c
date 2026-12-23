@@ -20,9 +20,35 @@ struct kt_cpu kt_cpus[KT_MAX_CPUS];
 uint32_t cbmc_ipi_count;
 uint32_t cbmc_sleep_tick_count;
 
-const struct kt_sched_class kt_sched_class_idle = { .name = "idle" };
-const struct kt_sched_class kt_sched_class_fair = { .name = "fair" };
-const struct kt_sched_class kt_sched_class_rt = { .name = "rt" };
+struct kt_task cbmc_ready_task;
+
+static struct kt_task *cbmc_rt_pick_next(struct kt_cpu *cpu)
+{
+    (void)cpu;
+    return NULL;
+}
+
+static struct kt_task *cbmc_fair_pick_next(struct kt_cpu *cpu)
+{
+    (void)cpu;
+    return &cbmc_ready_task;
+}
+
+static struct kt_task *cbmc_idle_pick_next(struct kt_cpu *cpu)
+{
+    (void)cpu;
+    return NULL;
+}
+
+const struct kt_sched_class kt_sched_class_idle = {
+    .name = "idle", .pick_next = cbmc_idle_pick_next,
+};
+const struct kt_sched_class kt_sched_class_fair = {
+    .name = "fair", .pick_next = cbmc_fair_pick_next,
+};
+const struct kt_sched_class kt_sched_class_rt = {
+    .name = "rt", .pick_next = cbmc_rt_pick_next,
+};
 
 KT_NORETURN void kt_host_panic(const char *fmt, ...)
 {

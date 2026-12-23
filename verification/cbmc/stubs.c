@@ -6,6 +6,7 @@
 #include "kt/task.h"
 #include "kt/timer.h"
 #include "kt/types.h"
+#include "kt/waitqueue.h"
 
 /*
  * CBMC harness stubs for the non-blocking lock paths.
@@ -14,6 +15,11 @@
  * the TLA+ models cover those interleavings. The C harness focuses on state
  * transitions and boundary conditions in the lock modules themselves.
  */
+
+struct kt_cpu cbmc_cpu;
+struct kt_task cbmc_current_task;
+static struct kt_task cbmc_idle_task;
+uint32_t cbmc_unblock_count;
 
 KT_NORETURN void kt_host_panic(const char *fmt, ...)
 {
@@ -24,6 +30,16 @@ KT_NORETURN void kt_host_panic(const char *fmt, ...)
 }
 
 void kt_spinlock_init(kt_spinlock_t *lock)
+{
+    lock->lock = 0U;
+}
+
+void kt_spin_lock(kt_spinlock_t *lock)
+{
+    lock->lock = 1U;
+}
+
+void kt_spin_unlock(kt_spinlock_t *lock)
 {
     lock->lock = 0U;
 }
@@ -42,7 +58,12 @@ void kt_spin_unlock_irqrestore(kt_spinlock_t *lock, uint64_t flags)
 
 uint64_t kt_port_irq_save(void)
 {
-    return 0U;
+    return 1U; /* bit 0 denotes that local interrupts are enabled */
+}
+
+bool kt_port_irq_flags_enabled(uint64_t flags)
+{
+    return (flags & 1U) != 0U;
 }
 
 void kt_port_irq_restore(uint64_t flags)
@@ -57,15 +78,13 @@ bool kt_port_in_irq_context(void)
 
 struct kt_cpu *kt_port_this_cpu(void)
 {
-    return NULL;
+    return &cbmc_cpu;
 }
 
 void kt_task_assert_can_block(const char *who)
 {
     (void)who;
 }
-
-static struct kt_task cbmc_current_task;
 
 struct kt_task *kt_sched_current(void)
 {
@@ -87,8 +106,20 @@ void kt_task_block(void)
 
 bool kt_task_unblock(struct kt_task *task)
 {
-    (void)task;
-    return false;
+    if (task != NULL)
+        task->state = KT_TASK_STATE_READY;
+    cbmc_unblock_count++;
+    return true;
+}
+
+bool kt_wait_queue_wait(kt_wait_queue_t *wq, kt_wait_condition_fn cond,
+                        void *arg, uint32_t timeout_ticks)
+{
+    (void)wq;
+    (void)cond;
+    (void)arg;
+    (void)timeout_ticks;
+    return true;
 }
 
 uint32_t kt_timer_ticks_current(void)

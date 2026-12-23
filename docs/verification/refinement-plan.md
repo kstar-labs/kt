@@ -1,6 +1,6 @@
 # kt TLA+ → C → 汇编/端口 refinement 计划
 
-状态：**计划，不是已完成的证明**。当前仓库有五个 TLA+ 模型和五个 CBMC harness，
+状态：**计划，不是已完成的证明**。当前仓库有七个 TLA+ 模型和七个 CBMC harness，
 但它们还不是 TLA+ 规范到 C 实现的 refinement 证明，也没有从 C 到汇编/端口的
 machine-checked refinement。
 
@@ -27,7 +27,9 @@ C 实现（kernel/ include/）
 | `Completion.tla` | `kernel/locking/completion.c` | done/all_done、waiter/ready、complete_all |
 | `RWLock.tla` | `kernel/locking/rwlock.c` | reader/writer、writer 优先、直接交接；不含 trylock/timeout |
 | `SchedulerIRQ.tla` | `kernel/sched/sched.c`、`kernel/task.c` 部分路径 | current/runq/need_resched、固定亲和性、本 CPU rq_lock；不含迁移/idle/RT/fair |
+| `SchedulerLocks.tla` | `kt_sched_lock_cpu_pair()`、`kt_sched_unlock_cpu_pair()` 和 IRQ 路径 | 远端 rq_lock owner、IRQ handler 等待、pair 锁顺序；2 CPU 抽象 |
 | `Timers.tla` | `kernel/time/timer.c`、`hrtimer.c` 及 `kt_task_sleep_*` | tick/nextTick/armed/hrtimer deadline；单 CPU、无迁移重基、无 liveness |
+| `TimerMigration.tla` | `kt_task_set_affinity()` 的 tick deadline 重基 | 每 CPU tick 域偏移、absolute/local deadline、hrtimer 不可迁移 |
 
 CBMC harness 当前只检查非阻塞或初始化/句柄/基本调度路径，不能替代上述抽象映射。
 

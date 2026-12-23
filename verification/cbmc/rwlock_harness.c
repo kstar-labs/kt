@@ -1,6 +1,9 @@
 #include "kt/rwlock.h"
 #include "kt/sched.h"
+#include "kt/task.h"
 #include "kt/types.h"
+
+extern uint32_t cbmc_unblock_count;
 
 /*
  * CBMC harness for the non-blocking rwlock paths.
@@ -72,6 +75,72 @@ int main(void)
         __CPROVER_assert(rw.lock.lock == 0U, "rwlock internal lock released");
         __CPROVER_assert(!expected_writer || expected_readers == 0U,
                          "rwlock writer excludes readers");
+    }
+
+    /* Waiters and direct writer handoff: actual dispatch code in rwlock.c. */
+    {
+        static struct kt_task writer1;
+        static struct kt_task writer2;
+        static struct kt_task reader1;
+        static struct kt_task reader2;
+        static struct kt_task writer3;
+
+        kt_list_node_init(&writer1.links.wait);
+        kt_list_node_init(&writer2.links.wait);
+        kt_list_node_init(&reader1.links.wait);
+        kt_list_node_init(&reader2.links.wait);
+        kt_list_node_init(&writer3.links.wait);
+
+        kt_rwlock_init(&rw);
+        rw.writer = current;
+        kt_list_insert_last(&rw.writer_waiters, &writer1.links.wait);
+        kt_list_insert_last(&rw.writer_waiters, &writer2.links.wait);
+        cbmc_unblock_count = 0U;
+        kt_rwlock_write_unlock(&rw);
+        __CPROVER_assert(rw.writer == &writer1,
+                         "write_unlock hands off to first writer");
+        __CPROVER_assert(rw.writer_handoff,
+                         "write_unlock marks direct handoff");
+        __CPROVER_assert(rw.writer_waiters.count == 1,
+                         "write_unlock leaves second writer queued");
+        __CPROVER_assert(cbmc_unblock_count == 1U,
+                         "write_unlock wakes exactly one writer");
+        __CPROVER_assert(writer1.wait.queue == NULL,
+                         "handoff clears writer wait queue");
+
+        /* No writer waiters: last reader release wakes all waiting readers. */
+        kt_rwlock_init(&rw);
+        rw.readers = 1U;
+        kt_list_insert_last(&rw.reader_waiters, &reader1.links.wait);
+        kt_list_insert_last(&rw.reader_waiters, &reader2.links.wait);
+        cbmc_unblock_count = 0U;
+        kt_rwlock_read_unlock(&rw);
+        __CPROVER_assert(rw.readers == 0U, "read_unlock clears reader count");
+        __CPROVER_assert(rw.reader_waiters.count == 0,
+                         "read_unlock wakes all readers");
+        __CPROVER_assert(cbmc_unblock_count == 2U,
+                         "read_unlock wakes both readers");
+        __CPROVER_assert(rw.writer == NULL,
+                         "read_unlock leaves writer slot empty");
+
+        /* Writer priority: last reader hands off to a waiting writer and keeps
+           waiting readers blocked. */
+        kt_rwlock_init(&rw);
+        rw.readers = 1U;
+        kt_list_insert_last(&rw.reader_waiters, &reader1.links.wait);
+        kt_list_insert_last(&rw.writer_waiters, &writer3.links.wait);
+        cbmc_unblock_count = 0U;
+        kt_rwlock_read_unlock(&rw);
+        __CPROVER_assert(rw.readers == 0U,
+                         "writer-priority read_unlock clears readers");
+        __CPROVER_assert(rw.writer == &writer3,
+                         "read_unlock hands off to waiting writer");
+        __CPROVER_assert(rw.writer_handoff,
+                         "read_unlock writer handoff marked");
+        __CPROVER_assert(rw.reader_waiters.count == 1,
+                         "writer-priority read_unlock keeps reader waiting");
+        __CPROVER_assert(cbmc_unblock_count == 1U,
+                         "writer-priority read_unlock wakes one writer");
     }
 
     return 0;

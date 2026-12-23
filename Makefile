@@ -1097,13 +1097,17 @@ verify-cbmc:
 	$(CBMC) $(CBMC_FLAGS) $(CBMC_DEFS) -I include -I $(KTYPES_INCLUDE) \
 		verification/cbmc/rwlock_harness.c verification/cbmc/stubs.c kernel/locking/rwlock.c
 	$(CBMC) $(CBMC_FLAGS) $(CBMC_DROP_FLAGS) $(CBMC_DEFS) -I include -I $(KTYPES_INCLUDE) \
-		verification/cbmc/task_harness.c verification/cbmc/stubs.c kernel/task.c
+		verification/cbmc/task_harness.c verification/cbmc/task_stubs.c kernel/task.c
+	$(CBMC) $(CBMC_FLAGS) $(CBMC_DROP_FLAGS) $(CBMC_DEFS) -I include -I $(KTYPES_INCLUDE) \
+		verification/cbmc/task_join_harness.c verification/cbmc/task_stubs.c kernel/task.c
+	$(CBMC) $(CBMC_FLAGS) $(CBMC_DROP_FLAGS) $(CBMC_DEFS) -I include -I $(KTYPES_INCLUDE) \
+		verification/cbmc/task_block_harness.c verification/cbmc/task_stubs.c kernel/task.c
 	$(CBMC) $(CBMC_SCHED_FLAGS) $(CBMC_DEFS) -I include -I kernel/sched -I $(KTYPES_INCLUDE) \
 		verification/cbmc/scheduler_harness.c verification/cbmc/sched_stubs.c kernel/sched/sched.c
 
 verify-tla:
 	@test -f "$(TLA2TOOLS_JAR)" || { echo "missing TLA2 tools: $(TLA2TOOLS_JAR)"; exit 1; }
-	cd verification/tla && for m in Semaphore Completion RWLock SchedulerIRQ Timers; do \
+	cd verification/tla && for m in Semaphore Completion RWLock SchedulerIRQ SchedulerLocks Timers TimerMigration; do \
 		java -XX:+UseParallelGC -cp "$(TLA2TOOLS_JAR)" \
 			tlc2.TLC -config "$$m.cfg" -metadir "/tmp/kt-tlc-$$m" "$$m.tla" || exit 1; \
 	done

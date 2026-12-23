@@ -1,6 +1,6 @@
 # kt core 形式化验证计划
 
-状态：进行中。semaphore、completion、rwlock、scheduler/IRQ 和 timers 初版 TLA+ 模型已完成并通过 TLC；semaphore/completion/rwlock/task/scheduler 的 CBMC harness 已完成并通过。调度器远端锁/迁移/策略细节、完整 blocking/join CBMC 和完整 refinement 尚未完成。
+状态：进行中。semaphore、completion、rwlock、scheduler/IRQ、scheduler locks、timers 和 timer migration 的 TLA+ 模型已完成并通过 TLC；七个 CBMC harness 已完成并通过。调度器远端锁与任务状态耦合、rwlock 阻塞循环、task create/exit、scheduler enqueue/unblock 和完整 refinement 尚未完成。
 
 ## 1. 边界
 
@@ -105,9 +105,17 @@ semaphore/completion 的 timer 事件是过度近似。rwlock 模型不含超时
 - 验证 `rq_lock` 持有 implies 本地 IRQ 关闭，以及 current/runqueue/亲和性不变量；
 - TLC：11169 states generated，1920 distinct states，无错误。
 
-尚未覆盖远端 CPU 持有本地 `rq_lock`、IRQ handler 取锁等待、迁移、idle、RT/fair、
-`preempt_count`、tick/hrtimer 和 liveness。下一阶段应先补远端锁竞争/锁序，再做迁移
-和调度策略。
+`verification/tla/SchedulerLocks.tla` 是独立的远端锁/IRQ 竞争模型：
+
+- per-CPU `rq_lock` owner、held/request/waiting 状态；
+- 请求一个/两个 CPU 锁，按最小编号先获取；
+- 远端 CPU 持有本地锁时，IRQ handler 进入 waiting，锁释放后才能 acquire；
+- 验证 owner/held 一致、held/request 不重叠、等待目标在请求集合中、
+  持有锁低于等待目标、无自等待、无两 CPU 等待环、IRQ waiting 不持锁；
+- TLC：373 states generated，160 distinct states，无错误。
+
+SchedulerIRQ 本身仍未覆盖迁移、idle、RT/fair、`preempt_count` 和 liveness；
+SchedulerLocks 是 2 CPU 的锁抽象，尚未与完整任务调度状态合并。
 
 ### WP3：C 级有界模型检查
 
@@ -118,24 +126,30 @@ semaphore/completion 的 timer 事件是过度近似。rwlock 模型不含超时
 - 断言状态不变量和内存安全；
 - 对自定义上下文切换和任意 IRQ 交错使用 TLA+ 抽象，不能指望 CBMC 完整模拟。
 
-当前已完成五个 bounded harness：
+当前已完成七个 bounded harness：
 
 - `verification/cbmc/sem_harness.c`
 - `verification/cbmc/completion_harness.c`
 - `verification/cbmc/rwlock_harness.c`
 - `verification/cbmc/task_harness.c`
+- `verification/cbmc/task_join_harness.c`
+- `verification/cbmc/task_block_harness.c`
 - `verification/cbmc/scheduler_harness.c`
-- 公共 stubs：`verification/cbmc/stubs.c`；调度器 stubs：`verification/cbmc/sched_stubs.c`
+- 公共 stubs：`stubs.c`；task stubs：`task_stubs.c`；scheduler stubs：`sched_stubs.c`
 - 运行：`make verify-cbmc`，CBMC 5.95.1；
-- 五个 harness 均 `VERIFICATION SUCCESSFUL`；
+- 七个 harness 均 `VERIFICATION SUCCESSFUL`；
 - 所有 harness 启用 unwinding assertions；scheduler harness 使用 `--unwind 128`
   覆盖 `kt_sched_init()` 的 100 个 RT 优先级循环；
-- semaphore/completion/rwlock 只验证无 waiter 的非阻塞路径；
-- task harness 只验证 storage 配置、句柄 generation 和 canary，不验证 create/join/exit；
-- scheduler harness 只验证 init/current/resched/tick/kick 和 CPU-pair 锁序，不验证
-  enqueue/schedule/unblock 和 context switch；
-- blocking/wakeup/timeout、PI、完整任务生命周期和调度器全路径仍由 TLA+ 或后续
-  CBMC 工作覆盖。
+- semaphore/completion 只验证无 waiter 的非阻塞路径；rwlock 增加 waiter 唤醒和
+  writer 直接交接 dispatch 路径，但仍不覆盖阻塞获取循环；
+- task harness 验证 storage/句柄/canary；task_join harness 验证 join 回收、扩展
+  release、generation 保留和重复 join 拒绝；task_block harness 验证
+  `kt_task_prepare_block()` 的 wait queue/sleepq 状态；
+- scheduler harness 验证 init/current/resched/tick/kick、CPU-pair 锁序和
+  idle→ready 的 `kt_sched_schedule()` 状态转换；pick_next 使用 harness 的 fair
+  class stub，不验证 enqueue/unblock 和 context switch；
+- blocking/wakeup/timeout、PI、task create/exit、rwlock 阻塞循环和调度器
+  enqueue/unblock 仍由 TLA+ 或后续 CBMC 工作覆盖。
 
 ### WP4：弱内存与端口
 
@@ -152,9 +166,17 @@ semaphore/completion 的 timer 事件是过度近似。rwlock 模型不含超时
   每个等待 hrtimer 的 deadline 大于 0 且 `armed <= deadline`；
 - TLC：5629 states generated，1322 distinct states，无错误。
 
-尚未覆盖多 CPU、任务迁移后的 deadline 重基、hrtimer 队列链表、精确 tick/hrtimer
-周期硬件行为、中断交错和 liveness。下一步应加入多 CPU/迁移/重基和 timer 中断与
-调度器锁的联合模型。
+`verification/tla/TimerMigration.tla` 是独立的多 CPU tick deadline 重基模型：
+
+- 2 CPU、2 任务，每 CPU 的 tick 域使用不同偏移；
+- `SetTimer`/`SetHrtimer`/`Advance`/`Expire`/`Cancel`/`Migrate`；
+- 验证 waiting 任务的 local deadline 始终等于 absolute deadline + CPU offset；
+- 验证非 waiting 任务不会早于 absolute deadline 被标记完成；
+- 验证 hrtimer 任务等待期间不迁移；
+- TLC：250573 states generated，24556 distinct states，无错误。
+
+仍未覆盖 hrtimer 队列链表、精确 tick/hrtimer 周期硬件行为、多 CPU timer 与调度器
+锁的联合模型、迁移触发路径和 liveness。
 
 ### WP6：TLA+ → C → 汇编/端口 refinement
 
@@ -169,10 +191,10 @@ semaphore/completion 的 timer 事件是过度近似。rwlock 模型不含超时
 
 ## 5. 当前结论
 
-semaphore/completion/rwlock/scheduler-IRQ/timers 的初版协议模型都已通过 TLC；
-五个 CBMC harness 也通过。验证仍停留在协议层和小范围 C 状态逻辑，没有完整的
-blocking/wakeup、任务生命周期、调度器全路径、弱内存或 C/asm refinement。
-TLC 首次运行发现并纠正了 semaphore 的错误安全性质假设（`MaxCount` 不限制并发
-permit holder 数）。下一步应补调度器远端 rq_lock/IRQ handler 竞争、迁移和策略，
-扩展 CBMC 的 blocking/join/schedule 路径，并执行 refinement plan 中的状态映射和
-端口合同工作。
+semaphore/completion/rwlock/scheduler-IRQ/scheduler-locks/timers/timer-migration 的
+协议模型都已通过 TLC；七个 CBMC harness 也通过。验证仍停留在协议层和小范围 C
+状态逻辑，没有完整的 blocking/wakeup、rwlock 阻塞循环、task create/exit、
+调度器 enqueue/unblock、弱内存或 C/asm refinement。TLC 首次运行发现并纠正了
+semaphore 的错误安全性质假设（`MaxCount` 不限制并发 permit holder 数）。
+下一步应把 locks 与完整任务状态/迁移模型合并，扩展 CBMC 的剩余 blocking 和
+enqueue/unblock 路径，并执行 refinement plan 中的状态映射和端口合同工作。

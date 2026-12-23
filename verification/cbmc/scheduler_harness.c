@@ -8,6 +8,7 @@
 extern struct kt_cpu cbmc_cpu;
 extern uint32_t cbmc_ipi_count;
 extern uint32_t cbmc_sleep_tick_count;
+extern struct kt_task cbmc_ready_task;
 
 void kt_sched_kick_cpu(struct kt_cpu *cpu);
 
@@ -129,6 +130,56 @@ int main(void)
     ipi_before = cbmc_ipi_count;
     kt_sched_kick_cpu(&other);
     __CPROVER_assert(cbmc_ipi_count == ipi_before, "kick offline peer sends no IPI");
+
+    /* Schedule path: idle current and one fair-class ready task. The class
+       pick_next is a harness stub, but the real sched.c state transition,
+       rq_lock handling and finish_switch path are exercised. */
+    idle.sched.class = &kt_sched_class_idle;
+    idle.sched.on_rq = false;
+    idle.sched.yield_requested = false;
+    idle.state = KT_TASK_STATE_RUNNING;
+    idle.preempt_count = 0U;
+    idle.cpu.on_cpu = true;
+    idle.cpu.affinity = 0U;
+    idle.cpu.wake_pending = false;
+    idle.cpu.switching_out = false;
+
+    cbmc_ready_task.id = 2U;
+    cbmc_ready_task.state = KT_TASK_STATE_READY;
+    cbmc_ready_task.sched.class = &kt_sched_class_fair;
+    cbmc_ready_task.sched.on_rq = false;
+    cbmc_ready_task.sched.yield_requested = false;
+    cbmc_ready_task.sched.rt_requeue_head = false;
+    cbmc_ready_task.cpu.affinity = 0U;
+    cbmc_ready_task.cpu.on_cpu = false;
+    cbmc_ready_task.cpu.wake_pending = false;
+    cbmc_ready_task.cpu.switching_out = false;
+    cbmc_ready_task.sp = 1U;
+    cbmc_ready_task.preempt_count = 0U;
+
+    cbmc_cpu.current = &idle;
+    cbmc_cpu.idle_task = &idle;
+    cbmc_cpu.finish_task = NULL;
+    cbmc_cpu.next_task = NULL;
+    cbmc_cpu.need_resched = 0U;
+    cbmc_cpu.rq_lock.lock = 0U;
+
+    kt_sched_schedule();
+    __CPROVER_assert(cbmc_cpu.current == &cbmc_ready_task,
+                     "schedule publishes ready task as current");
+    __CPROVER_assert(cbmc_ready_task.state == KT_TASK_STATE_RUNNING,
+                     "scheduled task becomes RUNNING");
+    __CPROVER_assert(cbmc_ready_task.cpu.on_cpu,
+                     "scheduled task is on_cpu");
+    __CPROVER_assert(idle.state == KT_TASK_STATE_READY,
+                     "idle task returns to READY after switch");
+    __CPROVER_assert(!idle.cpu.on_cpu, "idle task is no longer on_cpu");
+    __CPROVER_assert(cbmc_cpu.finish_task == NULL,
+                     "finish_switch signs off completed switch");
+    __CPROVER_assert(cbmc_cpu.next_task == NULL,
+                     "finish_switch clears next_task");
+    __CPROVER_assert(cbmc_cpu.rq_lock.lock == 0U,
+                     "rq_lock released after schedule");
 
     return 0;
 }

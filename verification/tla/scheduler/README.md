@@ -18,9 +18,14 @@
   无重复排队、固定亲和性和 current 唯一性；
 - TLC：2 CPU / 3 任务，11169 states generated，1920 distinct states，无错误。
 
+## 关联模型
+
+`verification/tla/SchedulerLocks.tla` 单独覆盖远端 CPU 持有本地 `rq_lock`、IRQ
+handler 等待取锁、CPU-pair 锁序和两 CPU 等待环。
+
 ## 尚未覆盖
 
-- 远端 CPU 持有本地 `rq_lock` 的竞争、IRQ handler 取锁等待和跨 CPU 锁序；
+- 远端锁模型与完整任务状态的联合；
 - 任务迁移、idle 任务、load balancing；
 - fair/RT 优先级、时间片和 vruntime；
 - `preempt_count`、trap-return 细节和 context-switch 汇编；
