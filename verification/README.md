@@ -16,6 +16,9 @@ verification/
 - `verification/tla/SchedulerIRQ.tla` / `SchedulerIRQ.cfg`
 - `verification/tla/SchedulerLocks.tla` / `SchedulerLocks.cfg`
 - `verification/tla/SchedulerCombined.tla` / `SchedulerCombined.cfg`
+- `verification/tla/TaskLifecycle.tla` / `TaskLifecycle.cfg`
+- `verification/tla/SchedulerClasses.tla` / `SchedulerClasses.cfg`
+- `verification/tla/LoadBalance.tla` / `LoadBalance.cfg`
 - `verification/tla/Timers.tla` / `Timers.cfg`
 - `verification/tla/TimerMigration.tla` / `TimerMigration.cfg`
 
@@ -54,6 +57,11 @@ java -cp ~/.local/share/formal-verification/tla2tools.jar \
 - scheduler combined：把上述锁/IRQ handler 状态与任务 current/runqueue/state
   结合，支持本地/远端 CreateBy/WakeBy、本地调度动作和 IRQ tick 设置
   `need_resched`；
+- task lifecycle：NEW/READY/RUNNING/BLOCKED/DEAD、create/enqueue/dispatch/block/wake、
+  exit-dead 与 exit.done 分离、join claim/release 和 generation/slot 复用；
+- scheduler classes：RT 优先级、fair vruntime/权重、RR slice、RT/fair/idle 选择及
+  current 类优先级；
+- load balance：unpinned fair 放置/迁移、idle pull、RT/pinned/hrtimer 不迁移约束；
 - timers：硬件 timer 始终 arm 到最早事件、不提前完成 hrtimer、等待 hrtimer
   的 deadline 有效且 `armed <= deadline`；
 - timer migration：tick deadline 按 CPU tick 域重基时保持绝对唤醒 tick，
@@ -69,13 +77,13 @@ timers 模型是单 CPU；`TimerMigration` 单独建模两个 CPU 的 tick 域�
 
 ## CBMC
 
-九个 harness：
+十一个 harness：
 
 ```sh
 make verify-cbmc
 ```
 
-当前九个 harness 均为 `VERIFICATION SUCCESSFUL`，启用 unwinding assertions。
+当前十一个 harness 均为 `VERIFICATION SUCCESSFUL`，启用 unwinding assertions。
 说明和限制见 [cbmc/README.md](cbmc/README.md)。
 
 ## Refinement
@@ -86,6 +94,6 @@ TLA+ → C → 汇编/端口的 refinement 目前只有计划，不是证明。�
 ## 下一步
 
 - CBMC 的 timeout/PI/rt_mutex 和更多弱内存路径
-- scheduler combined 加入迁移、idle、RT/fair 和真实调度类语义
+- idle、完整 scheduler combined 策略/扫描与真实 class/context-switch 语义
 - hrtimer 队列、硬件 timer 和 timer/migration 的联合模型
 - 弱内存、端口/汇编合同和 refinement 的状态映射

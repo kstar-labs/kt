@@ -26,6 +26,10 @@ handler 等待取锁、CPU-pair 锁序和两 CPU 等待环。
 `verification/tla/SchedulerCombined.tla` 进一步把锁/IRQ handler 与任务
 current/runqueue/state 结合，支持远端 CreateBy/WakeBy 和本地调度动作。
 
+`verification/tla/SchedulerClasses.tla` 覆盖 RT/fair/idle class 的优先级和 vruntime
+选择；`verification/tla/LoadBalance.tla` 覆盖 unpinned placement、idle pull 和
+RT/pinned/hrtimer 不迁移约束。
+
 ## 尚未覆盖
 
 - 远端锁模型与完整任务状态的联合；

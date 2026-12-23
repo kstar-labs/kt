@@ -1,6 +1,6 @@
 # kt TLA+ → C → 汇编/端口 refinement 计划
 
-状态：**计划，不是已完成的证明**。当前仓库有八个 TLA+ 模型和九个 CBMC harness，
+状态：**计划，不是已完成的证明**。当前仓库有十一个 TLA+ 模型和十一个 CBMC harness，
 但它们还不是 TLA+ 规范到 C 实现的 refinement 证明，也没有从 C 到汇编/端口的
 machine-checked refinement。
 
@@ -29,6 +29,9 @@ C 实现（kernel/ include/）
 | `SchedulerIRQ.tla` | `kernel/sched/sched.c`、`kernel/task.c` 部分路径 | current/runq/need_resched、固定亲和性、本 CPU rq_lock；不含迁移/idle/RT/fair |
 | `SchedulerLocks.tla` | `kt_sched_lock_cpu_pair()`、`kt_sched_unlock_cpu_pair()` 和 IRQ 路径 | 远端 rq_lock owner、IRQ handler 等待、pair 锁顺序；2 CPU 抽象 |
 | `SchedulerCombined.tla` | `sched.c`、`task.c` 和锁/IRQ 路径的联合 | 远端 CreateBy/WakeBy、本地调度动作、current/runqueue/state 与锁/IRQ 结合；2 CPU/2 任务 |
+| `TaskLifecycle.tla` | `task.c` 的 create/enqueue/exit/join/slot 回收 | bit 槽/generation、DEAD/exit.done、join claim/release；不建模真实栈/调度切换 |
+| `SchedulerClasses.tla` | `sched_fair.c`、`sched_rt.c`、`sched_idle.c` | RT/fair/idle 选择、vruntime 权重、RR slice；单 CPU |
+| `LoadBalance.tla` | `sched_balance.c` 的 placement/migration | unpinned fair 放置、idle pull、RT/pinned/hrtimer 不迁移；2 CPU |
 | `Timers.tla` | `kernel/time/timer.c`、`hrtimer.c` 及 `kt_task_sleep_*` | tick/nextTick/armed/hrtimer deadline；单 CPU、无迁移重基、无 liveness |
 | `TimerMigration.tla` | `kt_task_set_affinity()` 的 tick deadline 重基 | 每 CPU tick 域偏移、absolute/local deadline、hrtimer 不可迁移 |
 

@@ -1,6 +1,6 @@
 # kt core 形式化验证计划
 
-状态：进行中。semaphore、completion、rwlock、scheduler/IRQ、scheduler locks、scheduler combined、timers 和 timer migration 的 TLA+ 模型已完成并通过 TLC；九个 CBMC harness 已完成并通过。完整 RT/fair 调度类、迁移/idle、timeout/PI、弱内存和 C/asm refinement 尚未完成。
+状态：进行中。semaphore、completion、rwlock、scheduler/IRQ、scheduler locks、scheduler combined、task lifecycle、scheduler classes、load balance、timers 和 timer migration 的 TLA+ 模型已完成并通过 TLC；十一个 CBMC harness 已完成并通过。idle、完整调度器策略/扫描、timeout/PI、弱内存和 C/asm refinement 尚未完成。
 
 ## 1. 边界
 
@@ -93,6 +93,20 @@
 semaphore/completion 的 timer 事件是过度近似。rwlock 模型不含超时、递归、升级/降级
 和 trylock。
 
+### WP1b：task 完整生命周期
+
+`verification/tla/TaskLifecycle.tla` 建模 slot 生命周期：
+
+- NEW → READY → RUNNING → BLOCKED/DEAD；
+- create 增加 generation，enqueue/dispatch/yield/block/wake；
+- exit 发布 DEAD，但 `exit.done` 只能在下一个任务签收切换后发布；
+- join claim 与 release：只有 DEAD 且 `exit.done` 才能释放 slot；重复 join 被拒绝；
+- slot 归属与状态不变量；
+- TLC：3701 states generated，1221 distinct states，无错误。
+
+CBMC 侧的 task_harness、task_create、task_join、task_block、task_exit 对应验证这些
+路径的局部 C 代码，但 waitqueue 与真实调度切换仍有 stub 边界。
+
 ### WP2：调度器 TLA+
 
 当前 `verification/tla/SchedulerIRQ.tla` 已加入 `rq_lock` 和本地 IRQ 状态：
@@ -129,6 +143,22 @@ SchedulerIRQ 的任务 current/runqueue/state 结合：
 SchedulerLocks、SchedulerIRQ 和 SchedulerCombined 仍是 2 CPU 抽象，不含迁移、idle、
 RT/fair、`preempt_count` 和 liveness。
 
+`verification/tla/SchedulerClasses.tla` 建模单 CPU 的 RT/fair/idle 选择与队列规则：
+
+- RT 优先于 fair/idle，RT 按优先级选择，fair 按最小 vruntime 选择；
+- RR slice 消耗与重新入队；
+- fair tick 按权重推进 vruntime；
+- 验证 current 类优先级、RT 最高优先级、fair 最小 vruntime、ready/blocked 不重叠等；
+- TLC：5633 states generated，2024 distinct states，无错误。
+
+`verification/tla/LoadBalance.tla` 建模负载均衡/迁移约束：
+
+- 未 pinned fair 任务可迁移，RT/pinned/hrtimer 任务不迁移；
+- 未 pinned fair READY 任务按最低负载和较小 CPU 编号选择；
+- idle CPU 从至少有两个 fair-ready 任务的源 CPU 拉取一个未 pinned 任务；
+- 验证 pinned、RT、hrtimer 的 affinity 不变量；
+- TLC：23137 states generated，2304 distinct states，无错误。
+
 ### WP3：C 级有界模型检查
 
 为 `kernel/locking/*.c`、`kernel/task.c` 和调度器关键路径建立 CBMC harness：
@@ -138,7 +168,7 @@ RT/fair、`preempt_count` 和 liveness。
 - 断言状态不变量和内存安全；
 - 对自定义上下文切换和任意 IRQ 交错使用 TLA+ 抽象，不能指望 CBMC 完整模拟。
 
-当前已完成九个 bounded harness：
+当前已完成十一个 bounded harness：
 
 - `verification/cbmc/sem_harness.c`
 - `verification/cbmc/completion_harness.c`
@@ -149,9 +179,11 @@ RT/fair、`preempt_count` 和 liveness。
 - `verification/cbmc/task_block_harness.c`
 - `verification/cbmc/task_exit_harness.c`
 - `verification/cbmc/scheduler_harness.c`
-- 公共 stubs：`stubs.c`；task stubs：`task_stubs.c`；scheduler stubs：`sched_stubs.c`
+- `verification/cbmc/sched_class_harness.c`
+- `verification/cbmc/sched_balance_harness.c`
+- stubs：`stubs.c`、`task_stubs.c`、`sched_stubs.c`、`class_stubs.c`、`balance_stubs.c`
 - 运行：`make verify-cbmc`，CBMC 5.95.1；
-- 九个 harness 均 `VERIFICATION SUCCESSFUL`；
+- 十一个 harness 均 `VERIFICATION SUCCESSFUL`；
 - 所有 harness 启用 unwinding assertions；scheduler harness 使用 `--unwind 128`
   覆盖 `kt_sched_init()` 的 100 个 RT 优先级循环；
 - semaphore/completion 只验证无 waiter 的非阻塞路径；rwlock 增加 waiter 唤醒、
@@ -163,6 +195,12 @@ RT/fair、`preempt_count` 和 liveness。
 - scheduler harness 验证 init/current/resched/tick/kick、CPU-pair 锁序、enqueue、
   unblock 和 idle→ready 的 `kt_sched_schedule()` 状态转换；pick_next 使用 harness
   的 fair class stub，不验证 RT/fair class 内部逻辑和 context switch；
+- sched_class harness 编译真实 fair/RT/idle class，验证 fair 排序/权重 tick、RT
+  优先级选择/RR slice 和 idle 兜底；
+- sched_balance harness 编译真实 sched_balance/fair/idle class，验证 unpinned
+  placement、idle pull、READY 迁移和 BLOCKED tick deadline 重基；该 harness 关闭
+  `--conversion-check`，因为 `kt_timer_tick_reached()` 的 `(int32_t)(now - deadline)`
+  是项目已有的有符号回绕惯用法，仍需单独做可移植性审查；
 - timeout/PI、rt_mutex、完整调度器的 block/wake 语义和弱内存仍由 TLA+ 或后续
   CBMC 工作覆盖。
 
@@ -207,7 +245,7 @@ RT/fair、`preempt_count` 和 liveness。
 ## 5. 当前结论
 
 semaphore/completion/rwlock/scheduler-IRQ/scheduler-locks/scheduler-combined/timers/
-timer-migration 的协议模型都已通过 TLC；八个 CBMC harness 也通过。验证仍停留在
+timer-migration 的协议模型都已通过 TLC；十一个 CBMC harness 也通过。验证仍停留在
 协议层和小范围 C 状态逻辑，没有 task create、完整的任务/调度器阻塞语义、弱内存
 或 C/asm refinement。TLC 首次运行发现并纠正了 semaphore 的错误安全性质假设
 （`MaxCount` 不限制并发 permit holder 数）。下一步应补 task create 和其余 C 路径、

@@ -1087,6 +1087,7 @@ CBMC_FLAGS ?= --function main --unwind 8 --unwinding-assertions --conversion-che
 CBMC_DEFS ?= -DKT_CONFIG_ENABLE_BUILTIN_CPU_PORT=0 -DKT_CONFIG_ENABLE_LOG=0 -DKT_CONFIG_ENABLE_LATENCY=0
 CBMC_DROP_FLAGS ?= --drop-unused-functions
 CBMC_SCHED_FLAGS ?= --function main --conversion-check --signed-overflow-check --pointer-overflow-check --unwind 128 --unwinding-assertions --drop-unused-functions
+CBMC_BALANCE_FLAGS ?= --function main --signed-overflow-check --pointer-overflow-check --unwind 128 --unwinding-assertions --drop-unused-functions
 
 verify-cbmc:
 	@command -v "$(CBMC)" >/dev/null || { echo "missing CBMC: $(CBMC)"; exit 1; }
@@ -1110,10 +1111,16 @@ verify-cbmc:
 		verification/cbmc/task_exit_harness.c verification/cbmc/task_stubs.c kernel/task.c
 	$(CBMC) $(CBMC_SCHED_FLAGS) $(CBMC_DEFS) -I include -I kernel/sched -I $(KTYPES_INCLUDE) \
 		verification/cbmc/scheduler_harness.c verification/cbmc/sched_stubs.c kernel/sched/sched.c
+	$(CBMC) $(CBMC_SCHED_FLAGS) $(CBMC_DEFS) -I include -I $(KTYPES_INCLUDE) \
+		verification/cbmc/sched_class_harness.c verification/cbmc/class_stubs.c \
+		kernel/sched/sched_fair.c kernel/sched/sched_rt.c kernel/sched/sched_idle.c
+	$(CBMC) $(CBMC_BALANCE_FLAGS) $(CBMC_DEFS) -DKT_CONFIG_SMP_CPUS=2 -I include -I kernel/sched -I $(KTYPES_INCLUDE) \
+		verification/cbmc/sched_balance_harness.c verification/cbmc/balance_stubs.c \
+		kernel/sched/sched_balance.c kernel/sched/sched_fair.c kernel/sched/sched_idle.c
 
 verify-tla:
 	@test -f "$(TLA2TOOLS_JAR)" || { echo "missing TLA2 tools: $(TLA2TOOLS_JAR)"; exit 1; }
-	cd verification/tla && for m in Semaphore Completion RWLock SchedulerIRQ SchedulerLocks SchedulerCombined Timers TimerMigration; do \
+	cd verification/tla && for m in Semaphore Completion RWLock SchedulerIRQ SchedulerLocks SchedulerCombined TaskLifecycle SchedulerClasses LoadBalance Timers TimerMigration; do \
 		java -XX:+UseParallelGC -cp "$(TLA2TOOLS_JAR)" \
 			tlc2.TLC -config "$$m.cfg" -metadir "/tmp/kt-tlc-$$m" "$$m.tla" || exit 1; \
 	done

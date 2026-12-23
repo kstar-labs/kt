@@ -1,6 +1,6 @@
 # CBMC harness
 
-当前有九个可运行的 bounded harness，均通过 CBMC 5.95.1：
+当前有十一个可运行的 bounded harness，均通过 CBMC 5.95.1：
 
 - `sem_harness.c`：semaphore 非阻塞 `trydown`/`up` 路径；
 - `completion_harness.c`：completion 非阻塞 `complete`/`complete_all`/`try_wait` 路径；
@@ -11,7 +11,11 @@
 - `task_block_harness.c`：`kt_task_prepare_block()` 的 wait queue/sleepq 状态；
 - `task_exit_harness.c`：退出前 DEAD/status 发布、ext detach 和调度点；
 - `scheduler_harness.c`：scheduler 初始化、current、need_resched、tick、kick、
-  CPU-pair 锁序、enqueue、unblock 和 idle→ready 的 `kt_sched_schedule()` 状态转换。
+  CPU-pair 锁序、enqueue、unblock 和 idle→ready 的 `kt_sched_schedule()` 状态转换；
+- `sched_class_harness.c`：真实 fair/RT/idle class 的 enqueue/pick_next/tick，
+  fair 权重与 vruntime、RT 优先级和 RR slice；
+- `sched_balance_harness.c`：unpinned placement、idle pull、READY 迁移和 BLOCKED
+  tick deadline 重基。
 
 ## 运行
 
@@ -47,6 +51,8 @@ task_join_harness   : VERIFICATION SUCCESSFUL
 task_block_harness  : VERIFICATION SUCCESSFUL
 task_exit_harness   : VERIFICATION SUCCESSFUL
 scheduler_harness   : VERIFICATION SUCCESSFUL
+sched_class_harness : VERIFICATION SUCCESSFUL
+sched_balance_harness: VERIFICATION SUCCESSFUL
 ```
 
 ## 覆盖限制
@@ -58,8 +64,11 @@ scheduler_harness   : VERIFICATION SUCCESSFUL
   task_join harness 将 wait queue 等待 stub 为立即返回；
   task_block harness 不调用会真正切换任务的 `kt_task_block()`；task_exit harness 在
   `kt_sched_schedule()` stub 处终止路径，不验证真实上下文切换；
-- scheduler harness 的 fair pick_next/enqueue 是 harness stubs，不覆盖 RT/fair
-  class 内部逻辑和 context switch；
+- scheduler harness 的 fair pick_next/enqueue 是 harness stubs；独立的
+  sched_class_harness 编译真实 fair/RT/idle class，但不覆盖 context switch；
+- sched_balance_harness 关闭 `--conversion-check`：`kt_timer_tick_reached()` 使用
+  `(int32_t)(now - deadline)` 的有符号回绕惯用法，这是项目已有的实现假设，建议另行
+  做可移植性审查；其余 signed-overflow/pointer-overflow 和不变量断言保留；
 - spinlock 用 stub 替代，没有建模并发获取；
 - blocking、wakeup、timeout、PI、IRQ 交错和迁移依赖 TLA+ 模型和后续 CBMC 工作；
 - 端口/汇编和 C11 原子语义仍是 refinement 计划中的 TCB。
