@@ -1098,6 +1098,10 @@ verify-cbmc:
 		verification/cbmc/rwlock_harness.c verification/cbmc/stubs.c kernel/locking/rwlock.c
 	$(CBMC) $(CBMC_FLAGS) $(CBMC_DROP_FLAGS) $(CBMC_DEFS) -I include -I $(KTYPES_INCLUDE) \
 		verification/cbmc/task_harness.c verification/cbmc/task_stubs.c kernel/task.c
+	$(CBMC) $(CBMC_FLAGS) $(CBMC_DROP_FLAGS) $(CBMC_DEFS) \
+		-DKT_CONFIG_MAX_TASKS=1 -DKT_CONFIG_TASK_STACK_SIZE=16 \
+		-I include -I $(KTYPES_INCLUDE) \
+		verification/cbmc/task_create_harness.c verification/cbmc/task_stubs.c kernel/task.c
 	$(CBMC) $(CBMC_FLAGS) $(CBMC_DROP_FLAGS) $(CBMC_DEFS) -I include -I $(KTYPES_INCLUDE) \
 		verification/cbmc/task_join_harness.c verification/cbmc/task_stubs.c kernel/task.c
 	$(CBMC) $(CBMC_FLAGS) $(CBMC_DROP_FLAGS) $(CBMC_DEFS) -I include -I $(KTYPES_INCLUDE) \
@@ -1109,7 +1113,7 @@ verify-cbmc:
 
 verify-tla:
 	@test -f "$(TLA2TOOLS_JAR)" || { echo "missing TLA2 tools: $(TLA2TOOLS_JAR)"; exit 1; }
-	cd verification/tla && for m in Semaphore Completion RWLock SchedulerIRQ SchedulerLocks Timers TimerMigration; do \
+	cd verification/tla && for m in Semaphore Completion RWLock SchedulerIRQ SchedulerLocks SchedulerCombined Timers TimerMigration; do \
 		java -XX:+UseParallelGC -cp "$(TLA2TOOLS_JAR)" \
 			tlc2.TLC -config "$$m.cfg" -metadir "/tmp/kt-tlc-$$m" "$$m.tla" || exit 1; \
 	done

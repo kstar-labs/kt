@@ -23,6 +23,9 @@
 `verification/tla/SchedulerLocks.tla` 单独覆盖远端 CPU 持有本地 `rq_lock`、IRQ
 handler 等待取锁、CPU-pair 锁序和两 CPU 等待环。
 
+`verification/tla/SchedulerCombined.tla` 进一步把锁/IRQ handler 与任务
+current/runqueue/state 结合，支持远端 CreateBy/WakeBy 和本地调度动作。
+
 ## 尚未覆盖
 
 - 远端锁模型与完整任务状态的联合；

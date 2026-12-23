@@ -1,6 +1,6 @@
 # kt TLA+ → C → 汇编/端口 refinement 计划
 
-状态：**计划，不是已完成的证明**。当前仓库有七个 TLA+ 模型和八个 CBMC harness，
+状态：**计划，不是已完成的证明**。当前仓库有八个 TLA+ 模型和九个 CBMC harness，
 但它们还不是 TLA+ 规范到 C 实现的 refinement 证明，也没有从 C 到汇编/端口的
 machine-checked refinement。
 
@@ -28,6 +28,7 @@ C 实现（kernel/ include/）
 | `RWLock.tla` | `kernel/locking/rwlock.c` | reader/writer、writer 优先、直接交接；不含 trylock/timeout |
 | `SchedulerIRQ.tla` | `kernel/sched/sched.c`、`kernel/task.c` 部分路径 | current/runq/need_resched、固定亲和性、本 CPU rq_lock；不含迁移/idle/RT/fair |
 | `SchedulerLocks.tla` | `kt_sched_lock_cpu_pair()`、`kt_sched_unlock_cpu_pair()` 和 IRQ 路径 | 远端 rq_lock owner、IRQ handler 等待、pair 锁顺序；2 CPU 抽象 |
+| `SchedulerCombined.tla` | `sched.c`、`task.c` 和锁/IRQ 路径的联合 | 远端 CreateBy/WakeBy、本地调度动作、current/runqueue/state 与锁/IRQ 结合；2 CPU/2 任务 |
 | `Timers.tla` | `kernel/time/timer.c`、`hrtimer.c` 及 `kt_task_sleep_*` | tick/nextTick/armed/hrtimer deadline；单 CPU、无迁移重基、无 liveness |
 | `TimerMigration.tla` | `kt_task_set_affinity()` 的 tick deadline 重基 | 每 CPU tick 域偏移、absolute/local deadline、hrtimer 不可迁移 |
 
@@ -104,7 +105,7 @@ CBMC harness 当前只检查非阻塞或初始化/句柄/基本调度路径，�
 ## 5. 下一步优先级
 
 1. 增加 scheduler 的远端 rq_lock、IRQ handler 取锁、迁移和锁序模型；
-2. 给 CBMC 增加 task create、timeout/PI/rt_mutex 和调度器 class 路径的 bounded harness；
+2. 给 CBMC 增加 timeout/PI/rt_mutex 和调度器 class 路径的 bounded harness；
 3. 在 CBMC 中建立可观测的抽象状态断言，逐步接近 refinement obligation；
 4. 把 C11 atomics 和端口/汇编合同单列出来；
 5. 再评估是否值得对部分模块做 Frama-C 证明和完整 refinement。
