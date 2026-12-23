@@ -1095,7 +1095,7 @@ verify-cbmc:
 
 verify-tla:
 	@test -f "$(TLA2TOOLS_JAR)" || { echo "missing TLA2 tools: $(TLA2TOOLS_JAR)"; exit 1; }
-	cd verification/tla && for m in Semaphore Completion RWLock; do \
+	cd verification/tla && for m in Semaphore Completion RWLock SchedulerIRQ; do \
 		java -XX:+UseParallelGC -cp "$(TLA2TOOLS_JAR)" \
 			tlc2.TLC -config "$$m.cfg" -metadir "/tmp/kt-tlc-$$m" "$$m.tla" || exit 1; \
 	done

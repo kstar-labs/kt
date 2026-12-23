@@ -1,29 +1,27 @@
-# Scheduler / IRQ TLA+ model（下一阶段）
+# Scheduler / IRQ TLA+ model
 
-当前只建立结构和属性清单，尚未提交模型。建议先做 2 CPU、3 任务的模型，再扩大。
+当前初版模型是 `verification/tla/SchedulerIRQ.tla`，配置为
+`SchedulerIRQ.cfg`（2 CPU、3 任务）。
 
-## 计划状态变量
+## 当前覆盖
 
-- 每个 CPU 的 `current`、`runq`、`need_resched`、`rq_lock`、`irq_depth`；
-- 每个任务的状态（NEW/READY/RUNNING/BLOCKED/DEAD）、所在 CPU、队列成员关系；
-- timer tick / hrtimer 抽象和可注入的 IRQ 动作；
-- 迁移/亲和性、blocking wait 和 wake 事件。
+- 每个 CPU 的 `current`、runqueue、`need_resched`；
+- 固定亲和性，任务只能进入对应 CPU 的 runqueue；
+- 任务状态：NEW/READY/RUNNING/BLOCKED/DEAD；
+- 动作：Create、Dispatch、TimerIRQ、ReschedIPI、Preempt、YieldCurrent、
+  BlockCurrent、Wake、ExitCurrent；
+- 验证 current 为 RUNNING、READY 任务在 runqueue、current 不在 runqueue、
+  无重复排队、固定亲和性和 current 唯一性；
+- TLC：2 CPU / 3 任务，3665 states generated，480 distinct states，无错误。
 
-## 计划动作
+## 尚未覆盖
 
-- enqueue / dequeue / schedule；
-- tick、timer IRQ、resched IPI、trap 返回；
-- block / unblock / timeout；
-- 任务迁移和 idle pull；
-- IRQ 进入/退出和 preempt_count 变化。
+- `rq_lock` 的锁获取/释放和临界区内 IRQ 交错；
+- 任务迁移、idle 任务、load balancing；
+- fair/RT 优先级、时间片和 vruntime；
+- `preempt_count`、trap-return 细节和 context-switch 汇编；
+- tick/hrtimer deadline 与 timeout；
+- liveness、公平性和 starvation；
+- IPI 交付时序。
 
-## 计划安全性质
-
-- 每个 CPU 只有一个 current，且 current 为 RUNNING；
-- READY 任务在 runqueue，BLOCKED 任务不在 runqueue；
-- 无重复入队、无丢失唤醒、无非法迁移；
-- `rq_lock` 保护共享状态，IRQ 交错不破坏 current/状态；
-- 空闲任务不在普通 runqueue；
-- IRQ 上下文不会进入阻塞路径。
-
-Liveness、公平性和 timer deadline 可以先作为后续独立性质。
+这些应作为后续独立模型或 refinement 工作，不能从当前初版模型外推。

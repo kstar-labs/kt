@@ -1,6 +1,6 @@
 # kt core 形式化验证计划
 
-状态：进行中。semaphore、completion、rwlock 的初版 TLA+ 模型已经完成并通过 TLC；semaphore/completion 的非阻塞 C 路径已有 CBMC harness 并通过。调度器/IRQ 和时间模型尚未完成。
+状态：进行中。semaphore、completion、rwlock 和 scheduler/IRQ 初版 TLA+ 模型已完成并通过 TLC；semaphore/completion 的非阻塞 C 路径已有 CBMC harness 并通过。调度器锁/迁移/策略细节、时间模型和更多 CBMC harness 尚未完成。
 
 ## 1. 边界
 
@@ -95,7 +95,17 @@ semaphore/completion 的 timer 事件是过度近似。rwlock 模型不含超时
 
 ### WP2：调度器 TLA+
 
-模型 CPU、runqueue、current、rq_lock、need_resched、tick、迁移和 IRQ 动作；先 2 CPU/3 任务，再扩大。
+当前已完成 `verification/tla/SchedulerIRQ.tla` 初版：
+
+- 2 CPU、3 任务、固定亲和性；
+- 每 CPU 的 current、runqueue、need_resched；
+- Create/Dispatch/TimerIRQ/ReschedIPI/Preempt/Yield/Block/Wake/Exit 动作；
+- 验证 current 为 RUNNING、READY 任务在 runqueue、current 不在 runqueue、无重复排队、
+  固定亲和性、current 唯一；
+- TLC：3665 states generated，480 distinct states，无错误。
+
+尚未覆盖 `rq_lock`、迁移、idle、RT/fair、`preempt_count`、临界区内 IRQ 交错、
+tick/hrtimer 和 liveness。下一阶段应先补锁/临界区模型，再做迁移和调度策略。
 
 ### WP3：C 级有界模型检查
 
@@ -126,8 +136,9 @@ semaphore/completion 的 timer 事件是过度近似。rwlock 模型不含超时
 
 ## 5. 当前结论
 
-semaphore/completion/rwlock 的初版协议模型都已通过 TLC；semaphore/completion 的
-非阻塞 C 路径也已通过 CBMC。验证仍停留在协议层和小范围 C 状态逻辑，尚无完整
-C/asm refinement。TLC 首次运行发现并纠正了 semaphore 的错误安全性质假设
-（`MaxCount` 不限制并发 permit holder 数）。下一步进入调度器/IRQ 状态机，扩展
-rwlock 与调度器的 CBMC harness，并建立 timed/timer 模型。
+semaphore/completion/rwlock/scheduler-IRQ 的初版协议模型都已通过 TLC；
+semaphore/completion 的非阻塞 C 路径也已通过 CBMC。验证仍停留在协议层和小范围
+C 状态逻辑，尚无完整 C/asm refinement。TLC 首次运行发现并纠正了 semaphore 的
+错误安全性质假设（`MaxCount` 不限制并发 permit holder 数）。下一步应补调度器
+`rq_lock`/迁移/策略和临界区 IRQ 交错，扩展 rwlock 与 task/scheduler 的 CBMC
+harness，并建立 timed/timer 模型。
