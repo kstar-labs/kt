@@ -1,6 +1,6 @@
 [package]
 name = "kt"
-version = "0.1.0"
+version = "0.2.0"
 license = "MIT"
 contract = "kt-host-1"
 repository = "https://github.com/kstar-labs/kt"
@@ -11,7 +11,7 @@ sources = ["kpm/kt_impl.c"]
 
 [generate]
 argv = ["make", "single-header"]
-version = "0.1.0"
+version = "0.2.0"
 
 [support]
 arch = ["any"]

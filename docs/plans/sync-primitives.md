@@ -205,8 +205,11 @@ bool kt_rwlock_write_trylock(kt_rwlock_t *rw);
 
 - 计划已创建；
 - mutex 基线测试已完成；
-- completion 已完成并通过测试；
-- semaphore、rwlock 尚未实现。
+- completion、semaphore、sleeping rwlock 已完成并通过语义测试；
+- mutex vs rwlock 的 read-only 性能对比已完成；
+- 现有 kt 回归、SMP 1/4/8 boot matrix 和发布边界检查已通过；
+- 版本已更新到 0.2.0，host contract 保持 `kt-host-1`；
+- 分支待评审，尚未合并到 main 或打 tag。
 
 ### 2026-12-23 mutex 基线
 
@@ -235,5 +238,56 @@ KVM/QEMU 抖动明显，因此后续 rwlock 比较必须使用相同 SMP、任�
   超时和跨 CPU 唤醒；
 - 尚未单独验证真实的 IRQ 上下文中的 `complete()`，但实现路径只使用
   `kt_spin_lock_irqsave()` 和 `kt_task_unblock()`，没有调度或阻塞调用。
+
+### Phase 2 semaphore 记录
+
+- 2026-12-23：先提交测试 `cbbc402 test: add semaphore semantics selftest`；
+- 随后提交实现 `b2a8358 feat: add semaphore primitive`；
+- `make SMP=4 test-sem` 通过，覆盖计数、trydown、阻塞/唤醒、超时、计数消费
+  和跨 CPU 唤醒；
+- 等待顺序不保证 FIFO；真实 IRQ 上下文中的 `up()` 未单独跑运行时用例，代码
+  路径只使用 IRQ-safe 的 spinlock 和 `kt_task_unblock()`。
+
+### Phase 3 rwlock 记录
+
+- 2026-12-23：先提交测试 `bce9bad test: add sleeping rwlock semantics selftest`；
+- 随后提交实现 `a558f7a feat: add sleeping rwlock`；
+- `make SMP=4 test-rwlock` 通过，覆盖 trylock、四个 reader 同时持锁、
+  writer 优先、最后一个 reader 交接 writer、writer 释放后唤醒 reader；
+- 性能对比提交 `ebb2c1d test: compare mutex and rwlock performance`；
+- `make SMP=4 test-rwlock-bench` 通过。
+
+### mutex vs rwlock 同负载对比
+
+参数与 mutex 基线一致：SMP=4、4 个 pinned reader、每个 5000 次、read-only
+临界区、每次临界区内一次 `kt_sched_yield()`。每次运行先跑 mutex，再跑 rwlock。
+
+| run | mutex_ms | rwlock_ms | speedup |
+|---|---:|---:|---:|
+| 1 | 51.059 | 6.802 | 7.50x |
+| 2 | 49.869 | 7.083 | 7.04x |
+| 3 | 50.325 | 5.210 | 9.65x |
+| 4 | 48.559 | 7.201 | 6.74x |
+| 5 | 48.888 | 7.225 | 6.76x |
+
+中位数约为 mutex 49.9 ms、rwlock 7.08 ms、约 **7.04x**；范围 6.74x–9.65x。
+该结果只代表 read-only 负载；混合读写负载尚未做性能测量。KVM 抖动明显，
+应以同一次运行中的 mutex/rwlock 比值和中位数为主，不把单次绝对时间当作
+机制性结论。
+
+### Phase 4 回归记录
+
+- `make test-review` 通过（覆盖现有调度、锁、时间、生命周期审查测试）；
+- `make test-matrix TEST_SMP_MATRIX="1 4 8"` 通过；
+- 新增 `compute/test` 验证：
+  - `make SMP=4 test-completion` 通过；
+  - `make SMP=4 test-sem` 通过；
+  - `make SMP=4 test-rwlock` 通过；
+  - `make SMP=4 test-rwlock-bench` 通过；
+- `check-release`、`check-single-header`、`check-core-portability`、`check-link`
+  全部通过；
+- 当前剩余风险：真实 IRQ 上下文中的 `up()/complete()/complete_all()` 未做独立
+  运行时注入测试；rwlock 的 writer 优先是基本协议验证，未做长时间公平性压力测试；
+  性能对比只覆盖 read-only 负载。
 
 后续每完成一个阶段，在此追加测量结果、提交和剩余风险。

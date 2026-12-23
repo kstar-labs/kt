@@ -2,7 +2,7 @@
 
 `kt` 是 k* 内核库生态中的任务运行时：提供任务、调度器、锁、等待队列、时间和
 可观测性接口。核心不绑定页表、中断控制器、CPU 启动方式或用户态 ABI，这些由
-宿主通过 port 提供。当前版本 **0.1.0**。
+宿主通过 port 提供。当前版本 **0.2.0**。
 
 ## 1. k* 库与 kpm
 
@@ -38,7 +38,7 @@ k* 是一组面向裸机内核的独立库，公共基础类型来自 `ktypes`�
 | 可选内置 CPU port | `KT_CONFIG_ENABLE_BUILTIN_CPU_PORT=1` 时支持 x86_64/AArch64/RISC-V64 的本地 IRQ/relax，自定义 IRQ 模型关闭 |
 | 任务 | 静态池/外部存储、动态创建、退出/join、generation 句柄、执行域扩展 |
 | 调度 | RT FIFO/RR、fair、idle、SMP per-CPU 队列、亲和性、迁移、idle pull |
-| 同步 | irqsave spinlock、抢占控制、等待队列、超时、mutex、PI `rt_mutex` |
+| 同步 | irqsave spinlock、抢占控制、等待队列、超时、mutex、PI `rt_mutex`、semaphore、completion、sleeping rwlock |
 | 时间 | tick、1 kHz 调度 tick、hrtimer、粗粒度回退 |
 | 可观测性 | 可选 host latency 钩子；日志/延迟可在编译期关闭 |
 
@@ -57,7 +57,7 @@ SMP）在工作区 `task_lab_demo/` 中，不随核心发布。
 | 任务与任务句柄 | `kt/task.h` |
 | 执行域扩展 | `kt/task_ext.h` |
 | 调度器、策略、调度类 | `kt/sched.h`、`kt/sched_prio.h`、`kt/sched_class.h` |
-| 锁、抢占、等待队列 | `kt/spinlock.h`、`kt/preempt.h`、`kt/mutex.h`、`kt/rt_mutex.h`、`kt/waitqueue.h` |
+| 锁、抢占、等待队列 | `kt/spinlock.h`、`kt/preempt.h`、`kt/mutex.h`、`kt/rt_mutex.h`、`kt/waitqueue.h`、`kt/sem.h`、`kt/completion.h`、`kt/rwlock.h` |
 | 时间、定时器、hrtimer | `kt/time.h`、`kt/time_port.h`、`kt/timer.h`、`kt/hrtimer.h` |
 | 端口与宿主服务 | `kt/kernel_port.h`、`kt/cpu_port.h`、`kt/host.h` |
 | 辅助设施 | `kt/list.h`、`kt/atomic.h`、`kt/types.h`、`kt/config.h`、`kt/version.h` |
@@ -535,6 +535,36 @@ KT_VERSION_STRING
 当前对外 host contract 为 `kt-host-1`（见 [kpackage.toml](kpackage.toml)）。host-op
 或 port 接口增删时应同步修改契约号。
 
+### 3.10 信号量、completion 与读写锁
+
+三者都只依赖 kt 现有的任务阻塞和唤醒路径，不新增 host port，也不引入动态分配。
+阻塞操作只能在普通任务上下文调用；`kt_sem_up()`、`kt_completion_complete()` 和
+`kt_completion_complete_all()` 只做计数和唤醒，可由 IRQ 上下文调用。
+
+| 原语 | 主要接口 | 语义 |
+|---|---|---|
+| 计数信号量 | `kt_sem_init/down/trydown/down_timeout/up` | `count` 是权威状态；`up()` 增加计数并唤醒一个有效等待者；等待者被唤醒后重新检查计数；不保证 FIFO，超时单位为 tick |
+| completion | `kt_completion_init/wait/wait_timeout/try_wait/complete/complete_all/done` | `complete()` 累积完成计数并唤醒一个等待者；`complete_all()` 唤醒全部并保持完成状态直到重新 `init()` |
+| sleeping rwlock | `kt_rwlock_init/read_lock/read_unlock/write_lock/write_unlock/read_trylock/write_trylock` | 多 reader 并发、单 writer 独占、writer 优先；不做递归读、读锁升级、写锁降级、PI 或超时 |
+
+锁内部的加锁顺序固定为“原语内部锁 → CPU `rq_lock`”。`kt_rwlock` 是 sleeping
+lock，不是 spinlock；等待 writer 时新 reader 会阻塞。三个原语的语义测试分别为：
+
+```sh
+make test-completion SMP=4
+make test-sem SMP=4
+make test-rwlock SMP=4
+```
+
+性能对比使用同一 read-only 临界区：
+
+```sh
+make test-rwlock-bench SMP=4
+```
+
+该测试先用 mutex 作为基线，再用 `kt_rwlock` 运行相同任务数、CPU 数、迭代数和
+临界区，并记录 `elapsed_ns` 与比值。
+
 ## 4. 添加新平台与运行测试
 
 ### 添加新宿主/平台
@@ -561,6 +591,10 @@ make single-header            # 生成 build/single-header/kt.h
 make check-single-header      # 编译/链接生成的单头
 make test                     # 基本 QEMU 自测
 make test-review              # 调度/锁/时间/生命周期审查测试
+make test-completion SMP=4    # completion 语义
+make test-sem SMP=4           # 信号量语义
+make test-rwlock SMP=4        # sleeping rwlock 语义
+make test-rwlock-bench SMP=4  # mutex 基线 vs rwlock 性能
 ```
 
 更多文档：
