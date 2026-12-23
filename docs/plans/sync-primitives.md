@@ -48,7 +48,7 @@ bool kt_completion_wait_timeout(kt_completion_t *c, uint32_t timeout_ticks);
 bool kt_completion_try_wait(kt_completion_t *c);
 void kt_completion_complete(kt_completion_t *c);
 void kt_completion_complete_all(kt_completion_t *c);
-bool kt_completion_done(const kt_completion_t *c);
+bool kt_completion_done(kt_completion_t *c);
 ```
 
 - `complete()` 递增完成计数并唤醒一个等待者；
@@ -204,8 +204,9 @@ bool kt_rwlock_write_trylock(kt_rwlock_t *rw);
 ## 6. 当前状态记录
 
 - 计划已创建；
-- 尚未开始原语实现；
-- mutex 基线测试已完成。
+- mutex 基线测试已完成；
+- completion 已完成并通过测试；
+- semaphore、rwlock 尚未实现。
 
 ### 2026-12-23 mutex 基线
 
@@ -225,5 +226,14 @@ read-only 临界区访问，临界区内执行一次 `kt_sched_yield()`，共 20
 中位数约为 38.9 ms、1.94 us/op、0.51 M ops/s；范围约 33.5–54.6 ms。
 KVM/QEMU 抖动明显，因此后续 rwlock 比较必须使用相同 SMP、任务数、迭代数、
 临界区和测量方法，并采用相同次数重复运行，不把单次结果作为机制性结论。
+
+### Phase 1 completion 记录
+
+- 2026-12-23：先提交测试 `805ba04 test: add completion semantics selftest`；
+- 随后提交实现 `94dd0ca feat: add completion primitive`；
+- `make SMP=4 test-completion` 通过，覆盖计数累积、单次唤醒、`complete_all`、
+  超时和跨 CPU 唤醒；
+- 尚未单独验证真实的 IRQ 上下文中的 `complete()`，但实现路径只使用
+  `kt_spin_lock_irqsave()` 和 `kt_task_unblock()`，没有调度或阻塞调用。
 
 后续每完成一个阶段，在此追加测量结果、提交和剩余风险。
