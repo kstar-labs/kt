@@ -9,8 +9,9 @@ verification/
 
 当前模型：
 
-- `verification/tla/Semaphore.tla`
-- `verification/tla/Semaphore.cfg`
+- `verification/tla/Semaphore.tla` / `Semaphore.cfg`
+- `verification/tla/Completion.tla` / `Completion.cfg`
+- `verification/tla/RWLock.tla` / `RWLock.cfg`
 
 ## 运行
 
@@ -34,11 +35,17 @@ java -cp ~/.local/share/formal-verification/tla2tools.jar \
   tlc2.TLC -config Semaphore.cfg -metadir /tmp/kt-tlc-states Semaphore.tla
 ```
 
-当前模型验证 semaphore 的计数不变量、计数上限和成功获取计数一致性。模型是过度近似：timer 事件可以对任意 waiting/ready 任务发生，安全属性在该近似下成立。
+当前模型分别验证：
+
+- semaphore：计数守恒、计数上限、成功获取计数一致；
+- completion：`done` 计数守恒、`complete_all` 后不再有 waiting 任务、`all_done` 持久；
+- rwlock：reader 计数一致、writer 独占、reader/writer 互斥、writer 直接交接状态。
+
+semaphore/completion 的 timer 事件可以对任意 waiting/ready 任务发生，是过度近似；
+安全属性在该近似下成立。rwlock 模型不含超时、递归、升级/降级或 trylock。
 
 ## 下一步
 
-- `Completion.tla`、`RWLock.tla`
 - scheduler / runqueue / rq_lock / IRQ 状态机
-- CBMC harness
+- CBMC harness（目录和计划见 [cbmc/README.md](cbmc/README.md)）
 - timed/timer model

@@ -1085,7 +1085,10 @@ TLA2TOOLS_JAR ?= $(HOME)/.local/share/formal-verification/tla2tools.jar
 
 verify-tla:
 	@test -f "$(TLA2TOOLS_JAR)" || { echo "missing TLA2 tools: $(TLA2TOOLS_JAR)"; exit 1; }
-	cd verification/tla && java -cp "$(TLA2TOOLS_JAR)" tlc2.TLC -config Semaphore.cfg -metadir /tmp/kt-tlc-states Semaphore.tla
+	cd verification/tla && for m in Semaphore Completion RWLock; do \
+		java -XX:+UseParallelGC -cp "$(TLA2TOOLS_JAR)" \
+			tlc2.TLC -config "$$m.cfg" -metadir "/tmp/kt-tlc-$$m" "$$m.tla" || exit 1; \
+	done
 
 clean:
 	rm -rf $(BUILD_ROOT)

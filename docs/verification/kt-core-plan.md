@@ -1,6 +1,6 @@
 # kt core 形式化验证计划
 
-状态：已开始。当前首个模型为 semaphore；其他原语、调度器、C 级验证和 IRQ/时间模型尚未完成。
+状态：进行中。semaphore、completion、rwlock 的初版 TLA+ 模型已经完成并通过 TLC；调度器/IRQ、C 级验证和时间模型尚未完成。
 
 ## 1. 边界
 
@@ -74,18 +74,24 @@
 
 先覆盖新增的 completion/semaphore/rwlock，再覆盖 waitqueue/mutex/rt_mutex。
 
-当前已完成首个模型：
+当前已完成三个初版模型：
 
-- `verification/tla/Semaphore.tla`
-- 验证：
-  - `TypeOK`
-  - `count + acquired = ups`
-  - `acquired` 与已成功任务数量一致
-- 配置：`Tasks = {1,2,3}`、`MaxCount = 2`、`MaxUps = 4`。
-- 第一次 TLC 运行发现原计划的 `CriticalBound`（并发 critical 数 \<= `MaxCount`）
-  并不成立：`MaxCount` 约束的是 semaphore 的剩余计数，不是并发的 permit holder
-  数；持有 permit 的任务可以在新 permit 产生时继续存在。该性质已从模型中移除。
-- 修正后 TLC 结果：1363 states generated，437 distinct states，无错误。
+- `verification/tla/Semaphore.tla`：`Tasks = {1,2,3}`、`MaxCount = 2`、`MaxUps = 4`。
+  - 验证 `TypeOK`、`count + acquired = ups`、成功获取任务计数一致；
+  - TLC：1363 states generated，437 distinct states，无错误；
+  - TLC 首次运行发现原计划的 `CriticalBound`（并发 critical 数 \<= `MaxCount`）
+    不成立：`MaxCount` 约束的是 semaphore 的剩余计数，不是并发 permit holder 数；
+    该性质已移除。
+- `verification/tla/Completion.tla`：`Tasks = {1,2,3}`、`MaxCompletes = 4`。
+  - 验证 `done/by-all_done` 计数守恒、`complete_all` 后没有 waiting 任务、`allDone` 不被清除；
+  - TLC：2270 states generated，809 distinct states，无错误。
+- `verification/tla/RWLock.tla`：`Tasks = {1,2,3}`。
+  - 验证 reader 计数、writer 槽位独占、reader/writer 互斥和直接交接状态；
+  - TLC：292 states generated，123 distinct states，无错误。
+
+这些模型都没有 timeout/signal 的确定性同 tick 竞争、严格公平性或 liveness 证明；
+semaphore/completion 的 timer 事件是过度近似。rwlock 模型不含超时、递归、升级/降级
+和 trylock。
 
 ### WP2：调度器 TLA+
 
@@ -110,4 +116,7 @@
 
 ## 5. 当前结论
 
-第一个 semaphore 模型已经验证通过 TLC；它验证的是**协议层设计**，不是 C 代码本身。TLC 首次运行还发现并纠正了一个错误的安全性质假设（`MaxCount` 不限制并发 permit holder 数）。下一步应继续 completion、rwlock，然后进入调度器/IRQ 模型，并建立 CBMC harness。
+semaphore/completion/rwlock 的初版协议模型都已通过 TLC；验证的是**协议层设计**，
+不是 C 代码本身。TLC 首次运行发现并纠正了 semaphore 的错误安全性质假设
+（`MaxCount` 不限制并发 permit holder 数）。下一步进入调度器/IRQ 状态机，并为
+CBMC harness 建立实际可运行的 C 级入口；CBMC 目录和约束已建好，但 harness 尚未实现。
