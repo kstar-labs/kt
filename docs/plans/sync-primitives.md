@@ -189,6 +189,16 @@ bool kt_rwlock_write_trylock(kt_rwlock_t *rw);
 - 版本从 `0.1.0` 升到 `0.2.0`，host contract 保持 `kt-host-1`；
 - 通过评审后更新标签/分支，再决定是否更新 mykernel 的 kt pin。
 
+### Phase 5：测试加固
+
+- completion/semaphore 多等待者、多完成计数；
+- 参考宿主软件中断 trap 上下文中的 `up()`、`complete()`、`complete_all()`、
+  `trydown()`、`try_wait()`；
+- unpinned/timed waiter 在阻塞期间迁移；
+- rwlock 多 reader/multi-writer 并发压力与互斥不变量；
+- rwlock 混合读写性能（3 reader + 1 writer）；
+- 把新增测试纳入 `test-review` 的 `test-sync-primitives` 聚合入口。
+
 ## 5. 验收标准
 
 - 三个原语 API 和语义与本文一致；
@@ -199,6 +209,7 @@ bool kt_rwlock_write_trylock(kt_rwlock_t *rw);
 - rwlock 的读写互斥、reader 并发和 writer 优先测试通过；
 - mutex 基线数据和 rwlock 对比数据已记录；
 - 单头、release、portability 检查通过；
+- 多等待者、IRQ 上下文、迁移、rwlock 压力和混合读写性能测试通过；
 - 没有新增 host port，没有改变 `kt-host-1`。
 
 ## 6. 当前状态记录
@@ -208,6 +219,7 @@ bool kt_rwlock_write_trylock(kt_rwlock_t *rw);
 - completion、semaphore、sleeping rwlock 已完成并通过语义测试；
 - mutex vs rwlock 的 read-only 性能对比已完成；
 - 现有 kt 回归、SMP 1/4/8 boot matrix 和发布边界检查已通过；
+- 新增多等待者、IRQ 上下文、迁移、rwlock 压力和混合读写性能测试通过；
 - 版本已更新到 0.2.0，host contract 保持 `kt-host-1`；
 - 分支待评审，尚未合并到 main 或打 tag。
 
@@ -289,5 +301,32 @@ KVM/QEMU 抖动明显，因此后续 rwlock 比较必须使用相同 SMP、任�
 - 当前剩余风险：真实 IRQ 上下文中的 `up()/complete()/complete_all()` 未做独立
   运行时注入测试；rwlock 的 writer 优先是基本协议验证，未做长时间公平性压力测试；
   性能对比只覆盖 read-only 负载。
+
+### Phase 5 测试加固记录
+
+- 新增测试：
+  - `test-sync-multi`：4 个 completion waiter / 4 个 sem waiter 的多计数；
+  - `test-sync-irq`：用参考宿主软件中断向量 0x81 进入 trap 上下文，验证
+    completion complete/complete_all、semaphore up、try_wait/trydown；
+  - `test-sync-migration`：unpinned timed 等待者在阻塞期间迁移后仍能正确唤醒/超时；
+  - `test-rwlock-stress`：4 reader + 2 writer、unpinned、互斥不变量；
+  - `test-rwlock-mixed-bench`：3 reader + 1 writer 的 mutex/rwlock 性能对比；
+- `test-rwlock` 增加 `read_trylock()` 不得越过等待 writer 的检查；
+- 修复测试 dispatcher 的 `rwlock-stress` 前缀匹配问题（不是库本身问题）；
+- 参考宿主增加 test-only 软件中断向量 `0x81`（`trap_test_irq_install/trigger`），
+  不改变 kt 公共 API；
+- `make test-sync-primitives` 已加入 `test-review` 聚合回归。
+
+新增混合读写 5 次运行中位数：
+
+| 项目 | 中位数 |
+|---|---:|
+| mutex | 约 39.3 ms |
+| rwlock | 约 14.1 ms |
+| speedup | 约 2.87x |
+
+read-only 对比仍使用之前的 5 次结果（约 7.04x）。混合负载下 writer 优先和
+有限 writer 迭代会影响 reader 并发收益，因此不能把 read-only 比值直接套用到
+writer-heavy 场景。
 
 后续每完成一个阶段，在此追加测量结果、提交和剩余风险。

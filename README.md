@@ -594,7 +594,13 @@ make test-review              # 调度/锁/时间/生命周期审查测试
 make test-completion SMP=4    # completion 语义
 make test-sem SMP=4           # 信号量语义
 make test-rwlock SMP=4        # sleeping rwlock 语义
-make test-rwlock-bench SMP=4  # mutex 基线 vs rwlock 性能
+make test-sync-multi SMP=4    # 多等待者/多计数
+make test-sync-irq SMP=4      # 真实 trap 上下文中的 up/complete/try
+make test-sync-migration SMP=4 # 阻塞期间迁移与超时
+make test-rwlock-stress SMP=4 # 多 reader/writer 并发压力
+make test-rwlock-bench SMP=4  # mutex 基线 vs rwlock read-only 性能
+make test-rwlock-mixed-bench SMP=4 # mutex vs rwlock 混合读写性能
+make test-sync-primitives     # 全部同步原语测试（含 IRQ、迁移、压力、混合性能）
 ```
 
 更多文档：

@@ -310,6 +310,8 @@ static void rw_controller_entry(void *arg)
         panic("rwlock: writer did not start");
     if (!wait_task_blocked(ctx->writer, RW_TIMEOUT_TICKS))
         panic("rwlock: writer did not block on read lock");
+    if (kt_rwlock_read_trylock(&ctx->lock))
+        panic("rwlock: read_trylock bypassed a waiting writer");
 
     signal_flag(&ctx->reader_go_wq, &ctx->reader_go);
     if (!wait_flag(&ctx->reader_started_wq, &ctx->reader_started,

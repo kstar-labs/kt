@@ -172,7 +172,7 @@ QEMU_BASE := -machine q35 -enable-kvm -cpu host -smp $(SMP) -m 256M \
              -display none -no-reboot
 QEMU_RUN  := $(QEMU_BASE) -serial mon:stdio -kernel $(KERNEL_BIN)
 
-.PHONY: all kernel run test test-phase2 test-phase3 test-phase4 test-phase5 test-phase6 test-smp test-smp-matrix test-class-coexist test-completion test-sem test-rwlock test-sync-multi test-sync-irq test-sync-migration test-rwlock-stress test-rwlock-mixed-bench test-fair test-affinity test-phase7a test-balance test-balance-stress test-phase7c test-phase7 test-perf test-rt-order test-rt-wake test-rt-mutex test-rt-mutex-smp test-rt-perf test-rt test-task-exit test-task-exit-matrix test-review-timeout test-review-affinity test-review-wait test-review-timebase test-review-lifecycle test-review-fair test-review-rt test-review-races test-review-core test-review-units test-review-api test-rwlock-bench check-core-portability check-release release-lib check-link single-header check-single-header test-review test-matrix clean
+.PHONY: all kernel run test test-phase2 test-phase3 test-phase4 test-phase5 test-phase6 test-smp test-smp-matrix test-class-coexist test-completion test-sem test-rwlock test-sync-multi test-sync-irq test-sync-migration test-rwlock-stress test-rwlock-mixed-bench test-sync-primitives test-fair test-affinity test-phase7a test-balance test-balance-stress test-phase7c test-phase7 test-perf test-rt-order test-rt-wake test-rt-mutex test-rt-mutex-smp test-rt-perf test-rt test-task-exit test-task-exit-matrix test-review-timeout test-review-affinity test-review-wait test-review-timebase test-review-lifecycle test-review-fair test-review-rt test-review-races test-review-core test-review-units test-review-api test-rwlock-bench check-core-portability check-release release-lib check-link single-header check-single-header test-review test-matrix clean
 
 all: kernel
 
@@ -542,6 +542,18 @@ test-rwlock-stress: $(KERNEL_BIN)
 		--expect "TEST PASS: rwlock-stress-writers" \
 		--expect "TEST PASS: rwlock-stress" \
 		--expect-cpu-lines
+
+# 新增同步原语的完整测试集合。
+test-sync-primitives:
+	$(MAKE) --no-print-directory test-completion SMP=4
+	$(MAKE) --no-print-directory test-sem SMP=4
+	$(MAKE) --no-print-directory test-rwlock SMP=4
+	$(MAKE) --no-print-directory test-sync-multi SMP=4
+	$(MAKE) --no-print-directory test-sync-irq SMP=4
+	$(MAKE) --no-print-directory test-sync-migration SMP=4
+	$(MAKE) --no-print-directory test-rwlock-stress SMP=4
+	$(MAKE) --no-print-directory test-rwlock-bench SMP=4
+	$(MAKE) --no-print-directory test-rwlock-mixed-bench SMP=4
 
 # rwlock 混合读写性能：3 reader + 1 writer，mutex 与 rwlock 对比。
 test-rwlock-mixed-bench: $(KERNEL_BIN)
@@ -1042,6 +1054,7 @@ test-review: check-core-portability check-release check-link check-single-header
 	$(MAKE) --no-print-directory test-review-lifecycle SMP=8
 	$(MAKE) --no-print-directory test-review-races SMP=4
 	$(MAKE) --no-print-directory test-review-races SMP=8
+	$(MAKE) --no-print-directory test-sync-primitives
 
 test-matrix: $(KERNEL_BIN)
 	@set -e; for n in $(TEST_SMP_MATRIX); do \
