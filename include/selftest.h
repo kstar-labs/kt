@@ -39,5 +39,6 @@ KT_NORETURN void selftest_review_units(void);
 KT_NORETURN void selftest_review_api(void);
 KT_NORETURN void selftest_rwlock_bench(void);
 KT_NORETURN void selftest_completion(void);
+KT_NORETURN void selftest_sem(void);
 
 #endif /* TASK_LAB_SELFTEST_H */

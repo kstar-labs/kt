@@ -114,6 +114,7 @@ C_SRCS   := \
 	kernel/locking/spinlock.c \
 	kernel/locking/waitqueue.c \
 	kernel/locking/completion.c \
+	kernel/locking/sem.c \
 	kernel/locking/mutex.c \
 	kernel/locking/mutex_rt.c \
 	tests/selftest.c \
@@ -146,7 +147,8 @@ C_SRCS   := \
 	tests/review_units_selftest.c \
 	tests/review_api_selftest.c \
 	tests/rwlock_bench_selftest.c \
-	tests/completion_selftest.c
+	tests/completion_selftest.c \
+	tests/sem_selftest.c
 
 ASM_SRCS := arch/x86_64/boot.S arch/x86_64/exception.S \
             arch/x86_64/ap_trampoline.S arch/x86_64/switch.S \
@@ -163,7 +165,7 @@ QEMU_BASE := -machine q35 -enable-kvm -cpu host -smp $(SMP) -m 256M \
              -display none -no-reboot
 QEMU_RUN  := $(QEMU_BASE) -serial mon:stdio -kernel $(KERNEL_BIN)
 
-.PHONY: all kernel run test test-phase2 test-phase3 test-phase4 test-phase5 test-phase6 test-smp test-smp-matrix test-class-coexist test-completion test-fair test-affinity test-phase7a test-balance test-balance-stress test-phase7c test-phase7 test-perf test-rt-order test-rt-wake test-rt-mutex test-rt-mutex-smp test-rt-perf test-rt test-task-exit test-task-exit-matrix test-review-timeout test-review-affinity test-review-wait test-review-timebase test-review-lifecycle test-review-fair test-review-rt test-review-races test-review-core test-review-units test-review-api test-rwlock-bench check-core-portability check-release release-lib check-link single-header check-single-header test-review test-matrix clean
+.PHONY: all kernel run test test-phase2 test-phase3 test-phase4 test-phase5 test-phase6 test-smp test-smp-matrix test-class-coexist test-completion test-sem test-fair test-affinity test-phase7a test-balance test-balance-stress test-phase7c test-phase7 test-perf test-rt-order test-rt-wake test-rt-mutex test-rt-mutex-smp test-rt-perf test-rt test-task-exit test-task-exit-matrix test-review-timeout test-review-affinity test-review-wait test-review-timebase test-review-lifecycle test-review-fair test-review-rt test-review-races test-review-core test-review-units test-review-api test-rwlock-bench check-core-portability check-release release-lib check-link single-header check-single-header test-review test-matrix clean
 
 all: kernel
 
@@ -424,6 +426,25 @@ test-completion: $(KERNEL_BIN)
 		--expect "TEST PASS: completion-all" \
 		--expect "TEST PASS: completion-timeout" \
 		--expect "TEST PASS: completion" \
+		--expect-cpu-lines
+
+# semaphore 语义：计数、单次唤醒、超时和跨 CPU 唤醒。
+test-sem: $(KERNEL_BIN)
+	@test "$(SMP)" -ge 4 || { echo "test-sem requires SMP>=4"; exit 1; }
+	python3 tests/qemu_harness.py \
+		--qemu "$(QEMU)" \
+		--kernel "$(KERNEL_BIN)" \
+		--smp $(SMP) \
+		--timeout 60 \
+		--append "selftest=sem" \
+		--log "$(BUILD_DIR)/test-sem.log" \
+		--expect "boot: BSP reached C" \
+		--expect "smp: online=$(SMP)/$(SMP)" \
+		--expect "TEST PASS: semaphore-basic" \
+		--expect "TEST PASS: semaphore-one" \
+		--expect "TEST PASS: semaphore-timed-wake" \
+		--expect "TEST PASS: semaphore-timeout" \
+		--expect "TEST PASS: semaphore" \
 		--expect-cpu-lines
 
 # rwlock mutex baseline: four pinned readers execute the same read-only
