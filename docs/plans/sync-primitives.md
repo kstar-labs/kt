@@ -279,7 +279,7 @@ KVM/QEMU 抖动明显，因此后续 rwlock 比较必须使用相同 SMP、任�
 
 - `make test-review` 通过（覆盖现有调度、锁、时间、生命周期审查测试）；
 - `make test-matrix TEST_SMP_MATRIX="1 4 8"` 通过；
-- 新增 `compute/test` 验证：
+- 新增测试验证：
   - `make SMP=4 test-completion` 通过；
   - `make SMP=4 test-sem` 通过；
   - `make SMP=4 test-rwlock` 通过；
