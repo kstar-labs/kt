@@ -43,5 +43,6 @@ KT_NORETURN void selftest_sem(void);
 KT_NORETURN void selftest_rwlock(void);
 KT_NORETURN void selftest_sync_multi(void);
 KT_NORETURN void selftest_sync_irq(void);
+KT_NORETURN void selftest_sync_migration(void);
 
 #endif /* TASK_LAB_SELFTEST_H */

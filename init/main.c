@@ -102,6 +102,8 @@ KT_NORETURN void kernel_main(uint32_t magic, uint32_t info_phys)
         str_contains(cmdline, "selftest=sync-multi");
     bool sync_irq_selftest =
         str_contains(cmdline, "selftest=sync-irq");
+    bool sync_migration_selftest =
+        str_contains(cmdline, "selftest=sync-migration");
     bool balance_stress_selftest =
         str_contains(cmdline, "selftest=balance-stress");
     bool balance_selftest =
@@ -164,6 +166,8 @@ KT_NORETURN void kernel_main(uint32_t magic, uint32_t info_phys)
         panic("sync-multi selftest requires SMP>=4");
     if (sync_irq_selftest && KT_CONFIG_SMP_CPUS < 4U)
         panic("sync-irq selftest requires SMP>=4");
+    if (sync_migration_selftest && KT_CONFIG_SMP_CPUS < 4U)
+        panic("sync-migration selftest requires SMP>=4");
     if (balance_selftest && KT_CONFIG_SMP_CPUS != 4U)
         panic("balance selftest requires SMP=4");
     if (balance_stress_selftest && KT_CONFIG_SMP_CPUS < 4U)
@@ -272,6 +276,9 @@ KT_NORETURN void kernel_main(uint32_t magic, uint32_t info_phys)
 
     if (sync_irq_selftest)
         selftest_sync_irq();
+
+    if (sync_migration_selftest)
+        selftest_sync_migration();
 
     if (fair_selftest)
         selftest_fair();

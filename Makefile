@@ -151,6 +151,7 @@ C_SRCS   := \
 	tests/completion_selftest.c \
 	tests/sync_multi_selftest.c \
 	tests/sync_irq_selftest.c \
+	tests/sync_migration_selftest.c \
 	tests/sem_selftest.c \
 	tests/rwlock_selftest.c
 
@@ -169,7 +170,7 @@ QEMU_BASE := -machine q35 -enable-kvm -cpu host -smp $(SMP) -m 256M \
              -display none -no-reboot
 QEMU_RUN  := $(QEMU_BASE) -serial mon:stdio -kernel $(KERNEL_BIN)
 
-.PHONY: all kernel run test test-phase2 test-phase3 test-phase4 test-phase5 test-phase6 test-smp test-smp-matrix test-class-coexist test-completion test-sem test-rwlock test-sync-multi test-sync-irq test-fair test-affinity test-phase7a test-balance test-balance-stress test-phase7c test-phase7 test-perf test-rt-order test-rt-wake test-rt-mutex test-rt-mutex-smp test-rt-perf test-rt test-task-exit test-task-exit-matrix test-review-timeout test-review-affinity test-review-wait test-review-timebase test-review-lifecycle test-review-fair test-review-rt test-review-races test-review-core test-review-units test-review-api test-rwlock-bench check-core-portability check-release release-lib check-link single-header check-single-header test-review test-matrix clean
+.PHONY: all kernel run test test-phase2 test-phase3 test-phase4 test-phase5 test-phase6 test-smp test-smp-matrix test-class-coexist test-completion test-sem test-rwlock test-sync-multi test-sync-irq test-sync-migration test-fair test-affinity test-phase7a test-balance test-balance-stress test-phase7c test-phase7 test-perf test-rt-order test-rt-wake test-rt-mutex test-rt-mutex-smp test-rt-perf test-rt test-task-exit test-task-exit-matrix test-review-timeout test-review-affinity test-review-wait test-review-timebase test-review-lifecycle test-review-fair test-review-rt test-review-races test-review-core test-review-units test-review-api test-rwlock-bench check-core-portability check-release release-lib check-link single-header check-single-header test-review test-matrix clean
 
 all: kernel
 
@@ -504,6 +505,23 @@ test-sync-irq: $(KERNEL_BIN)
 		--expect "TEST PASS: sync-irq-sem-up" \
 		--expect "TEST PASS: sync-irq-try" \
 		--expect "TEST PASS: sync-irq" \
+		--expect-cpu-lines
+
+# unpinned/timed waiter 在阻塞期间迁移后的唤醒和超时语义。
+test-sync-migration: $(KERNEL_BIN)
+	@test "$(SMP)" -ge 4 || { echo "test-sync-migration requires SMP>=4"; exit 1; }
+	python3 tests/qemu_harness.py \
+		--qemu "$(QEMU)" \
+		--kernel "$(KERNEL_BIN)" \
+		--smp $(SMP) \
+		--timeout 60 \
+		--append "selftest=sync-migration" \
+		--log "$(BUILD_DIR)/test-sync-migration.log" \
+		--expect "boot: BSP reached C" \
+		--expect "smp: online=$(SMP)/$(SMP)" \
+		--expect "TEST PASS: sync-migration-timed" \
+		--expect "TEST PASS: sync-migration-timeout" \
+		--expect "TEST PASS: sync-migration" \
 		--expect-cpu-lines
 
 # rwlock mutex baseline: four pinned readers execute the same read-only
