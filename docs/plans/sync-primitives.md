@@ -195,6 +195,7 @@ bool kt_rwlock_write_trylock(kt_rwlock_t *rw);
 - 参考宿主软件中断 trap 上下文中的 `up()`、`complete()`、`complete_all()`、
   `trydown()`、`try_wait()`；
 - unpinned/timed waiter 在阻塞期间迁移；
+- timeout 与 signal 交错压力测试（成功数 + 残留计数 == 信号数）；
 - rwlock 多 reader/multi-writer 并发压力与互斥不变量；
 - rwlock 混合读写性能（3 reader + 1 writer）；
 - 把新增测试纳入 `test-review` 的 `test-sync-primitives` 聚合入口。
@@ -309,6 +310,8 @@ KVM/QEMU 抖动明显，因此后续 rwlock 比较必须使用相同 SMP、任�
   - `test-sync-irq`：用参考宿主软件中断向量 0x81 进入 trap 上下文，验证
     completion complete/complete_all、semaphore up、try_wait/trydown；
   - `test-sync-migration`：unpinned timed 等待者在阻塞期间迁移后仍能正确唤醒/超时；
+  - `test-sync-timeout-race`：completion/semaphore 的 timeout 与 signal 交错，
+    验证“成功次数 + 残留计数 == 信号次数”；
   - `test-rwlock-stress`：4 reader + 2 writer、unpinned、互斥不变量；
   - `test-rwlock-mixed-bench`：3 reader + 1 writer 的 mutex/rwlock 性能对比；
 - `test-rwlock` 增加 `read_trylock()` 不得越过等待 writer 的检查；
@@ -328,5 +331,15 @@ KVM/QEMU 抖动明显，因此后续 rwlock 比较必须使用相同 SMP、任�
 read-only 对比仍使用之前的 5 次结果（约 7.04x）。混合负载下 writer 优先和
 有限 writer 迭代会影响 reader 并发收益，因此不能把 read-only 比值直接套用到
 writer-heavy 场景。
+
+最终验证：
+
+- `make test-sync-primitives` 通过（9 个测试目标）；
+- `make test-review` 通过（已包含 `test-sync-primitives`）；
+- `make test-matrix TEST_SMP_MATRIX="1 4 8"` 通过；
+- `test-sync-timeout-race` 和 `test-rwlock-stress` 各重复运行 3 次通过；
+- `test-rwlock-stress SMP=8` 通过；
+- `check-release`、`check-single-header`、`check-core-portability`、`check-link`
+  通过。
 
 后续每完成一个阶段，在此追加测量结果、提交和剩余风险。

@@ -597,6 +597,7 @@ make test-rwlock SMP=4        # sleeping rwlock 语义
 make test-sync-multi SMP=4    # 多等待者/多计数
 make test-sync-irq SMP=4      # 真实 trap 上下文中的 up/complete/try
 make test-sync-migration SMP=4 # 阻塞期间迁移与超时
+make test-sync-timeout-race SMP=4 # timeout 与 signal 交错计数不变量
 make test-rwlock-stress SMP=4 # 多 reader/writer 并发压力
 make test-rwlock-bench SMP=4  # mutex 基线 vs rwlock read-only 性能
 make test-rwlock-mixed-bench SMP=4 # mutex vs rwlock 混合读写性能
