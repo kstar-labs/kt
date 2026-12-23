@@ -104,10 +104,15 @@ CBMC harness 直接编译真实 C 文件：
 
 以上不是“已证明”，只是当前模型和 C harness 的边界。
 
-第一个具体试点已经写在
-[mutex-simulation-proof.md](mutex-simulation-proof.md)：把 `Mutex.tla` 的 owner、FIFO
-waiters 和任务状态映射到 `mutex.c`，逐项列出 C 动作、TLA action、内部 spinlock/调度
-TCB、证明义务和仍未做的事情。
+具体试点已经写在：
+
+- [mutex-simulation-proof.md](mutex-simulation-proof.md)：把 `Mutex.tla` 的 owner、FIFO
+  waiters 和任务状态映射到 `mutex.c`；
+- [spinlock-simulation-proof.md](spinlock-simulation-proof.md)：把 lock word、plain/irq
+  模式、preempt/IRQ 状态映射到 `Spinlock.tla`，作为 mutex 内部锁 lemma。
+
+两份文档都逐项列出 C 动作、TLA action、TCB、证明义务和仍未做的事情；均为人工
+simulation proof，不是机器检查证明。
 
 ## 4. 到完整 refinement 还缺什么
 

@@ -97,8 +97,9 @@ make verify-cbmc
 ## Refinement
 
 TLA+ → C → 汇编/端口的 refinement 目前只有计划、映射、bounded C 证据和
-[mutex 人工 simulation proof 试点](../docs/verification/mutex-simulation-proof.md)，
-不是机器检查的完整证明。总体见
+[mutex](../docs/verification/mutex-simulation-proof.md) /
+[spinlock](../docs/verification/spinlock-simulation-proof.md) 两个人工 simulation proof
+试点，不是机器检查的完整证明。总体见
 [refinement-plan.md](../docs/verification/refinement-plan.md) 和
 [lock-c-refinement.md](../docs/verification/lock-c-refinement.md)。
 

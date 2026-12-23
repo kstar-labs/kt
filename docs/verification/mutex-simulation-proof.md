@@ -2,7 +2,8 @@
 
 状态：**人工 simulation proof 草稿/试点，不是机器检查的证明**。本文选择 mutex 作为第一个
 C refinement 试点：`mutex.c` 的所有权、等待队列和任务状态与 `Mutex.tla` 的抽象状态
-对应较直接；spinlock 的 owner/mode 主要存在于调用者上下文，适合作为后续独立试点。
+对应较直接；spinlock 的 owner/mode 主要存在于调用者上下文，已另写
+[spinlock-simulation-proof.md](spinlock-simulation-proof.md) 作为内部锁 lemma。
 
 ## 1. 目标与边界
 
@@ -22,7 +23,8 @@ simulation relation。`Mutex.tla` 的安全性质已由 TLC 检查：
 
 以下内容明确不在本次证明内：
 
-- 内部 `mutex->lock` 的并发/IRQ 行为（作为 TCB；需要 spinlock refinement 作为引理）；
+- 内部 `mutex->lock` 的并发/IRQ 行为（更细的人工 refinement 见
+  [spinlock-simulation-proof.md](spinlock-simulation-proof.md)；仍不是机器检查）；
 - 调度器、任务 switch 和 `kt_task_block/unblock` 的完整实现；
 - C11 atomics、编译器和硬件内存模型；
 - panic/非法调用路径（递归加锁、非 owner 解锁、IRQ 中解锁等）；
@@ -167,8 +169,9 @@ owner/waiters 更新可视为 TLA action 的原子执行；内部锁本身和 `k
 
 ## 5. 关键假设/TCB
 
-1. `mutex->lock` 是互斥的；其临界区提供 owner/waiters 的原子读写。该内部锁本身还要由
-   `Spinlock.tla` 的 refinement 证明，当前仅为 TCB。
+1. `mutex->lock` 是互斥的；其临界区提供 owner/waiters 的原子读写。内部锁的
+   `Spinlock.tla` refinement 见 [spinlock-simulation-proof.md](spinlock-simulation-proof.md)，
+   但目前仍是人工 proof，不是机器检查的结果。
 2. `kt_sched_current()` 返回当前 RUNNING 任务；`kt_task_block()` 真正挂起当前任务并
    在 `kt_task_unblock()` 后恢复；`kt_task_unblock` 将 BLOCKED 变为 READY。
 3. 任务 ID/对象在活动期间唯一，且一个任务不会同时处于两个 mutex 的 wait 列表中。
