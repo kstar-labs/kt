@@ -102,6 +102,8 @@ CBMC harness 当前只检查非阻塞或初始化/句柄/基本调度路径，�
 
 - **CBMC**：继续扩展 timeout/PI/rt_mutex 的深路径和更多调度器 class 语义；
   lock、task lifecycle、join/block/exit、scheduler enqueue/schedule 已有 bounded harness；
+- **人工 simulation proof**：已完成 `Mutex.tla` → `mutex.c` 试点文档
+  [mutex-simulation-proof.md](mutex-simulation-proof.md)；
 - **Frama-C/ACSL**：对顺序 C 模块写函数契约，验证局部状态机和边界；
 - **GenMC/herd7**：核查 C11 atomics、发布/获取和弱内存；
 - **TLA+ / TLAPS（如可用）** 或人工 refinement mapping：证明 C 动作到 TLA+ action

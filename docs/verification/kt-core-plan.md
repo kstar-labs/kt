@@ -257,6 +257,11 @@ RT/fair、`preempt_count` 和 liveness。
 
 ### WP6：TLA+ → C → 汇编/端口 refinement
 
+锁栈已经完成一个候选模块的人工 simulation proof 试点：`mutex-simulation-proof.md`。
+它给出 `Mutex.tla` 到 `mutex.c` 的状态映射、动作对应、simulation relation、内部
+spinlock/调度 TCB、各 case 证明义务和未完成项。结论是“映射和证明义务已写清”，
+不是机器检查的完整 refinement。
+
 当前只有计划和边界，未完成机械化的 refinement 证明。详见
 `docs/verification/refinement-plan.md`：
 
