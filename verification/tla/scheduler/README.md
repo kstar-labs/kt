@@ -5,18 +5,22 @@
 
 ## 当前覆盖
 
-- 每个 CPU 的 `current`、runqueue、`need_resched`；
+- 每个 CPU 的 `current`、runqueue、`need_resched`、`rq_lock` 和本地 `irq_disabled`；
 - 固定亲和性，任务只能进入对应 CPU 的 runqueue；
+- 锁获取/释放保存并恢复本地 IRQ 状态；调度器状态动作要求持有 `rq_lock` 且本地
+  中断关闭；
+- `TimerIRQ`/`ReschedIPI` 只在本 CPU 中断使能时设置 `need_resched`；
+- 验证 `rq_lock` 持有 implies 本地 IRQ 关闭；
 - 任务状态：NEW/READY/RUNNING/BLOCKED/DEAD；
 - 动作：Create、Dispatch、TimerIRQ、ReschedIPI、Preempt、YieldCurrent、
   BlockCurrent、Wake、ExitCurrent；
 - 验证 current 为 RUNNING、READY 任务在 runqueue、current 不在 runqueue、
   无重复排队、固定亲和性和 current 唯一性；
-- TLC：2 CPU / 3 任务，3665 states generated，480 distinct states，无错误。
+- TLC：2 CPU / 3 任务，11169 states generated，1920 distinct states，无错误。
 
 ## 尚未覆盖
 
-- `rq_lock` 的锁获取/释放和临界区内 IRQ 交错；
+- 远端 CPU 持有本地 `rq_lock` 的竞争、IRQ handler 取锁等待和跨 CPU 锁序；
 - 任务迁移、idle 任务、load balancing；
 - fair/RT 优先级、时间片和 vruntime；
 - `preempt_count`、trap-return 细节和 context-switch 汇编；

@@ -1,28 +1,13 @@
 # CBMC harness
 
-当前已为 semaphore 和 completion 的非阻塞路径建立可运行 harness。
+当前有五个可运行的 bounded harness，均通过 CBMC 5.95.1：
 
-## 计划覆盖
-
-- `kernel/locking/sem.c`：计数、`trydown`、`up`、无等待者路径和计数边界；
-- `kernel/locking/completion.c`：`done`、`all_done`、`try_wait` 和计数边界；
-- `kernel/locking/rwlock.c`：状态互斥和 reader/writer 计数字段；
-- 后续再扩展到 `kernel/locking/waitqueue.c`、`mutex.c`、`mutex_rt.c` 与调度器关键路径。
-
-## 约束
-
-- 用 stub 替换 `kt_port_*`、`kt_host_panic`、架构依赖和上下文切换；
-- 配置小任务池、`SMP=1/2` 和小 timeout；
-- 只验证 C 级内存安全、整数/指针行为和可表达的状态不变量；
-- 任意 IRQ 交错和自定义上下文切换继续由 TLA+ 模型覆盖，不用 CBMC 假装完整模拟调度器。
-
-## 工具
-
-Ubuntu 上可安装：
-
-```sh
-sudo apt-get install -y cbmc
-```
+- `sem_harness.c`：semaphore 非阻塞 `trydown`/`up` 路径；
+- `completion_harness.c`：completion 非阻塞 `complete`/`complete_all`/`try_wait` 路径；
+- `rwlock_harness.c`：rwlock 非阻塞 trylock/unlock 路径；
+- `task_harness.c`：任务 storage 配置、句柄 generation 和 stack canary；
+- `scheduler_harness.c`：scheduler 初始化、current、need_resched、tick、kick
+  和 CPU-pair 锁序。
 
 ## 运行
 
@@ -30,15 +15,36 @@ sudo apt-get install -y cbmc
 make verify-cbmc
 ```
 
-当前使用 CBMC 5.95.1，配置为 `--function main --unwind 8`，并启用
-signed-overflow、conversion 和 pointer-overflow 检查。当前结果：
+当前配置：
 
-- `sem_harness.c`：`VERIFICATION SUCCESSFUL`；
-- `completion_harness.c`：`VERIFICATION SUCCESSFUL`。
+- `--function main`、`--conversion-check`、`--signed-overflow-check`、
+  `--pointer-overflow-check`；
+- 全部启用 `--unwinding-assertions`；
+- semaphore/completion/rwlock/task 使用 `--unwind 8`；
+- scheduler 使用 `--unwind 128`，覆盖 `kt_sched_init()` 的 100 个 RT 优先级循环；
+- task 和 scheduler 使用 `--drop-unused-functions`，避免把未调用路径的链接依赖分析
+  当作 checked code；
+- stubs：
+  - `stubs.c`：端口、spinlock、task/scheduler/time 基本 stub；
+  - `sched_stubs.c`：scheduler 专用 stubs，保留真实的 `kt_sched_current()`。
 
-## 当前限制
+## 当前结果
 
-- 只覆盖无 waiter 的 non-blocking 路径；
+```text
+sem_harness         : VERIFICATION SUCCESSFUL
+completion_harness  : VERIFICATION SUCCESSFUL
+rwlock_harness      : VERIFICATION SUCCESSFUL
+task_harness        : VERIFICATION SUCCESSFUL
+scheduler_harness   : VERIFICATION SUCCESSFUL
+```
+
+## 覆盖限制
+
+- semaphore/completion/rwlock 只覆盖无 waiter 的 non-blocking 路径；
+- rwlock 不覆盖 blocking、writer 优先、handoff 和 waiters；
+- task harness 不覆盖 create/join/exit/block/unblock 和真实调度器；
+- scheduler harness 不覆盖 enqueue/schedule/unblock、context switch、RT/fair
+  selection 或 IRQ handler；
 - spinlock 用 stub 替代，没有建模并发获取；
-- blocking、wakeup、timeout、PI 和 rwlock 的并发协议依赖 TLA+ 模型；
-- `kernel/task.c` 和调度器关键路径尚未加入 CBMC。
+- blocking、wakeup、timeout、PI、IRQ 交错和迁移依赖 TLA+ 模型和后续 CBMC 工作；
+- 端口/汇编和 C11 原子语义仍是 refinement 计划中的 TCB。

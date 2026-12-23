@@ -1083,8 +1083,10 @@ test-matrix: $(KERNEL_BIN)
 
 TLA2TOOLS_JAR ?= $(HOME)/.local/share/formal-verification/tla2tools.jar
 CBMC ?= cbmc
-CBMC_FLAGS ?= --function main --unwind 8 --conversion-check --signed-overflow-check --pointer-overflow-check
+CBMC_FLAGS ?= --function main --unwind 8 --unwinding-assertions --conversion-check --signed-overflow-check --pointer-overflow-check
 CBMC_DEFS ?= -DKT_CONFIG_ENABLE_BUILTIN_CPU_PORT=0 -DKT_CONFIG_ENABLE_LOG=0 -DKT_CONFIG_ENABLE_LATENCY=0
+CBMC_DROP_FLAGS ?= --drop-unused-functions
+CBMC_SCHED_FLAGS ?= --function main --conversion-check --signed-overflow-check --pointer-overflow-check --unwind 128 --unwinding-assertions --drop-unused-functions
 
 verify-cbmc:
 	@command -v "$(CBMC)" >/dev/null || { echo "missing CBMC: $(CBMC)"; exit 1; }
@@ -1092,10 +1094,16 @@ verify-cbmc:
 		verification/cbmc/sem_harness.c verification/cbmc/stubs.c kernel/locking/sem.c
 	$(CBMC) $(CBMC_FLAGS) $(CBMC_DEFS) -I include -I $(KTYPES_INCLUDE) \
 		verification/cbmc/completion_harness.c verification/cbmc/stubs.c kernel/locking/completion.c
+	$(CBMC) $(CBMC_FLAGS) $(CBMC_DEFS) -I include -I $(KTYPES_INCLUDE) \
+		verification/cbmc/rwlock_harness.c verification/cbmc/stubs.c kernel/locking/rwlock.c
+	$(CBMC) $(CBMC_FLAGS) $(CBMC_DROP_FLAGS) $(CBMC_DEFS) -I include -I $(KTYPES_INCLUDE) \
+		verification/cbmc/task_harness.c verification/cbmc/stubs.c kernel/task.c
+	$(CBMC) $(CBMC_SCHED_FLAGS) $(CBMC_DEFS) -I include -I kernel/sched -I $(KTYPES_INCLUDE) \
+		verification/cbmc/scheduler_harness.c verification/cbmc/sched_stubs.c kernel/sched/sched.c
 
 verify-tla:
 	@test -f "$(TLA2TOOLS_JAR)" || { echo "missing TLA2 tools: $(TLA2TOOLS_JAR)"; exit 1; }
-	cd verification/tla && for m in Semaphore Completion RWLock SchedulerIRQ; do \
+	cd verification/tla && for m in Semaphore Completion RWLock SchedulerIRQ Timers; do \
 		java -XX:+UseParallelGC -cp "$(TLA2TOOLS_JAR)" \
 			tlc2.TLC -config "$$m.cfg" -metadir "/tmp/kt-tlc-$$m" "$$m.tla" || exit 1; \
 	done

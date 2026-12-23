@@ -65,9 +65,11 @@ void kt_task_assert_can_block(const char *who)
     (void)who;
 }
 
+static struct kt_task cbmc_current_task;
+
 struct kt_task *kt_sched_current(void)
 {
-    return NULL;
+    return &cbmc_current_task;
 }
 
 void kt_task_prepare_block(kt_list_t *wait_list, struct kt_wait_queue *wq,
