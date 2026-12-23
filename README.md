@@ -591,6 +591,7 @@ make single-header            # 生成 build/single-header/kt.h
 make check-single-header      # 编译/链接生成的单头
 make test                     # 基本 QEMU 自测
 make test-review              # 调度/锁/时间/生命周期审查测试
+make verify-tla               # 运行形式化验证 TLA+ 模型（需要 JRE/tla2tools）
 make test-completion SMP=4    # completion 语义
 make test-sem SMP=4           # 信号量语义
 make test-rwlock SMP=4        # sleeping rwlock 语义

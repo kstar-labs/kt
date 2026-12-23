@@ -1,0 +1,113 @@
+# kt core 形式化验证计划
+
+状态：已开始。当前首个模型为 semaphore；其他原语、调度器、C 级验证和 IRQ/时间模型尚未完成。
+
+## 1. 边界
+
+验证对象是 `include/kt/` 和 `kernel/` 的可移植核心：
+
+- 任务生命周期与任务池；
+- 调度器、runqueue、迁移和 tick；
+- spinlock/mutex/rt_mutex、waitqueue、completion、semaphore、rwlock；
+- 时间、hrtimer 和定时器重编程。
+
+以下内容先作为可信基础（TCB）或端口合同处理：
+
+- `arch/`、`port/` 和上下文切换汇编；
+- 中断控制器、LAPIC/GIC、硬件定时器；
+- 编译器、C11 原子语义和宿主提供的 `kt_host_*`。
+
+完整 refinement（抽象规范 → C → 二进制）不在当前阶段范围内。
+
+## 2. 工具
+
+- **TLA+ / TLC**：并发协议和状态机模型检查；
+- **CBMC**：后续 C 有界模型检查（内存安全、断言、整数/指针行为）；
+- **Frama-C / ACSL**：后续顺序 C 模块的功能契约；
+- **GenMC / herd7**：后续 C11 原子和弱内存模型检查；
+- **UPPAAL 或 TLA+ 时间扩展**：后续 timer/hrtimer 时间语义。
+
+当前环境已经安装 JRE，并将 `tla2tools.jar` 放在：
+
+```text
+~/.local/share/formal-verification/tla2tools.jar
+```
+
+该 jar 不进入仓库；运行方式见 `verification/README.md`。
+
+## 3. 属性清单
+
+### 任务与生命周期
+
+- 状态转换只发生在合法状态之间；
+- 任务不会同时在两个队列中；
+- `current` 必须是 RUNNING；
+- 句柄 generation 不指向复用后的错误任务；
+- join 只回收一次，回收前不会复用栈和槽位。
+
+### 调度器
+
+- 每个 CPU 只有一个 current；
+- runqueue/current/next_task 一致；
+- `rq_lock` 保护共享调度状态；
+- 没有重复入队、丢失唤醒和非法迁移；
+- RT 优先级、fair 权重和 idle 任务的约束。
+
+### 同步原语
+
+- semaphore 计数守恒、计数上限和成功获取计数一致性；
+- completion 的计数、`all_done` 和唤醒守恒；
+- rwlock 的 reader/writer 互斥、writer 优先和交接协议；
+- waitqueue/mutex/rt_mutex 的等待者归属、唤醒和 PI 无环；
+- IRQ 上下文不可阻塞，休眠锁只能在任务上下文使用。
+
+### 时间与中断
+
+- tick 和 hrtimer deadline 顺序；
+- 不提前唤醒，不丢失 deadline；
+- 任务迁移后 deadline 正确重基；
+- IRQ 入口/退出不会破坏 `rq_lock`、`preempt_count` 和 current。
+
+## 4. 工作包
+
+### WP1：同步原语 TLA+
+
+先覆盖新增的 completion/semaphore/rwlock，再覆盖 waitqueue/mutex/rt_mutex。
+
+当前已完成首个模型：
+
+- `verification/tla/Semaphore.tla`
+- 验证：
+  - `TypeOK`
+  - `count + acquired = ups`
+  - `acquired` 与已成功任务数量一致
+- 配置：`Tasks = {1,2,3}`、`MaxCount = 2`、`MaxUps = 4`。
+- 第一次 TLC 运行发现原计划的 `CriticalBound`（并发 critical 数 \<= `MaxCount`）
+  并不成立：`MaxCount` 约束的是 semaphore 的剩余计数，不是并发的 permit holder
+  数；持有 permit 的任务可以在新 permit 产生时继续存在。该性质已从模型中移除。
+- 修正后 TLC 结果：1363 states generated，437 distinct states，无错误。
+
+### WP2：调度器 TLA+
+
+模型 CPU、runqueue、current、rq_lock、need_resched、tick、迁移和 IRQ 动作；先 2 CPU/3 任务，再扩大。
+
+### WP3：C 级有界模型检查
+
+为 `kernel/locking/*.c`、`kernel/task.c` 和调度器关键路径建立 CBMC harness：
+
+- stub 端口/宿主函数；
+- 小任务池、小 SMP、小 tick；
+- 断言状态不变量和内存安全；
+- 对自定义上下文切换和任意 IRQ 交错使用 TLA+ 抽象，不能指望 CBMC 完整模拟。
+
+### WP4：弱内存与端口
+
+用 GenMC/herd7 检查 atomic acquire/release、任务发布和 `need_resched` 的可见性；为端口/汇编定义明确的合同和 refinement 假设。
+
+### WP5：定时与中断
+
+用 TLA+ 离散 tick 或 UPPAAL 建模 timer/hrtimer 和中断交错，验证 deadline 和唤醒边界。
+
+## 5. 当前结论
+
+第一个 semaphore 模型已经验证通过 TLC；它验证的是**协议层设计**，不是 C 代码本身。TLC 首次运行还发现并纠正了一个错误的安全性质假设（`MaxCount` 不限制并发 permit holder 数）。下一步应继续 completion、rwlock，然后进入调度器/IRQ 模型，并建立 CBMC harness。
