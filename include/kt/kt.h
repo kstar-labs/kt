@@ -17,6 +17,7 @@
 #include "kt/mutex.h"
 #include "kt/rt_mutex.h"
 #include "kt/waitqueue.h"
+#include "kt/completion.h"
 #include "kt/kernel_cpu.h"
 #include "kt/cpu_port.h"
 #include "kt/kernel_port.h"
