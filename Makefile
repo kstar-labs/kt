@@ -152,6 +152,7 @@ C_SRCS   := \
 	tests/sync_multi_selftest.c \
 	tests/sync_irq_selftest.c \
 	tests/sync_migration_selftest.c \
+	tests/sync_timeout_race_selftest.c \
 	tests/rwlock_stress_selftest.c \
 	tests/rwlock_mixed_bench_selftest.c \
 	tests/sem_selftest.c \
@@ -172,7 +173,7 @@ QEMU_BASE := -machine q35 -enable-kvm -cpu host -smp $(SMP) -m 256M \
              -display none -no-reboot
 QEMU_RUN  := $(QEMU_BASE) -serial mon:stdio -kernel $(KERNEL_BIN)
 
-.PHONY: all kernel run test test-phase2 test-phase3 test-phase4 test-phase5 test-phase6 test-smp test-smp-matrix test-class-coexist test-completion test-sem test-rwlock test-sync-multi test-sync-irq test-sync-migration test-rwlock-stress test-rwlock-mixed-bench test-sync-primitives test-fair test-affinity test-phase7a test-balance test-balance-stress test-phase7c test-phase7 test-perf test-rt-order test-rt-wake test-rt-mutex test-rt-mutex-smp test-rt-perf test-rt test-task-exit test-task-exit-matrix test-review-timeout test-review-affinity test-review-wait test-review-timebase test-review-lifecycle test-review-fair test-review-rt test-review-races test-review-core test-review-units test-review-api test-rwlock-bench check-core-portability check-release release-lib check-link single-header check-single-header test-review test-matrix clean
+.PHONY: all kernel run test test-phase2 test-phase3 test-phase4 test-phase5 test-phase6 test-smp test-smp-matrix test-class-coexist test-completion test-sem test-rwlock test-sync-multi test-sync-irq test-sync-migration test-sync-timeout-race test-rwlock-stress test-rwlock-mixed-bench test-sync-primitives test-fair test-affinity test-phase7a test-balance test-balance-stress test-phase7c test-phase7 test-perf test-rt-order test-rt-wake test-rt-mutex test-rt-mutex-smp test-rt-perf test-rt test-task-exit test-task-exit-matrix test-review-timeout test-review-affinity test-review-wait test-review-timebase test-review-lifecycle test-review-fair test-review-rt test-review-races test-review-core test-review-units test-review-api test-rwlock-bench check-core-portability check-release release-lib check-link single-header check-single-header test-review test-matrix clean
 
 all: kernel
 
@@ -526,6 +527,23 @@ test-sync-migration: $(KERNEL_BIN)
 		--expect "TEST PASS: sync-migration" \
 		--expect-cpu-lines
 
+# completion/semaphore 的 timeout 与 signal 并发计数不变量。
+test-sync-timeout-race: $(KERNEL_BIN)
+	@test "$(SMP)" -ge 4 || { echo "test-sync-timeout-race requires SMP>=4"; exit 1; }
+	python3 tests/qemu_harness.py \
+		--qemu "$(QEMU)" \
+		--kernel "$(KERNEL_BIN)" \
+		--smp $(SMP) \
+		--timeout 60 \
+		--append "selftest=sync-timeout-race" \
+		--log "$(BUILD_DIR)/test-sync-timeout-race.log" \
+		--expect "boot: BSP reached C" \
+		--expect "smp: online=$(SMP)/$(SMP)" \
+		--expect "TEST PASS: sync-timeout-race-completion" \
+		--expect "TEST PASS: sync-timeout-race-sem" \
+		--expect "TEST PASS: sync-timeout-race" \
+		--expect-cpu-lines
+
 # rwlock 多 reader/multi-writer 并发压力与互斥不变量。
 test-rwlock-stress: $(KERNEL_BIN)
 	@test "$(SMP)" -ge 4 || { echo "test-rwlock-stress requires SMP>=4"; exit 1; }
@@ -551,6 +569,7 @@ test-sync-primitives:
 	$(MAKE) --no-print-directory test-sync-multi SMP=4
 	$(MAKE) --no-print-directory test-sync-irq SMP=4
 	$(MAKE) --no-print-directory test-sync-migration SMP=4
+	$(MAKE) --no-print-directory test-sync-timeout-race SMP=4
 	$(MAKE) --no-print-directory test-rwlock-stress SMP=4
 	$(MAKE) --no-print-directory test-rwlock-bench SMP=4
 	$(MAKE) --no-print-directory test-rwlock-mixed-bench SMP=4

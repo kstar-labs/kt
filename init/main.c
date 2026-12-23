@@ -107,6 +107,8 @@ KT_NORETURN void kernel_main(uint32_t magic, uint32_t info_phys)
         str_contains(cmdline, "selftest=sync-irq");
     bool sync_migration_selftest =
         str_contains(cmdline, "selftest=sync-migration");
+    bool sync_timeout_race_selftest =
+        str_contains(cmdline, "selftest=sync-timeout-race");
     bool rwlock_stress_selftest =
         str_contains(cmdline, "selftest=rwlock-stress");
     bool rwlock_mixed_bench_selftest =
@@ -175,6 +177,8 @@ KT_NORETURN void kernel_main(uint32_t magic, uint32_t info_phys)
         panic("sync-irq selftest requires SMP>=4");
     if (sync_migration_selftest && KT_CONFIG_SMP_CPUS < 4U)
         panic("sync-migration selftest requires SMP>=4");
+    if (sync_timeout_race_selftest && KT_CONFIG_SMP_CPUS < 4U)
+        panic("sync-timeout-race selftest requires SMP>=4");
     if (rwlock_stress_selftest && KT_CONFIG_SMP_CPUS < 4U)
         panic("rwlock-stress selftest requires SMP>=4");
     if (rwlock_mixed_bench_selftest && KT_CONFIG_SMP_CPUS != 4U)
@@ -290,6 +294,9 @@ KT_NORETURN void kernel_main(uint32_t magic, uint32_t info_phys)
 
     if (sync_migration_selftest)
         selftest_sync_migration();
+
+    if (sync_timeout_race_selftest)
+        selftest_sync_timeout_race();
 
     if (rwlock_stress_selftest)
         selftest_rwlock_stress();
