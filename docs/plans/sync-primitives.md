@@ -334,7 +334,7 @@ writer-heavy 场景。
 
 最终验证：
 
-- `make test-sync-primitives` 通过（9 个测试目标）；
+- `make test-sync-primitives` 通过（10 个测试目标）；
 - `make test-review` 通过（已包含 `test-sync-primitives`）；
 - `make test-matrix TEST_SMP_MATRIX="1 4 8"` 通过；
 - `test-sync-timeout-race` 和 `test-rwlock-stress` 各重复运行 3 次通过；
